@@ -142,6 +142,11 @@ func oauthApprove(t *testing.T, o *OAuth, q url.Values) *httptest.ResponseRecord
 	if !strings.Contains(page.Body.String(), "Authorize Rembero") || !strings.Contains(page.Body.String(), "shares no notes") {
 		t.Fatal("missing identity consent disclosure")
 	}
+	// Chromium enforces these destinations when following the approval POST.
+	want := "form-action 'self' " + oauthAccounts + "/dayguild/authorize " + oauthLedger + "/dayguild/callback"
+	if policy := page.Header().Get("Content-Security-Policy"); !strings.HasSuffix(policy, want) {
+		t.Fatalf("unexpected approval policy %q", policy)
+	}
 	cookie := page.Result().Cookies()[0]
 	path := "/guild/approve"
 	form := url.Values{"approval": {m[1]}}

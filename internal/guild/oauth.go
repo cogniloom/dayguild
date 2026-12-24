@@ -186,7 +186,7 @@ func (o *OAuth) Serve(w http.ResponseWriter, r *http.Request) bool {
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' "+o.Ledger)
+	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 	if !oauthOrigin.MatchString(o.Origin) || !oauthOrigin.MatchString(o.Accounts) || o.Accounts == o.Ledger || o.Accounts == o.Origin || (o.Ledger != "" && !oauthOrigin.MatchString(o.Ledger)) || !strings.EqualFold("https://"+r.Host, o.Origin) || r.URL.EscapedPath() != r.URL.Path {
 		oauthFail(w, 400)
 		return true
@@ -336,6 +336,10 @@ func (o *OAuth) approvalPage(w http.ResponseWriter, rec oauthRecord) {
 		return
 	}
 	oauthCookie(w, oauthConsentCookie, browser)
+	// Browsers check form-action on the 303 as well as the original POST.
+	// An anonymous visitor goes to Accounts first. A signed-in member
+	// returns to the fixed Rembero callback. Both origins were validated.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' "+o.Accounts+"/dayguild/authorize "+o.Ledger+"/dayguild/callback")
 	// Keep approval values out of the URL and preserve Origin on form POST.
 	w.Header().Set("Referrer-Policy", "strict-origin")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

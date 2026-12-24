@@ -85,7 +85,7 @@
     "structure": "Tasks and workspace knowledge",
     "ai": "Super Agents",
     "review": "Human approval for critical decisions",
-    "verdict": "ClickUp suits teams that want agents to draw on existing workspace knowledge. Dayguild gives you control over each specialist’s reasoning effort and which LoomLedger note it receives."
+    "verdict": "ClickUp suits teams that want agents to draw on existing workspace knowledge. Dayguild gives you control over each specialist’s reasoning effort and which Rembero note it receives."
   },
   {
     "slug": "microsoft-planner",

@@ -15,4 +15,4 @@ Dawn’s greeting uses the first cell of the original 3×2 PNG sheet. After chan
 cp web/public/assets/dawn-states.png marketing/assets/dawn-states.png
 ```
 
-Dawn’s menu symbol is `web/public/assets/dawn-icon.svg`. The LoomLedger invitation uses `web/public/assets/dawn-brain.png`.
+Dawn’s menu symbol is `web/public/assets/dawn-icon.svg`. The Rembero invitation uses `web/public/assets/dawn-brain.png`.

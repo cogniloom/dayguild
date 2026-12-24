@@ -4,23 +4,27 @@ This Python component implements the Accounts side of [Dayguild’s browser sign
 
 ## Run the contract tests
 
-On Linux with uv, curl, tar and sha256sum, run this from the repository root.
+With uv installed, run the following from the repository root.
 
 ```sh
 ./accounts/test.sh
 ```
 
-The script verifies the archive of [public pairing library revision 2f74bfa](https://github.com/cogniloom/loomledger/tree/2f74bfa87adb64c349ca860ba2d9118928facda2) against a pinned SHA-256 digest. It uses Python 3.12 and that revision’s locked dependencies in a temporary environment. The component imports only the public pairing helpers for short-lived SQLite records, digests and response headers. The [upstream Apache-2.0 license](https://github.com/cogniloom/loomledger/blob/2f74bfa87adb64c349ca860ba2d9118928facda2/LICENSE) remains in the extracted tree.
+The script uses Python 3.12 and the dependencies pinned in `accounts/uv.lock` in a fresh temporary environment. After caching Python and dependencies, use `UV_OFFLINE=1 ./accounts/test.sh` to run offline. Tests use synthetic identities and an in-process HTTPS client. They exercise login, signup handoff, single-use redemption, logout, origin checks, mismatched and expired flows, capacity limits and concurrent consumption. They require no live account.
 
-For offline runs, set `LOOMLEDGER_ARCHIVE` to an absolute path to the same GitHub tarball and `UV_OFFLINE=1` after caching Python and the dependencies. The tests use temporary storage, synthetic identities and an in-process HTTPS client. They exercise login, signup handoff, single-use redemption and logout before redemption. They send no email and require no live account.
+## Runtime limits
+
+Run one process with one shared `Authority` instance. The adapter keeps up to 4,096 pending flows and codes in memory under a lock. It checks expiry on access and reclaims expired entries when full. At capacity, new requests receive HTTP 503. Restarting clears all pending flows and codes, so users must start sign-in again. Multiple workers or replicas cannot share this state.
+
+The adapter writes no session secrets to disk. Configure your identity service and proxy to keep cookies, codes and callback query strings out of logs. Session persistence and revocation belong to the identity service.
 
 ## Connect an existing identity service
 
-Load `dayguild_accounts.py` alongside the pinned public package. Instantiate `Authority(directory, guild_origin, accounts_origin, identity, revoke)` and serve the ASGI router returned by `authority.routes(page, headers)` at the Accounts origin. Configure the Go application with matching `DAYGUILD_ORIGIN` and `DAYGUILD_ACCOUNTS_ORIGIN`. Use distinct canonical HTTPS origins on the same site, without trailing slashes, so strict cookies work for logout.
+Install the runtime dependencies with `uv sync --project accounts --locked --no-dev`. Load `dayguild_accounts.py` in your identity service. Instantiate `Authority(guild_origin, accounts_origin, identity, revoke)` and serve the ASGI router returned by `authority.routes(page, headers)` at the Accounts origin. Configure the Go application with matching `DAYGUILD_ORIGIN` and `DAYGUILD_ACCOUNTS_ORIGIN`. Use distinct canonical HTTPS origins on the same site, without trailing slashes, so strict cookies work for logout.
 
-- Give the router a private, writable directory for its own `pairing.db`. All instances handling one flow must share that database with SQLite locking. Provide request size limits, rate limiting, trusted host validation and TLS at the server boundary.
+- Provide request size limits, rate limiting, trusted host validation and TLS at the server boundary.
 - The identity service handles enrollment, email verification, factors, recovery and session expiry. Set an unpredictable opaque `__Host-dayguild-account` cookie with Secure, HttpOnly, SameSite=Strict, Path=/ and no Domain. Rotate it when the session changes.
-- Both synchronous callbacks take the lowercase hex SHA-256 digest of the cookie value. `identity` returns `None` for any missing, unverified, expired or revoked session. Otherwise it returns a tuple of stable subject (32 URL-safe letters, digits, underscores or hyphens), display name (1–120 UTF-8 bytes) and verified email (up to 254 bytes). `revoke` invalidates that session. Use a separate store for callbacks since redemption holds a transaction on the flow database.
+- Both synchronous callbacks take the lowercase hex SHA-256 digest of the cookie value. `identity` returns `None` for any missing, unverified, expired or revoked session. Otherwise it returns a tuple of stable subject (32 URL-safe letters, digits, underscores or hyphens), display name (1–120 UTF-8 bytes) and verified email (up to 254 bytes). `revoke` invalidates that session.
 - Supply a trusted HTML template containing `<title>Dayguild Accounts</title>` and `<body data-authority>`. Supply headers including a content security policy that restricts scripts, form actions and framing. The router inserts the flow identifier and mode as body attributes. Keep the identity provider’s other routes separate from the four routes below.
 
 ## HTTP contract
