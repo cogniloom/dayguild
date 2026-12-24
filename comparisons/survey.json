@@ -1,0 +1,31 @@
+{
+  "source": "https://survey.stackoverflow.co/2025/technology/#1-code-documentation-and-collaboration-tools",
+  "total": 30065,
+  "entries": {
+    "GitHub": 24387,
+    "Jira": 13954,
+    "GitLab": 10704,
+    "Markdown File": 10455,
+    "Confluence": 9853,
+    "Azure Devops": 4999,
+    "Notion": 4957,
+    "Obsidian": 4841,
+    "Google Workspace": 4560,
+    "Miro": 4294,
+    "Trello": 4125,
+    "Wikis": 3115,
+    "Google Colab": 2109,
+    "Lucid (includes Lucidchart)": 1578,
+    "Asana": 1312,
+    "Doxygen": 1289,
+    "Clickup": 1177,
+    "Linear": 1109,
+    "Microsoft Planner": 864,
+    "Monday.com": 775,
+    "Redmine": 764,
+    "Airtable": 749,
+    "YouTrack": 730,
+    "Stack Overflow for Teams": 708,
+    "Coda": 306
+  }
+}

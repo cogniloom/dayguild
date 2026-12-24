@@ -1,0 +1,156 @@
+{
+  "notion": [
+    [
+      "dependencies",
+      "Free · subtasks and dependencies",
+      "https://www.notion.com/pricing"
+    ],
+    [
+      "fields",
+      "Free · custom database properties",
+      "https://www.notion.com/pricing"
+    ],
+    [
+      "reporting",
+      "Free · one chart",
+      "https://www.notion.com/pricing"
+    ],
+    [
+      "automation",
+      "Plus · custom database automations",
+      "https://www.notion.com/pricing"
+    ]
+  ],
+  "trello": [
+    [
+      "fields",
+      "Standard · custom card fields",
+      "https://trello.com/pricing"
+    ],
+    [
+      "timeline",
+      "Premium · timeline view",
+      "https://trello.com/pricing"
+    ],
+    [
+      "reporting",
+      "Premium · dashboard view",
+      "https://trello.com/pricing"
+    ],
+    [
+      "automation",
+      "Free · 250 command runs per workspace monthly",
+      "https://trello.com/pricing"
+    ]
+  ],
+  "asana": [
+    [
+      "timeline",
+      "Starter · timeline and Gantt views",
+      "https://asana.com/pricing"
+    ],
+    [
+      "reporting",
+      "Starter · reporting dashboards",
+      "https://asana.com/pricing"
+    ],
+    [
+      "hours",
+      "Advanced · native time tracking",
+      "https://asana.com/pricing"
+    ],
+    [
+      "portfolio",
+      "Advanced · unlimited portfolios",
+      "https://asana.com/pricing"
+    ]
+  ],
+  "clickup": [
+    [
+      "timeline",
+      "Core · unlimited Gantt charts",
+      "https://clickup.com/pricing"
+    ],
+    [
+      "hours",
+      "Core · time tracking beyond trial",
+      "https://clickup.com/pricing"
+    ],
+    [
+      "capacity",
+      "Business · workload view beyond trial",
+      "https://clickup.com/pricing"
+    ],
+    [
+      "reporting",
+      "Business · advanced dashboards",
+      "https://clickup.com/pricing"
+    ]
+  ],
+  "microsoft-planner": [
+    [
+      "timeline",
+      "Plan 1 · timeline and Gantt view",
+      "https://www.microsoft.com/en-us/microsoft-365/planner/microsoft-planner-plans-and-pricing"
+    ],
+    [
+      "dependencies",
+      "Plan 1 · create finish-to-start dependencies",
+      "https://www.microsoft.com/en-us/microsoft-365/planner/microsoft-planner-plans-and-pricing"
+    ],
+    [
+      "baselines",
+      "Plan 3 · baselines and critical path",
+      "https://www.microsoft.com/en-us/microsoft-365/planner/microsoft-planner-plans-and-pricing"
+    ],
+    [
+      "portfolio",
+      "Plan 3 · create portfolios",
+      "https://www.microsoft.com/en-us/microsoft-365/planner/microsoft-planner-plans-and-pricing"
+    ]
+  ],
+  "monday": [
+    [
+      "timeline",
+      "Standard · timeline and Gantt views",
+      "https://monday.com/pricing"
+    ],
+    [
+      "calendar",
+      "Standard · calendar view",
+      "https://monday.com/pricing"
+    ],
+    [
+      "hours",
+      "Pro · time tracking",
+      "https://monday.com/pricing"
+    ],
+    [
+      "automation",
+      "Standard · 250 actions per month",
+      "https://monday.com/pricing"
+    ]
+  ],
+  "airtable": [
+    [
+      "timeline",
+      "Team · timeline and Gantt views",
+      "https://support.airtable.com/articles/2277136852-airtable-plans-overview"
+    ],
+    [
+      "calendar",
+      "Free · single date field per calendar",
+      "https://support.airtable.com/articles/2277136852-airtable-plans-overview"
+    ],
+    [
+      "automation",
+      "Free · 100 runs per workspace monthly",
+      "https://support.airtable.com/articles/2277136852-airtable-plans-overview"
+    ],
+    [
+      "planning",
+      "Team · locked and personal views",
+      "https://support.airtable.com/articles/2277136852-airtable-plans-overview"
+    ]
+  ]
+}

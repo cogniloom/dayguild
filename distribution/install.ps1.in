@@ -1,0 +1,88 @@
+# Dayguild Connect for Windows. Run in a regular PowerShell terminal.
+# DownloadOnly also works on other platforms with PowerShell 7.
+[CmdletBinding()]
+param(
+    [ValidateSet('x64','arm64')][string]$Architecture,
+    [switch]$DownloadOnly
+)
+$ErrorActionPreference = 'Stop'
+if (!$DownloadOnly -and [Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+    throw 'Install on Windows or use -DownloadOnly to verify and save a ZIP.'
+}
+if (!$Architecture) {
+    $cpu = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+    switch ($cpu) {
+        'AMD64' { $Architecture = 'x64' }
+        'ARM64' { $Architecture = 'arm64' }
+        default { throw 'Windows x64 or ARM64 is required.' }
+    }
+}
+if ($Architecture -eq 'arm64') {
+    $file = 'windows-arm64.zip'
+    $expected = '@WINARM@'
+} else {
+    $file = 'windows-amd64.zip'
+    $expected = '@WINX@'
+}
+function Install-DayguildBundle([string]$Folder, [string]$Zip, [string]$Scratch) {
+    $target = Join-Path $Folder 'bin'
+    $prior = Join-Path $Folder ('previous-' + [guid]::NewGuid())
+    if (Test-Path -LiteralPath $target) {
+        $existing = Get-Item -LiteralPath $target -Force
+        if (($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            !(Test-Path -LiteralPath (Join-Path $target '.dayguild-install') -PathType Leaf)) {
+            throw "Another installation exists at $target. No files replaced."
+        }
+    }
+    $new = Join-Path $Scratch 'new'
+    Expand-Archive -LiteralPath $Zip -DestinationPath $new
+    $bundle = Join-Path $new 'Dayguild Connect'
+    $exe = Join-Path $bundle 'Dayguild Connect.exe'
+    if (!(Test-Path -LiteralPath (Join-Path $bundle 'engine/bin/codex.exe') -PathType Leaf)) {
+        throw 'Missing Codex engine.'
+    }
+    Copy-Item -LiteralPath $exe -Destination (Join-Path $bundle '@CMD@.exe')
+    Set-Content -LiteralPath (Join-Path $bundle '.dayguild-install') -Value $expected -Encoding ASCII
+    if (Test-Path -LiteralPath $target) { [IO.Directory]::Move($target, $prior) }
+    try { [IO.Directory]::Move($bundle, $target) }
+    catch {
+        if (Test-Path -LiteralPath $prior) { [IO.Directory]::Move($prior, $target) }
+        throw
+    }
+    if (Test-Path -LiteralPath $prior) { Write-Host "Previous version kept at $prior" }
+    return $target
+}
+if ($DownloadOnly) {
+    $root = (Get-Location).Path
+    if (Test-Path -LiteralPath (Join-Path $root $file)) { throw "$file already exists." }
+} else {
+    $root = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs/@FOLDER@'
+    [void][IO.Directory]::CreateDirectory($root)
+    if ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Use a local installation directory.' }
+}
+$work = Join-Path $root ('.install-' + [guid]::NewGuid())
+[void][IO.Directory]::CreateDirectory($work)
+try {
+    $archive = Join-Path $work $file
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -UseBasicParsing -Uri "@SITE@/downloads/files/$file" -MaximumRedirection 0 -OutFile $archive
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) {
+        throw 'Checksum failed. The existing installation was left in place.'
+    }
+    if ($DownloadOnly) {
+        [IO.File]::Move($archive, (Join-Path $root $file))
+        Write-Host "Verified $file"
+        return
+    }
+    $bin = Install-DayguildBundle $root $archive $work
+    $userPath = [Environment]::GetEnvironmentVariable('Path','User')
+    if (($userPath -split ';') -notcontains $bin) {
+        $next = if ($userPath) { $userPath.TrimEnd(';') + ';' + $bin } else { $bin }
+        [Environment]::SetEnvironmentVariable('Path',$next,'User')
+    }
+    if (($env:Path -split ';') -notcontains $bin) { $env:Path += ';' + $bin }
+    Write-Host "Installed Dayguild Connect in $bin"
+    Write-Host 'Run @CMD@ to pair or resume. Run @CMD@ studio for Studio.'
+} finally {
+    Remove-Item -LiteralPath $work -Recurse -Force
+}

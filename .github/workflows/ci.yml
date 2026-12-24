@@ -1,0 +1,85 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Server, web and push
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.x'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Verify generated pages, mobile configuration and Go formatting
+        run: |
+          python3 comparisons/build.py
+          python3 scripts/sync-marketing.py
+          python3 tests/marketing.py
+          python3 mobile/check.py
+          git diff --exit-code
+          test -z "$(gofmt -l cmd internal scripts web)"
+      - name: Test web and server with SQLCipher
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev
+          npm install --global --ignore-scripts --no-audit typescript@5.9.3
+          bash scripts/test.sh
+      - name: Test push relay
+        working-directory: push
+        run: |
+          npm ci --ignore-scripts --no-audit
+          npm test
+      - name: Build and verify the local Docker stack
+        run: |
+          bash scripts/up.sh
+          curl --retry 3 --fail --silent --show-error http://localhost:7080/healthz
+      - name: Stop local stack
+        if: always()
+        run: if [ -f .env ]; then docker compose down -v; fi
+
+  accounts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: '0.11.6'
+      - run: ./accounts/test.sh
+
+  connect:
+    name: Connect on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.x'
+      - run: go test -mod=vendor -count=1 ./cmd/dayguild-worker ./internal/codex ./internal/studio
+      - run: go build -mod=vendor -trimpath ./cmd/dayguild-worker

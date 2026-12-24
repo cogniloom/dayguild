@@ -1,0 +1,146 @@
+{
+  "github": [
+    [
+      "planning",
+      "Table, board and roadmap views",
+      "https://docs.github.com/en/issues/planning-and-tracking-with-projects/learning-about-projects/about-projects"
+    ],
+    [
+      "fields",
+      "50 fields per project, including built-ins",
+      "https://docs.github.com/en/issues/planning-and-tracking-with-projects/learning-about-projects/about-projects"
+    ],
+    [
+      "automation",
+      "Auto-add and archive matching items",
+      "https://docs.github.com/en/issues/planning-and-tracking-with-projects/learning-about-projects/about-projects"
+    ],
+    [
+      "reporting",
+      "Configurable charts for project items",
+      "https://docs.github.com/en/issues/planning-and-tracking-with-projects/learning-about-projects/about-projects"
+    ]
+  ],
+  "jira": [
+    [
+      "timeline",
+      "Free · timeline and backlog views",
+      "https://www.atlassian.com/software/jira/pricing"
+    ],
+    [
+      "automation",
+      "Free · 150 steps per subscription monthly",
+      "https://www.atlassian.com/software/jira/pricing"
+    ],
+    [
+      "access",
+      "Standard · user roles and permissions",
+      "https://www.atlassian.com/software/jira/pricing"
+    ],
+    [
+      "dependencies",
+      "Premium · cross-team planning and dependencies",
+      "https://www.atlassian.com/software/jira/pricing"
+    ]
+  ],
+  "gitlab": [
+    [
+      "timeline",
+      "Premium · roadmap for epics and milestones",
+      "https://docs.gitlab.com/user/group/roadmap/"
+    ],
+    [
+      "fields",
+      "Premium · 50 active fields per top-level group",
+      "https://docs.gitlab.com/user/work_items/custom_fields/"
+    ],
+    [
+      "hours",
+      "Free · log time on tasks",
+      "https://docs.gitlab.com/user/project/time_tracking/"
+    ]
+  ],
+  "azure-devops": [
+    [
+      "capacity",
+      "Basic · view and set sprint capacity",
+      "https://learn.microsoft.com/en-us/azure/devops/boards/sprints/set-capacity"
+    ],
+    [
+      "dependencies",
+      "Delivery Plans track dependencies across teams",
+      "https://learn.microsoft.com/en-us/azure/devops/boards/get-started/what-is-azure-boards"
+    ],
+    [
+      "reporting",
+      "Query-based trend charts on dashboards",
+      "https://learn.microsoft.com/en-us/azure/devops/boards/get-started/what-is-azure-boards"
+    ],
+    [
+      "fields",
+      "Custom fields through process settings",
+      "https://learn.microsoft.com/en-us/azure/devops/boards/get-started/what-is-azure-boards"
+    ]
+  ],
+  "linear": [
+    [
+      "automation",
+      "Free · usage-based automations",
+      "https://linear.app/pricing"
+    ],
+    [
+      "access",
+      "Business · private teams and guests",
+      "https://linear.app/pricing"
+    ],
+    [
+      "reporting",
+      "Enterprise · dashboards, Business includes Insights",
+      "https://linear.app/pricing"
+    ],
+    [
+      "audit",
+      "Enterprise · audit log",
+      "https://linear.app/pricing"
+    ]
+  ],
+  "redmine": [
+    [
+      "timeline",
+      "Self-hosted · Gantt chart",
+      "https://www.redmine.org/"
+    ],
+    [
+      "calendar",
+      "Self-hosted · calendar view",
+      "https://www.redmine.org/"
+    ],
+    [
+      "fields",
+      "Custom fields for issues and time entries",
+      "https://www.redmine.org/"
+    ],
+    [
+      "portfolio",
+      "Multiple projects per installation",
+      "https://www.redmine.org/"
+    ]
+  ],
+  "youtrack": [
+    [
+      "timeline",
+      "Edit plans directly on interactive Gantt charts",
+      "https://www.jetbrains.com/help/youtrack/cloud/gantt-charts.html"
+    ],
+    [
+      "dependencies",
+      "Finish-to-start links between tasks",
+      "https://www.jetbrains.com/help/youtrack/cloud/gantt-charts.html"
+    ],
+    [
+      "hours",
+      "Log work on individual issues",
+      "https://www.jetbrains.com/help/youtrack/cloud/time-tracking.html"
+    ]
+  ]
+}

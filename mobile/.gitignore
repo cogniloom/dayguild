@@ -1,0 +1,13 @@
+.gradle/
+.kotlin/
+build/
+DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
+local.properties
+google-services.json

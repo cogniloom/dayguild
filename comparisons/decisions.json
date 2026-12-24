@@ -1,0 +1,102 @@
+{
+  "notion": {
+    "ours": "You want Codex to start a draft and ask about missing requirements.",
+    "theirs": "You keep specifications and task databases together in a team wiki.",
+    "summary": "Notion keeps project plans alongside task databases in a wiki. In Dayguild, assigning a task can start work in Codex."
+  },
+  "trello": {
+    "ours": "You want a specialist to draft an update when you assign a card.",
+    "theirs": "You use simple rules to move cards between lists as work progresses.",
+    "summary": "Trello automates routine card moves. In Dayguild, assigning a card can start a Codex draft that you can revise with the specialist."
+  },
+  "asana": {
+    "ours": "You want four teammates to assign drafting and review to Codex specialists during the free beta.",
+    "theirs": "You need stakeholders to formally approve deliverables before the team moves ahead.",
+    "summary": "Asana supports formal stakeholder approvals. Dayguild lets specialists prepare and check a deliverable before a teammate closes the task."
+  },
+  "clickup": {
+    "ours": "You want different Codex models for planning a project and reviewing the results.",
+    "theirs": "You want agents to draw on knowledge already in your workspace.",
+    "summary": "ClickUp agents use your workspace knowledge. Dayguild starts work in your own Codex and lets you choose a model for each role."
+  },
+  "microsoft-planner": {
+    "ours": "You want Dawn to help plan a project and delegate specific tasks to Codex.",
+    "theirs": "You already coordinate team assignments in Microsoft 365 and need a shared schedule.",
+    "summary": "Planner puts team schedules in Microsoft 365. In Dayguild, Dawn can help break a project into tasks for Codex specialists."
+  },
+  "monday": {
+    "ours": "You want Dawn to clarify a request before a specialist starts drafting.",
+    "theirs": "You collect requests through a standard form and organize them on configurable boards.",
+    "summary": "monday.com collects requests through forms. In Dayguild, Dawn can ask follow-up questions and hand tasks to specialists."
+  },
+  "airtable": {
+    "ours": "You need a specialist to compare several submissions and recommend one for review.",
+    "theirs": "You process each submission as a record with the same fields.",
+    "summary": "Airtable keeps submissions in structured records. Dayguild lets a specialist weigh several options and explain a recommendation to a reviewer."
+  },
+  "github": {
+    "ours": "You want Codex to turn a failed test into a plan for review.",
+    "theirs": "You need to review and merge pull requests alongside the issues they address.",
+    "summary": "Dayguild helps specialists plan a fix before anyone opens a branch. GitHub keeps pull request reviews and merges alongside issues."
+  },
+  "jira": {
+    "ours": "You want a specialist to draft acceptance criteria and ask about exceptions.",
+    "theirs": "You need to control which roles can move issues between specific statuses.",
+    "summary": "Jira lets administrators restrict issue transitions by role. Dayguild lets a specialist work through exceptions with the person reviewing the requirements."
+  },
+  "gitlab": {
+    "ours": "You want to give the release planner and reviewer different Codex models.",
+    "theirs": "You need proposed code changes and pipeline checks in the same repository workflow.",
+    "summary": "Dayguild lets you configure specialists separately for planning and review. GitLab Duo can propose a repository change for pipeline checks."
+  },
+  "azure-devops": {
+    "ours": "You want to split a release checklist among specialists and have them flag unresolved decisions.",
+    "theirs": "You plan sprint capacity around backlog items linked to GitHub branches.",
+    "summary": "Azure Boards links sprint work to GitHub branches. Dayguild lets specialists work through release tasks and ask teammates for decisions."
+  },
+  "linear": {
+    "ours": "You want an agent to own a task and hand it to another specialist.",
+    "theirs": "You want a teammate to stay responsible for an issue after delegating it.",
+    "summary": "Linear keeps a person accountable for delegated issues. Dayguild lets agents own tasks and bring in a person for review."
+  },
+  "redmine": {
+    "ours": "You want a hosted board where teammates can run Codex with their own accounts.",
+    "theirs": "You run your own tracker and customize fields for issues and time entries.",
+    "summary": "Redmine gives you control over hosting and customization. Dayguild hosts the board and connects each teammate’s Codex account to project work."
+  },
+  "youtrack": {
+    "ours": "You want one specialist to draft a support reply and another to check it.",
+    "theirs": "You need to find duplicate tickets as you work through a support queue.",
+    "summary": "YouTrack finds similar tickets in a support queue. In Dayguild, one specialist can draft a reply and another can check it."
+  },
+  "confluence": {
+    "ours": "You need to see which follow-up tasks are blocked and how delivery dates have shifted.",
+    "theirs": "You keep meeting decisions and assigned actions together in a shared library.",
+    "summary": "Confluence captures decisions and actions in meeting notes. Dayguild tracks the resulting assignments against the original project schedule."
+  },
+  "obsidian": {
+    "ours": "You want a specialist to draft a research summary and a teammate to review it.",
+    "theirs": "You organize personal research in Markdown and browse notes by property.",
+    "summary": "Obsidian organizes personal research in a local vault. Dayguild tracks who drafts the research summary and who reviews it."
+  },
+  "google-workspace": {
+    "ours": "You want Codex to check dates across tasks before you publish an update.",
+    "theirs": "You edit documents together and track dated tasks in Google Calendar.",
+    "summary": "Google Workspace connects tasks to Docs and Chat. Dayguild lets a specialist check several assignments for conflicting dates."
+  },
+  "miro": {
+    "ours": "You want a specialist to check whether your proposed experiment has a measurable outcome.",
+    "theirs": "You run workshops where participants group ideas on a shared canvas.",
+    "summary": "Miro helps a group explore ideas together. Dayguild gives each experiment an owner and tracks dependencies between follow-up tasks."
+  },
+  "lucid": {
+    "ours": "You need to assign each process step and pause work for human decisions.",
+    "theirs": "You want teammates to draw a process together and see how the steps connect.",
+    "summary": "Lucidspark helps teams map a process visually. Dayguild turns its steps into assignments with deadlines, dependencies and Codex support."
+  },
+  "coda": {
+    "ours": "You want one specialist to compile a report across projects and another to review it.",
+    "theirs": "You build custom documents with several views of the same table.",
+    "summary": "Coda shows the same table in different views. In Dayguild, one specialist can draft a project report and another can review it."
+  }
+}

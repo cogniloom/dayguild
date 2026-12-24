@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Build locally or in a read-only Actions job. Publishing is a separate step.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ -e dist ]]; then
+    echo 'Move the existing dist directory before building a new release.' >&2
+    exit 1
+fi
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/dist"
+python3 comparisons/build.py
+python3 scripts/sync-marketing.py
+python3 tests/marketing.py
+python3 cmd/dayguild-worker/package.py --fetch "${CODEX_CACHE:-$work/codex}" "$work/dist"
+(cd "$work/dist" && sha256sum --strict -c ./*.sha256)
+cp -R marketing "$work/site"
+python3 distribution/publish.py --packages "$work/dist" --site "$work/site"
+cp "$work/site"/install.{ps1,sh} "$work/dist/"
+bash -n "$work/dist/install.sh"
+tar -C "$work/site" -czf "$work/dist/dayguild-site.tar.gz" .
+docker build --target app --tag dayguild:release .
+docker save dayguild:release | gzip -n > "$work/dist/dayguild-server.tar.gz"
+(cd "$work/dist" && sha256sum ./* > SHA256SUMS)
+mv "$work/dist" dist

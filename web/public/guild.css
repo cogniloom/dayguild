@@ -1,0 +1,188 @@
+/* Dayguild uses the shared theme tokens and workspace navigation. */
+.guild-ui {
+  display:grid;
+  grid-template-columns:minmax(0, 1.8fr) minmax(255px, 1fr);
+  align-items:start;
+  gap:clamp(16px,2vw,28px);
+  max-width:1100px;
+  margin:0 auto;
+  padding-bottom:calc(26px + env(safe-area-inset-bottom));
+}
+.guild-ui, .g-stack, .g-stack * {overflow-wrap:anywhere;min-width:0}
+.g-stack,.g-card,.guild-ui form,.guild-ui dl {display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-content:start}
+.g-card {padding:clamp(18px,2.4vw,32px);border:1px solid var(--line);border-radius:16px;background:var(--surface);min-width:0}
+.g-card h2,.g-card h3,.g-card p,.g-card dl,.g-card dd,.g-card pre {margin:0}
+.g-card h2,.guild-ui h2 {font-size:20px;letter-spacing:-.04em;line-height:1.25}
+.g-card h3 {font-size:16px;letter-spacing:-.025em}
+.g-card p,.g-card small,.g-card dt,.guild-ui>p {line-height:1.6;color:var(--muted)}
+.g-card p,.g-card dd,.g-text {font-size:14px;line-height:1.6}
+.g-card small,.g-card dt {font-size:12px}
+.g-stack pre,.g-stack code,.g-input {white-space:pre-wrap;overflow-wrap:anywhere;background:var(--subtle);padding:12px;border-radius:10px;line-height:1.6}
+.g-stack pre,.g-stack code {font-size:12px}
+.g-card .g-input,.g-text {white-space:pre-wrap;color:var(--text)}
+.g-card dl {grid-template-columns:minmax(85px,1fr) 2fr;gap:12px}
+.g-card form .btn,.g-stack>.btn {justify-self:start}
+.g-card .btn,.login-form a.btn {text-decoration:none;min-height:38px;white-space:normal;height:auto;max-width:100%}
+.g-line,.g-check {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.g-check {flex-wrap:nowrap;line-height:1.5}
+.g-check input {flex:0 0 17px;width:17px;height:17px;accent-color:var(--orange-ink)}
+.g-line:empty {display:none}
+.g-line small {margin-inline-start:auto}
+.g-tag {background:var(--subtle);font-size:12px;border-radius:20px;padding:5px 10px}
+.g-sun {display:grid;place-items:center;width:36px;height:36px;background:var(--orange-soft);color:var(--orange-ink);border-radius:50%}
+.g-sun .icon {width:21px;height:21px}
+.g-welcome {gap:20px}
+.g-welcome h2 {font-size:clamp(23px,2.5vw,32px);text-wrap:balance;max-width:24ch}
+.g-welcome progress {appearance:none;height:4px;width:100%;border:0;background:var(--subtle);border-radius:4px;overflow:hidden}
+.g-welcome progress::-webkit-progress-bar {background:var(--subtle)}
+.g-welcome progress::-webkit-progress-value {background:var(--orange)}
+.g-welcome progress::-moz-progress-bar {background:var(--orange)}
+.g-card summary {cursor:pointer;font-weight:600;line-height:1.6}
+.g-card details[open] summary {margin-bottom:14px}
+.g-model {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.g-model small {grid-column:1/-1}
+.g-card .field {min-width:0;margin:0}
+.g-card textarea {font-size:15px;line-height:1.5;resize:vertical;min-height:86px}
+.g-alert {position:relative}
+.g-alert span {position:absolute;top:-2px;right:-3px;border-radius:10px;background:var(--orange-ink);color:var(--surface);font-size:10px;font-weight:700;line-height:16px;padding:0 4px;min-width:16px}
+@media(max-width:1020px) {
+  .guild-ui {grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:700px) {
+  .app-shell {height:100dvh;padding-top:env(safe-area-inset-top)}
+  .sidebar {padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+  .global-tools .g-alert {display:inline-flex}
+  .global-header .breadcrumbs {min-width:0;overflow:hidden}
+  .guild-ui .btn,.login-form a.btn {min-height:44px}
+  .g-card :is(input:not([type=checkbox]),textarea,select) {font-size:16px;min-height:44px;width:100%}
+  .g-card summary {padding-block:8px}
+}
+@media(max-width:460px) {
+  .g-model {grid-template-columns:minmax(0,1fr)}
+  .g-card dl {grid-template-columns:minmax(0,1fr);gap:4px}
+  .g-card dd {margin-bottom:8px}
+  .g-card {padding:16px}
+}
+.g-card .g-method {border:1px solid var(--line);border-radius:12px;padding:15px}
+.g-card .g-method summary {color:var(--orange-ink);font-size:15px}
+.g-method p {margin-block:12px}
+.g-method form {margin-top:16px}
+.g-device-code {font-size:22px;letter-spacing:.1em;user-select:all;line-height:1.6}
+.g-stack [data-pairing-status] {padding:14px;background:var(--subtle);border-radius:12px}
+.g-stack [data-pairing-status]:empty {display:none}
+.g-connect ol {margin:0;padding-inline-start:20px;line-height:1.55}
+.g-connect li {padding-inline-start:3px}
+.g-connect li+li {margin-top:7px}
+.g-connect li::marker {color:var(--orange-ink);font-weight:650}
+.g-settings {margin-bottom:20px}
+.g-connect .g-device-code {font-size:clamp(23px,3vw,34px);letter-spacing:.14em;font-variant-numeric:tabular-nums}
+@media(min-width:701px) {
+  .login-story .login-message {background:inherit}
+  .login-story .login-message:last-child {margin-block:auto}
+}
+
+/* Each expression occupies one 512 x 512 cell of the same illustration. */
+.dawn-portrait {
+  display:block;
+  width:100%;
+  aspect-ratio:1;
+  background:url('/assets/dawn-states.png') no-repeat 0 0 / 300% 200%;
+}
+.dawn-portrait[data-expression=question] {background-position:50% 0}
+.dawn-portrait[data-expression=working] {background-position:100% 0}
+.dawn-portrait[data-expression=review] {background-position:0 100%}
+.dawn-portrait[data-expression=celebrate] {background-position:50% 100%}
+.dawn-portrait[data-expression=concern] {background-position:100% 100%}
+.g-line>.dawn-portrait {width:50px;flex-shrink:0}
+.dawn-art {position:relative;isolation:isolate;width:100%}
+.dawn-art::before,.dawn-login-art::before {
+  position:absolute;content:"";inset:10% 1% 0;
+  background:var(--orange-soft);border-radius:50%;z-index:-1
+}
+.dawn-intro,.dawn-presence {
+  display:grid;grid-template-columns:clamp(100px,11vw,148px) minmax(0,1fr);
+  align-items:center;gap:clamp(16px,2vw,24px)
+}
+.dawn-intro h2 {margin-top:7px;line-height:1.12;letter-spacing:-.05em}
+.dawn-intro p,.dawn-presence p {text-wrap:pretty;line-height:1.45}
+.dawn-presence h2 {font-size:clamp(23px,2.1vw,30px);margin-bottom:5px}
+.dawn-progress strong {font-size:14px}
+.g-welcome {gap:16px}
+.dawn-login .login-message {padding-block:26px 0}
+.dawn-login-art {position:relative;isolation:isolate;width:clamp(190px,33vh,340px);margin:24px auto 0}
+.dawn-login-art::before {background:#ffd3a6}
+.dawn-login .login-message p {margin-top:16px}
+:root[data-theme=dark] .brand-mark img[src$="dayguild-mark.svg"],
+:root[data-theme=dark] .loading-mark[src$="dayguild-mark.svg"] {filter:none}
+@media(max-width:700px) {
+  .dawn-login .login-story {gap:18px;padding:23px 24px 0}
+  .dawn-login .login-message {display:grid;grid-template-columns:minmax(0,1fr) 36%;gap:4px;align-items:center;padding:0 0 14px}
+  .dawn-login .login-message h1 {font-size:clamp(25px,7vw,39px);line-height:1.07}
+  .dawn-login-art {width:100%;margin:0}
+  .dawn-intro,.dawn-presence {grid-template-columns:clamp(78px,24vw,117px) minmax(0,1fr);gap:13px}
+  .dawn-intro h2 {font-size:clamp(19px,5.5vw,25px)}
+  .dawn-intro p,.dawn-presence p {font-size:13px}
+}
+@media(max-width:360px) {
+  .dawn-intro,.dawn-presence {grid-template-columns:70px minmax(0,1fr);gap:10px}
+  .dawn-intro h2 {font-size:18px}
+}
+
+/* Dawn offers project memory after setup. The composer remains usable below. */
+.g-memory {gap:14px}
+.g-memory .dawn-art::before {inset:14% 3% 1%;background:var(--orange-soft)}
+.g-memory .dawn-art img {display:block;width:100%;height:auto;aspect-ratio:1;object-fit:contain}
+.g-memory .dawn-intro small {color:var(--orange-ink);font-weight:650}
+.g-memory .dawn-intro h2 {max-width:22ch;font-size:clamp(23px,2.2vw,30px);text-wrap:balance}
+.g-memory .g-memory-privacy {font-size:13px;line-height:1.55}
+.g-memory ol {margin:0;padding-inline-start:20px;line-height:1.55}
+.g-memory li+li {margin-top:7px}
+.g-memory li::marker {color:var(--orange-ink);font-weight:650}
+.g-memory code {display:block}
+@media(max-width:700px){
+  .g-memory .dawn-intro h2 {font-size:clamp(19px,5.2vw,24px)}
+  .g-memory .g-line .btn {flex:1 0 auto}
+}
+@media(max-width:360px){
+  .g-memory .dawn-intro h2 {font-size:18px}
+}
+.g-note {display:grid;gap:6px;min-width:0}
+.g-memory details[open] .g-note {margin-top:12px}
+.g-note pre {max-height:clamp(170px,35dvh,420px);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;font:inherit;color:var(--text);unicode-bidi:plaintext}
+.g-note pre:focus-visible {outline:2px solid var(--orange-ink);outline-offset:3px}
+
+/* Live runs share the workspace type scale and wrap long tool names on mobile. */
+.guild-ui :is([data-chats],[data-runner],[data-runs]):empty {display:none}
+.g-activity,.g-question,.g-question fieldset,.g-activity ol {display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.g-activity,.g-question {background:var(--subtle);padding:clamp(12px,2vw,20px);border-radius:12px;font-size:14px;line-height:1.55}
+.g-activity [role=status] {white-space:pre-wrap;max-height:18rem;overflow:auto}
+.g-activity [role=status] strong {color:var(--orange-ink);text-transform:capitalize}
+.g-activity ol,.g-question fieldset {margin:0;padding:0;border:0}
+.g-activity ol {list-style:none;max-height:19rem;overflow:auto}
+.g-activity li {display:flex;align-items:baseline;gap:8px}
+.g-activity li svg {flex:none;align-self:flex-start;margin-top:3px}
+.g-activity li small:last-child {margin-inline-start:auto;flex:none;max-width:38%}
+.g-activity li[data-stage=completed] svg,.g-added {color:var(--success)}
+.g-activity li[data-stage=inProgress] svg,.g-activity li[data-stage=in_progress] svg {color:var(--orange-ink)}
+.g-activity details,.guild-ui [data-runner] details {padding-top:10px;border-top:1px solid var(--line)}
+.g-activity details pre {background:var(--surface);max-height:24rem;overflow:auto;tab-size:4;white-space:pre}
+.g-removed {color:var(--danger)}
+.g-question legend {padding:0;font-weight:650;margin-bottom:4px}
+.g-question .g-check {padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);cursor:pointer}
+.g-question .g-check:has(:checked) {border-color:var(--orange);background:var(--orange-soft)}
+.g-question small {display:block}
+.guild-ui [data-ended] {opacity:.78}
+.guild-ui [data-runner] ul {padding-inline-start:20px;max-height:16rem;overflow:auto}
+.guild-ui [data-runner] code {display:inline-block;padding:3px 6px}
+.guild-ui [data-runner] details[open]>.g-stack {margin-top:12px}
+.guild-ui [data-chats] .btn {font-size:13px}
+.guild-ui [data-panel=steer] summary {color:var(--orange-ink)}
+@media(max-width:540px) {
+  .guild-ui [data-run] {padding:14px}
+  .guild-ui [data-run] .g-line small {margin-inline-start:0}
+  .g-activity li {gap:5px;font-size:13px}
+}
+
+.guild-ui .g-usage meter {display:block;width:100%;height:16px;accent-color:var(--orange-ink)}
+.guild-ui .g-usage .g-line {justify-content:space-between}
+.guild-ui .g-usage span {font-variant-numeric:tabular-nums}

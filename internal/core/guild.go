@@ -1,0 +1,585 @@
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/cogniloom/dayguild/internal/codex"
+	"sort"
+	"strings"
+	"time"
+)
+
+// GuildLimits is supplied by the subscription service. Enforcement is inside
+// Store.Write so REST, MCP, batch edits, scheduled work and approvals agree.
+type GuildLimits struct {
+	Portfolios int `json:"portfolios"`
+	Projects   int `json:"projects"`
+	Guests     int `json:"guests"`
+}
+type GuildDraft struct {
+	Meta
+	Name     string   `json:"name"`
+	Step     int      `json:"step"`
+	Answers  []string `json:"answers"`
+	Question string   `json:"question"`
+	Done     bool     `json:"done"`
+}
+type GuildProfile struct {
+	ResourceID   string `json:"resourceId"`
+	Instructions string `json:"instructions"`
+	Model        string `json:"model"`
+	Effort       string `json:"effort"`
+}
+type GuildModel struct {
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Efforts       []string `json:"efforts"`
+	DefaultEffort string   `json:"defaultEffort"`
+	IsDefault     bool     `json:"isDefault"`
+}
+type GuildDevice struct {
+	URL  string `json:"url"`
+	Code string `json:"code"`
+}
+type GuildConfig struct {
+	LiveSupported bool            `json:"liveSupported,omitempty"`
+	Features      *codex.Features `json:"features,omitempty"`
+	Mode          string          `json:"mode"`
+	Background    bool            `json:"background"`
+	AutoClose     bool            `json:"autoClose"`
+	Connected     bool            `json:"connected"`
+	Model         string          `json:"model"`
+	Effort        string          `json:"effort"`
+	Online        bool            `json:"online"`
+	Paired        bool            `json:"paired"`
+	Device        *GuildDevice    `json:"device,omitempty"`
+	Models        []GuildModel    `json:"models"`
+	RateLimits    json.RawMessage `json:"rateLimits,omitempty"`
+}
+type GuildPush struct {
+	Platform string `json:"platform,omitempty"`
+	Token    string `json:"token,omitempty"`
+	Endpoint string `json:"endpoint"`
+	Keys     struct {
+		Auth   string `json:"auth"`
+		P256DH string `json:"p256dh"`
+	} `json:"keys"`
+	Remove bool `json:"remove,omitempty"`
+}
+type GuildMemory struct {
+	Project  string `json:"project"`
+	Topic    string `json:"topic"`
+	Revision int64  `json:"revision"`
+	Body     string `json:"body"`
+}
+
+// The encrypted personal row belongs to this user within this Guild only.
+func (s *Service) SetGuildMemory(p Principal, note *GuildMemory) error {
+	return s.Store.Write(p, func(t *Tx) error {
+		if e := t.validatePrincipal(p); e != nil {
+			return e
+		}
+		a := t.personal(p.ID)
+		a.MemoryNote = note
+		a.MemoryGeneration = ID()
+		a.Conversations = nil
+		a.ChatThread = ""
+		t.silent = true
+		return t.put(guildPrivate, a)
+	})
+}
+
+type GuildPrivate struct {
+	Conversations    []guildConversation
+	MemoryNote       *GuildMemory
+	MemoryGeneration string
+	Meta
+	Config                         GuildConfig
+	Profiles                       []GuildProfile
+	WorkerHash, APIKey, ChatThread string
+	Seen, DeviceUntil              int64
+	Push                           []GuildPush
+	EmailEnabled                   bool
+}
+type GuildNotice struct {
+	Meta
+	Owner string `json:"-"`
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	At    string `json:"at"`
+	Read  bool   `json:"read"`
+}
+type guildInbox struct {
+	GuildNotice
+	Recipient string
+	Delivery  int
+	Next      int64
+}
+type GuildMember struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	Role  string `json:"role"`
+}
+
+const (
+	guildDraft        = "dg-setup"
+	guildPrivate      = "dg-personal"
+	guildRun          = "dg-work"
+	guildNotification = "dg-notice"
+)
+
+// OnGuildWork registers a nonblocking, post-commit wakeup callback.
+func (s *Store) OnGuildWork(fn func(string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onWork = fn
+}
+
+func NewGuildStore(path string, key []byte, limits GuildLimits) (*Store, error) {
+	if len(key) != 32 || limits.Portfolios < 1 || limits.Projects < 1 || limits.Guests < 0 {
+		return nil, fmt.Errorf("invalid guild storage configuration")
+	}
+	s, e := openStore(path, key)
+	if e == nil {
+		s.guild = &limits
+	}
+	return s, e
+}
+func (s *Service) GuildLogin(m GuildMember, owner bool, agent string) (string, error) {
+	var current *User
+	e := s.Store.Write(Principal{}, func(t *Tx) error {
+		if !entityIDPattern.MatchString(m.ID) || !validateEmail(m.Email) || !text(m.Name, 120) {
+			return Bad("Invalid identity.")
+		}
+		existing, _ := get[User](t, "user", m.ID)
+		if existing != nil && activeUser(existing) {
+			if (existing.Role == "admin") != owner {
+				return Forbidden()
+			}
+			current = existing
+			return nil
+		}
+		if owner && len(all[User](t, "user")) > 0 {
+			return Forbidden()
+		}
+		role := "editor"
+		if owner {
+			role = "admin"
+		}
+		current = &User{Meta: Meta{ID: m.ID}, Email: m.Email, Role: role, Name: m.Name}
+		if existing != nil {
+			current.Meta = existing.Meta
+		}
+		if err := t.put("user", current); err != nil {
+			return err
+		}
+		if owner {
+			draft := &GuildDraft{Meta: Meta{ID: "first"}, Name: s.WorkspaceName, Answers: []string{}}
+			if err := t.put(guildDraft, draft); err != nil {
+				return err
+			}
+			if err := newTeammate(t, "dawn", "Dawn", "Guild Steward"); err != nil {
+				return err
+			}
+		}
+		t.event("guild.joined", m.ID, m.Name, nil)
+		return nil
+	})
+	if e != nil {
+		return "", e
+	}
+	token, _, e := s.NewBrowserSession(current, agent)
+	return token, e
+}
+func (s *Service) GuildDisable(p Principal, id string) error {
+	if !p.IsAdmin() || p.ID == id {
+		return Forbidden()
+	}
+	return s.Store.Write(p, func(t *Tx) error {
+		u, e := get[User](t, "user", id)
+		if e != nil {
+			return e
+		}
+		if u.Role == "admin" {
+			return Forbidden()
+		}
+		u.Disabled = true
+		if e = t.put("user", u); e != nil {
+			return e
+		}
+		if e = revokeUserCredentials(t, id); e != nil {
+			return e
+		}
+		if a, _ := get[GuildPrivate](t, guildPrivate, id); a != nil {
+			if e = t.remove(guildPrivate, id, a.Version); e != nil {
+				return e
+			}
+		}
+		for _, j := range all[GuildJob](t, guildRun) {
+			if j.Owner == id && j.live() {
+				if e = j.finish(t, "cancelled", "Membership ended."); e != nil {
+					return e
+				}
+			}
+		}
+		t.event("guild.left", id, u.Name, nil)
+		return nil
+	})
+}
+func newTeammate(t *Tx, id, name, role string) error {
+	r := &Resource{Meta: Meta{ID: id}, Name: name, Role: role, Kind: "agent", Color: "#13795b", HoursPerDay: 8, Weekdays: []int{1, 2, 3, 4, 5}, Skills: []string{}, Leave: []Leave{}}
+	if e := validateResource(r); e != nil {
+		return e
+	}
+	return t.put("resource", r)
+}
+func (t *Tx) personal(id string) *GuildPrivate {
+	a, _ := get[GuildPrivate](t.unrestricted(), guildPrivate, id)
+	if a == nil {
+		a = &GuildPrivate{Meta: Meta{ID: id}, Profiles: []GuildProfile{}, Config: GuildConfig{Models: []GuildModel{}}}
+	}
+	if a.Config.Models == nil {
+		a.Config.Models = []GuildModel{}
+	}
+	return a
+}
+func (t *Tx) notice(id, title, body string) error {
+	if id == "" {
+		return nil
+	}
+	if u, _ := get[User](t.unrestricted(), "user", id); !activeUser(u) {
+		return nil
+	}
+	n := &guildInbox{Recipient: id, GuildNotice: GuildNotice{Title: title, Body: body, At: Now()}}
+	return t.put(guildNotification, n)
+}
+
+// Only final committed assignment edges can start a job. The original actor
+// remains the payer. A handoff keeps the original actor and its limits.
+func (t *Tx) guildCommit() error {
+	tx := t.unrestricted()
+	var bases, users bool
+	var records []string
+	for k := range t.changes {
+		kind, id := splitKey(k)
+		switch kind {
+		case "base":
+			bases = true
+		case "user":
+			users = true
+		case "record":
+			records = append(records, id)
+		case "resource":
+			if id == "dawn" {
+				a, e := get[Resource](tx, "resource", id)
+				if e != nil || a.Kind != "agent" || a.Archived || a.UserID != "" {
+					return Bad("Dawn must remain an active assistant.")
+				}
+			}
+		}
+	}
+	if bases {
+		ports, projects := 0, 0
+		for _, b := range all[Base](tx, "base") {
+			if b.Kind == "portfolio" {
+				ports++
+			} else {
+				projects++
+			}
+		}
+		if ports > t.store.guild.Portfolios || projects > t.store.guild.Projects {
+			return &Problem{409, "Guild plan limit reached. Check the portfolio and project allowances."}
+		}
+	}
+	if users {
+		count := 0
+		for _, u := range all[User](tx, "user") {
+			if activeUser(u) {
+				count++
+			}
+		}
+		if count > t.store.guild.Guests+1 {
+			return &Problem{409, "Guild member limit reached."}
+		}
+	}
+	for _, id := range records {
+		old, _ := decode[Record](t.store.docs["record"][id])
+		r, _ := get[Record](tx, "record", id)
+		if r == nil {
+			continue
+		}
+		closed := tx.closedTask(r)
+		oldIDs := map[string]bool{}
+		if old != nil {
+			for _, a := range old.Assignees {
+				oldIDs[a] = true
+			}
+		}
+		var trail []string
+		for _, j := range all[GuildJob](tx, guildRun) {
+			if j.RecordID != id {
+				continue
+			}
+			if j.State == "handed_off" && j.SourceVersion == r.Version-1 {
+				trail = j.Trail
+			}
+			if j.live() && (closed || !hasString(r.Assignees, j.AgentID)) {
+				if e := j.finish(tx, "cancelled", "Task was closed or reassigned."); e != nil {
+					return e
+				}
+			}
+		}
+		if closed {
+			continue
+		}
+		for _, id := range r.Assignees {
+			if oldIDs[id] {
+				continue
+			}
+			oldIDs[id] = true
+			a, e := get[Resource](tx, "resource", id)
+			if e != nil || a.Archived {
+				continue
+			}
+			if a.Kind == "person" {
+				if e = tx.notice(a.UserID, "New assignment", "A task was assigned to you."); e != nil {
+					return e
+				}
+				continue
+			}
+			if a.Kind != "agent" || t.actor.ID == "" {
+				continue
+			}
+			u, e := get[User](tx, "user", t.actor.ID)
+			if e != nil || !activeUser(u) {
+				continue
+			}
+			person := tx.personal(u.ID)
+			job := newGuildJob(u.ID, "task")
+			job.AgentID = id
+			job.RecordID = r.ID
+			job.SourceVersion = r.Version
+			job.Trail = append(append([]string{}, trail...), id)
+			job.Input = r.Key + " · " + r.Title
+			job.TokenID = t.actor.TokenID
+			job.TokenScope = t.actor.TokenScope
+			if !person.Config.Background || !person.Config.Paired || !person.Config.Connected {
+				job.State = "blocked"
+				job.Text = "Connect your own worker and enable background work, then retry."
+			}
+			if len(job.Trail) > 6 || hasString(trail, id) {
+				job.State = "blocked"
+				job.Text = "Dawn needs a decision on a handoff cycle."
+			}
+			if e = tx.put(guildRun, job); e != nil {
+				return e
+			}
+			if e = tx.notice(u.ID, "Agent assignment", a.Name+" · "+job.State); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+func (t *Tx) closedTask(r *Record) bool {
+	if r.Archived {
+		return true
+	}
+	b, e := get[Base](t, "base", r.BaseID)
+	if e != nil || b.Archived {
+		return true
+	}
+	for _, s := range b.Statuses {
+		if s.ID == r.Status {
+			return s.Category == "done"
+		}
+	}
+	return true
+}
+func hasString(list []string, s string) bool {
+	for _, v := range list {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+func question(d *GuildDraft) string {
+	q := []string{"What should we call your Guild?", "What would you like your Guild to achieve first?", "What sources and constraints matter most?", "What should we call the first project?", "Who else should join me? List roles with commas, or choose Dawn only.", "How will we know the work is done?", "Ready for me to create your Guild’s first project?"}
+	if d.Step == 5 && len(d.Answers) > 4 {
+		if strings.Contains(strings.ToLower(d.Answers[4]), "review") {
+			return "What should the reviewer check before signing off?"
+		}
+		if strings.Contains(strings.ToLower(d.Answers[1]), "launch") {
+			return "What would make this launch a success?"
+		}
+	}
+	if d.Step == 2 {
+		answer := strings.ToLower(d.Answers[1])
+		switch {
+		case strings.Contains(answer, "app") || strings.Contains(answer, "software") || strings.Contains(answer, "code"):
+			return "Which repository and test command should your developers use?"
+		case strings.Contains(answer, "market") || strings.Contains(answer, "launch") || strings.Contains(answer, "campaign"):
+			return "Who is the audience, and which channels should we prioritize?"
+		case strings.Contains(answer, "plan") || strings.Contains(answer, "schedule"):
+			return "What dates and dependencies should I protect?"
+		}
+	}
+	if d.Step >= len(q) || d.Done {
+		return ""
+	}
+	return q[d.Step]
+}
+func (s *Service) GuildSetup(p Principal, step int, answer string, back bool) error {
+	if !p.IsAdmin() {
+		return Forbidden()
+	}
+	answer = strings.TrimSpace(answer)
+	return s.Store.Write(p, func(t *Tx) error {
+		d, e := get[GuildDraft](t, guildDraft, "first")
+		if e != nil {
+			return e
+		}
+		if d.Done || d.Step != step {
+			return Conflict()
+		}
+		if back {
+			if step == 0 {
+				return Bad("Already at first step.")
+			}
+			d.Step--
+			d.Answers = d.Answers[:d.Step]
+			return t.put(guildDraft, d)
+		}
+		if step < 6 {
+			if !text(answer, 1800) || (step == 0 || step == 3) && !text(answer, 120) {
+				return Bad("Provide a short answer. Names may contain up to 120 bytes.")
+			}
+			if step == 4 {
+				for _, role := range strings.Split(answer, ",") {
+					if !text(role, 100) {
+						return Bad("Separate short role names with commas.")
+					}
+				}
+			}
+			d.Answers = append(d.Answers, answer)
+			d.Step++
+			return t.put(guildDraft, d)
+		}
+		if answer != "confirm" {
+			return Bad("Review your setup first.")
+		}
+		if len(all[Base](t, "base")) > 0 {
+			return Bad("This Guild already has projects. To keep them intact, finish setup manually.")
+		}
+		b := DefaultBase("portfolio", "Project Portfolio", "PORT")
+		project := DefaultBase("project", d.Answers[3], "WORK")
+		project.Description = strings.Join([]string{d.Answers[1], d.Answers[2], "Done when " + d.Answers[5]}, "\n")
+		for _, base := range []*Base{b, project} {
+			if base == project {
+				base.ParentID = b.ID
+			}
+			if e = validateBase(t, base); e != nil {
+				return e
+			}
+			if e = t.put("base", base); e != nil {
+				return e
+			}
+			if e = defaultViews(t, base); e != nil {
+				return e
+			}
+		}
+		seen := map[string]bool{"dawn": true, "dawn only": true}
+		for _, role := range strings.Split(d.Answers[4], ",") {
+			role = strings.TrimSpace(role)
+			k := strings.ToLower(role)
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			if e = newTeammate(t, ID(), role, role); e != nil {
+				return e
+			}
+		}
+		d.Name = d.Answers[0]
+		d.Done = true
+		t.event("guild.initialized", d.ID, d.Name, nil)
+		if e = t.notice(p.ID, "Your Guild is ready", "Dawn created your first project."); e != nil {
+			return e
+		}
+		return t.put(guildDraft, d)
+	})
+}
+func (s *Service) GuildView(p Principal) (map[string]any, error) {
+	var out map[string]any
+	e := s.Store.Read(func(t *Tx) error {
+		if e := t.validatePrincipal(p); e != nil {
+			return e
+		}
+		d, e := get[GuildDraft](t, guildDraft, "first")
+		if e != nil {
+			return e
+		}
+		d.Question = question(d)
+		if !p.IsAdmin() {
+			d.Answers = []string{}
+			d.Done = true
+			d.Question = ""
+		}
+		a := t.personal(p.ID)
+		a.Config.Online = a.Seen > time.Now().Unix()-45
+		if a.DeviceUntil < time.Now().Unix() {
+			a.Config.Device = nil
+		}
+		members := []GuildMember{}
+		for _, u := range all[User](t, "user") {
+			if activeUser(u) {
+				members = append(members, GuildMember{u.ID, u.Name, u.Email, u.Role})
+			}
+		}
+		notices := []GuildNotice{}
+		for _, n := range all[guildInbox](t, guildNotification) {
+			if n.Recipient == p.ID {
+				notices = append(notices, n.GuildNotice)
+			}
+		}
+		sort.Slice(notices, func(i, j int) bool { return notices[i].At > notices[j].At })
+		if len(notices) > 100 {
+			notices = notices[:100]
+		}
+		type publicJob struct {
+			Activity       *codex.Activity `json:"activity,omitempty"`
+			Question       *codex.Question `json:"question,omitempty"`
+			TurnRef        string          `json:"turnRef,omitempty"`
+			Interactive    bool            `json:"interactive,omitempty"`
+			Pending        string          `json:"pending,omitempty"`
+			ConversationID string          `json:"conversationId,omitempty"`
+			ID             string          `json:"id"`
+			Kind           string          `json:"kind"`
+			State          string          `json:"state"`
+			AgentID        string          `json:"agentId"`
+			RecordID       string          `json:"recordId"`
+			Input          string          `json:"input"`
+			Text           string          `json:"text"`
+			At             string          `json:"at"`
+		}
+		jobs := []publicJob{}
+		for _, j := range all[GuildJob](t, guildRun) {
+			if j.Owner == p.ID && (j.RecordID == "" || t.canRecord(p, j.RecordID, false) && !t.hasFieldRestrictions(p)) {
+				pending := ""
+				if j.Pending != nil {
+					pending = j.Pending.Kind
+				}
+				jobs = append(jobs, publicJob{TurnRef: j.TurnRef, Activity: j.Activity, Question: j.Question, Interactive: j.Interactive, Pending: pending, ConversationID: j.ConversationID, ID: j.ID, Kind: j.Kind, State: j.State, AgentID: j.AgentID, RecordID: j.RecordID, Input: j.Input, Text: j.Text, At: j.At})
+			}
+		}
+		sort.Slice(jobs, func(i, j int) bool { return jobs[i].At > jobs[j].At })
+		if len(jobs) > 50 {
+			jobs = jobs[:50]
+		}
+		out = map[string]any{"threads": a.publicThreads(), "memoryNote": a.MemoryNote, "id": s.TenantID, "userId": p.ID, "owner": p.IsAdmin(), "name": d.Name, "members": members, "limits": s.Store.guild, "setup": d, "assistant": a.Config, "profiles": a.Profiles, "jobs": jobs, "notifications": notices, "emailEnabled": a.EmailEnabled, "pushEnabled": len(a.Push) > 0}
+		return nil
+	})
+	return out, e
+}

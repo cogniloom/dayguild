@@ -1,0 +1,26 @@
+name: dayguild-local
+services:
+  app:
+    build:
+      context: .
+      target: app
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 20s
+    ports:
+      - "127.0.0.1:7080:7080"
+    environment:
+      STRATA_PUBLIC_URL: http://localhost:7080
+      STRATA_ADMIN_EMAIL: admin@localhost.test
+      STRATA_ADMIN_PASSWORD: ${STRATA_ADMIN_PASSWORD:?Run bash scripts/up.sh first}
+      STRATA_DB_KEY: ${STRATA_DB_KEY:?Missing encryption key in .env}
+      STRATA_GITHUB_DB_KEY: ${STRATA_GITHUB_DB_KEY:?Missing encryption key in .env}
+      STRATA_INTEGRATION_KEY: ${STRATA_INTEGRATION_KEY:?Missing encryption key in .env}
+    volumes:
+      - data:/data
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,size=64m,uid=10001,gid=10001
+volumes:
+  data:

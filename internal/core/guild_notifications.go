@@ -1,0 +1,130 @@
+package core
+
+import (
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+type NoticeDelivery struct {
+	ID, Email string
+	Devices   []GuildPush
+}
+
+func (s *Service) GuildRename(p Principal, name string) error {
+	if !p.IsAdmin() || !text(name, 120) {
+		return Forbidden()
+	}
+	return s.Store.Write(p, func(t *Tx) error {
+		d, e := get[GuildDraft](t, guildDraft, "first")
+		if e != nil {
+			return e
+		}
+		d.Name = name
+		return t.put(guildDraft, d)
+	})
+}
+
+var mobileToken = regexp.MustCompile("^[A-Za-z0-9_:.~-]{16,}$")
+
+func validDevice(d GuildPush) bool {
+	if d.Platform == "ios" || d.Platform == "android" {
+		return len(d.Token) <= 4096 && mobileToken.MatchString(d.Token) && d.Endpoint == ""
+	}
+	u, e := url.Parse(d.Endpoint)
+	if e != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.Fragment != "" || len(d.Endpoint) > 4096 || d.Token != "" || d.Platform != "web" {
+		return false
+	}
+	switch host := u.Hostname(); {
+	case host == "fcm.googleapis.com", host == "updates.push.services.mozilla.com", host == "web.push.apple.com", strings.HasSuffix(host, ".push.apple.com"), strings.HasSuffix(host, ".notify.windows.com"), host == "push.services.mozilla.com":
+		return d.Remove || text(d.Keys.Auth, 256) && text(d.Keys.P256DH, 256)
+	}
+	return false
+}
+func (s *Service) GuildPreference(p Principal, operation, id string, enabled bool, d GuildPush) error {
+	return s.Store.Write(p, func(t *Tx) error {
+		if operation == "read" {
+			for _, n := range all[guildInbox](t, guildNotification) {
+				if n.Recipient == p.ID && !n.Read && (id == "" || id == n.ID) {
+					n.Read = true
+					if e := t.put(guildNotification, n); e != nil {
+						return e
+					}
+				}
+			}
+			return nil
+		}
+		a := t.personal(p.ID)
+		if operation == "preferences" {
+			a.EmailEnabled = enabled
+		} else {
+			if operation == "push" {
+				d.Platform = "web"
+			} else if d.Platform != "ios" && d.Platform != "android" {
+				return Bad("Unknown device platform.")
+			}
+			if !validDevice(d) {
+				return Bad("Unsupported notification destination.")
+			}
+			keep := []GuildPush{}
+			for _, old := range a.Push {
+				if old.Endpoint != d.Endpoint || old.Token != d.Token {
+					keep = append(keep, old)
+				}
+			}
+			if !d.Remove {
+				if len(keep) >= 10 {
+					return Bad("Remove an unused device before adding another.")
+				}
+				keep = append(keep, d)
+			}
+			a.Push = keep
+		}
+		return t.put(guildPrivate, a)
+	})
+}
+
+// Lease a notification without holding the store lock across delivery. The
+// transport sends generic text so lock screens cannot reveal project data.
+func (s *Service) NextNotice() (*NoticeDelivery, error) {
+	var result *NoticeDelivery
+	err := s.Store.Write(Principal{}, func(t *Tx) error {
+		now := time.Now().Unix()
+		for _, n := range all[guildInbox](t, guildNotification) {
+			if n.Delivery < 0 || n.Next > now || n.Read {
+				continue
+			}
+			t.silent = true
+			u, e := get[User](t, "user", n.Recipient)
+			a := t.personal(n.Recipient)
+			if e != nil || !activeUser(u) || !a.EmailEnabled && len(a.Push) == 0 || n.Delivery >= 5 {
+				n.Delivery = -1
+				if e := t.put(guildNotification, n); e != nil {
+					return e
+				}
+				continue
+			}
+			result = &NoticeDelivery{ID: n.ID, Devices: a.Push}
+			if a.EmailEnabled {
+				result.Email = u.Email
+			}
+			n.Delivery++
+			n.Next = now + int64(30<<n.Delivery)
+			return t.put(guildNotification, n)
+		}
+		return nil
+	})
+	return result, err
+}
+func (s *Service) NoticeDelivered(id string) error {
+	return s.Store.Write(Principal{}, func(t *Tx) error {
+		n, e := get[guildInbox](t, guildNotification, id)
+		if e != nil {
+			return e
+		}
+		n.Delivery = -1
+		t.silent = true
+		return t.put(guildNotification, n)
+	})
+}

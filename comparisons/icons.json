@@ -1,0 +1,82 @@
+{
+  "airtable": {
+    "file": "airtable.svg",
+    "source": "https://raw.githubusercontent.com/gilbarbara/logos/main/logos/airtable.svg"
+  },
+  "asana": {
+    "file": "asana.svg",
+    "source": "https://raw.githubusercontent.com/gilbarbara/logos/main/logos/asana-icon.svg"
+  },
+  "azure-devops": {
+    "file": "azure-devops.svg",
+    "source": "https://raw.githubusercontent.com/homarr-labs/dashboard-icons/main/svg/azure-devops.svg"
+  },
+  "clickup": {
+    "file": "clickup.svg",
+    "source": "https://raw.githubusercontent.com/gilbarbara/logos/main/logos/clickup-icon.svg"
+  },
+  "coda": {
+    "file": "coda.svg",
+    "source": "https://raw.githubusercontent.com/gilbarbara/logos/main/logos/coda-icon.svg"
+  },
+  "confluence": {
+    "file": "confluence.svg",
+    "source": "https://raw.githubusercontent.com/gilbarbara/logos/main/logos/confluence.svg"
+  },
+  "github": {
+    "file": "github.svg",
+    "source": "https://raw.githubusercontent.com/gilbarbara/logos/main/logos/github-icon.svg"
+  },
+  "gitlab": {
+    "file": "gitlab.svg",
+    "source": "https://raw.githubusercontent.com/gilbarbara/logos/main/logos/gitlab-icon.svg"
+  },
+  "google-workspace": {
+    "file": "google-workspace.png",
+    "source": "https://www.gstatic.com/images/branding/googleg_gradient/1x/googleg_gradient_standard_96dp.png"
+  },
+  "jira": {
+    "file": "jira.svg",
+    "source": "https://raw.githubusercontent.com/gilbarbara/logos/main/logos/jira.svg"
+  },
+  "linear": {
+    "file": "linear.svg",
+    "source": "https://raw.githubusercontent.com/gilbarbara/logos/main/logos/linear-icon.svg"
+  },
+  "lucid": {
+    "file": "lucid.png",
+    "source": "https://corporate-assets.lucid.co/co/cab2c5c2-21ed-4272-8606-4ce6e117da17.png"
+  },
+  "microsoft-planner": {
+    "file": "microsoft-planner.png",
+    "source": "https://planner.cloud.microsoft/favicon.ico"
+  },
+  "miro": {
+    "file": "miro.svg",
+    "source": "https://raw.githubusercontent.com/gilbarbara/logos/main/logos/miro-icon.svg"
+  },
+  "monday": {
+    "file": "monday.svg",
+    "source": "https://raw.githubusercontent.com/gilbarbara/logos/main/logos/monday-icon.svg"
+  },
+  "notion": {
+    "file": "notion.svg",
+    "source": "https://raw.githubusercontent.com/gilbarbara/logos/main/logos/notion-icon.svg"
+  },
+  "obsidian": {
+    "file": "obsidian.svg",
+    "source": "https://raw.githubusercontent.com/gilbarbara/logos/main/logos/obsidian-icon.svg"
+  },
+  "redmine": {
+    "file": "redmine.svg",
+    "source": "https://raw.githubusercontent.com/homarr-labs/dashboard-icons/main/svg/redmine.svg"
+  },
+  "trello": {
+    "file": "trello.svg",
+    "source": "https://raw.githubusercontent.com/gilbarbara/logos/main/logos/trello.svg"
+  },
+  "youtrack": {
+    "file": "youtrack.svg",
+    "source": "https://raw.githubusercontent.com/gilbarbara/logos/main/logos/youtrack.svg"
+  }
+}

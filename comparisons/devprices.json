@@ -1,0 +1,91 @@
+{
+  "github": {
+    "free": "Free for four, including private repositories",
+    "plan": "Team",
+    "seat": 4,
+    "billing": "Monthly list price",
+    "four": 16,
+    "costNote": "Team adds controls such as required reviews for private repositories.",
+    "mcp": "No separate quota found",
+    "mcpNote": "GitHub offers remote and local MCP servers. The underlying REST API has its own request limits.",
+    "priceUrl": "https://github.com/pricing",
+    "mcpUrl": "https://github.com/github/github-mcp-server",
+    "extraUrl": "https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api"
+  },
+  "jira": {
+    "free": "Free for up to 10 users",
+    "plan": "Standard",
+    "seat": 8.48,
+    "billing": "Monthly billing",
+    "four": 33.92,
+    "costNote": "The estimate uses the monthly Standard rate for four users because annual pricing uses seat tiers.",
+    "mcp": "Shared Rovo credits",
+    "mcpNote": "Enriched search and context calls use the organization’s Rovo credits. Atlassian bases usage on request complexity and data volume.",
+    "priceUrl": "https://www.atlassian.com/software/jira/pricing",
+    "mcpUrl": "https://support.atlassian.com/atlassian-ai-gateway/docs/use-atlassian-mcp-server/"
+  },
+  "gitlab": {
+    "free": "Free for up to 5 users per private top-level group on GitLab.com",
+    "plan": "Premium",
+    "seat": 29,
+    "billing": "Annual billing",
+    "four": 116,
+    "costNote": "Premium covers four licensed users for $1,392 per year.",
+    "mcp": "60 or 600 requests/minute",
+    "mcpNote": "GitLab.com allows each user 60 MCP requests per minute on Free and 600 on Premium or Ultimate. Where enabled, hourly caps are 3,600 and 5,000 respectively.",
+    "priceUrl": "https://about.gitlab.com/pricing/",
+    "mcpUrl": "https://docs.gitlab.com/user/model_context_protocol/mcp_server/",
+    "extraUrl": "https://docs.gitlab.com/releases/19/gitlab-19-5-released/"
+  },
+  "azure-devops": {
+    "free": "Free Basic access for the first 5 users",
+    "plan": "Basic",
+    "seat": 6,
+    "billing": "Monthly from user 6",
+    "four": 0,
+    "costNote": "Four people can use Boards and private Repos for free, then each user beyond five costs $6 per month.",
+    "mcp": "No separate quota found",
+    "mcpNote": "Microsoft offers local and remote MCP servers. The remote server requires an organization backed by Microsoft Entra.",
+    "priceUrl": "https://azure.microsoft.com/en-us/pricing/details/devops/azure-devops-services/",
+    "mcpUrl": "https://learn.microsoft.com/en-us/azure/devops/mcp-server/mcp-server-overview",
+    "extraUrl": "https://learn.microsoft.com/en-us/azure/devops/integrate/concepts/rate-limits"
+  },
+  "linear": {
+    "free": "Free for unlimited members with 2 teams and 250 issues",
+    "plan": "Basic",
+    "seat": 10,
+    "billing": "Annual billing",
+    "four": 40,
+    "costNote": "Basic raises the limit to five teams and removes the issue cap.",
+    "mcp": "No separate quota found",
+    "mcpNote": "Linear hosts its MCP server and supports OAuth or API keys. Linear publishes separate limits for GraphQL requests.",
+    "priceUrl": "https://linear.app/pricing",
+    "mcpUrl": "https://linear.app/docs/mcp",
+    "extraUrl": "https://linear.app/developers/rate-limiting"
+  },
+  "redmine": {
+    "free": "Free for four on your own server",
+    "plan": "Self-hosted",
+    "seat": null,
+    "billing": "No license fee",
+    "four": null,
+    "costNote": "Your team covers hosting, maintenance and backups.",
+    "mcp": "Community integration",
+    "mcpNote": "Redmine lists a third-party MCP plugin that applies each user’s permissions. Check the plugin and host settings for limits.",
+    "priceUrl": "https://www.redmine.org/",
+    "mcpUrl": "https://www.redmine.org/plugins/mcp_redmine"
+  },
+  "youtrack": {
+    "free": "Free for up to 10 users on YouTrack Cloud",
+    "plan": "Cloud",
+    "seat": 4.5,
+    "billing": "Annual billing, 11 users minimum",
+    "four": 49.5,
+    "costNote": "Four users can stay free, while the smallest paid subscription covers all 11 users for $594 a year.",
+    "mcp": "No separate quota found",
+    "mcpNote": "YouTrack Cloud includes an MCP server that accepts OAuth or a permanent token. Access follows the connected account’s permissions.",
+    "priceUrl": "https://www.jetbrains.com/youtrack/buy/",
+    "mcpUrl": "https://www.jetbrains.com/help/youtrack/cloud/model-context-protocol-server.html",
+    "extraUrl": "https://youtrack.jetbrains.com/articles/SUPPORT-A-2065/Do-the-10-free-users-included-in-the-paid-subscription"
+  }
+}

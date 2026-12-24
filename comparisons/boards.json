@@ -1,0 +1,160 @@
+[
+  {
+    "slug": "notion",
+    "name": "Notion",
+    "sources": [
+      [
+        "Intro to databases in Notion",
+        "https://www.notion.com/help/intro-to-databases"
+      ],
+      [
+        "Custom Agents in Notion",
+        "https://www.notion.com/help/custom-agents"
+      ]
+    ],
+    "summary": "Notion keeps project work inside pages and databases. Dayguild turns an assignment into a Codex run with a result to review.",
+    "freeTitle": "Four can share",
+    "freeDetail": "1,000 blocks for a shared workspace",
+    "mcpTitle": "180/min per connection",
+    "structure": "Pages and databases",
+    "ai": "Custom Agents",
+    "review": "Database status and page edits",
+    "verdict": "Notion suits a team whose source material lives in a wiki. Dayguild lets you share one selected memory with an agent and track the resulting task without giving it a whole knowledge base."
+  },
+  {
+    "slug": "trello",
+    "name": "Trello",
+    "sources": [
+      [
+        "Automation overview",
+        "https://support.atlassian.com/trello/docs/automation-overview/"
+      ],
+      [
+        "Use AI to help write or edit content",
+        "https://support.atlassian.com/trello/docs/use-atlassian-intelligence-to-help-write-or-edit-content/"
+      ]
+    ],
+    "summary": "Trello makes it easy to move a card through a board. Dayguild can start Codex when you assign the card and bring the work back for review.",
+    "freeTitle": "10 collaborators",
+    "freeDetail": "10 boards per Workspace",
+    "mcpTitle": "No separate quota found",
+    "structure": "Boards, lists and cards",
+    "ai": "Rules, buttons and AI editing",
+    "review": "Card moves and comments",
+    "verdict": "Choose Trello for simple card rules. In Dayguild a specialist can draft the update, follow your direction and pass the result to a reviewer."
+  },
+  {
+    "slug": "asana",
+    "name": "Asana",
+    "sources": [
+      [
+        "Asana AI Teammates",
+        "https://asana.com/product/ai/ai-teammates"
+      ],
+      [
+        "Asana approvals",
+        "https://help.asana.com/s/article/approvals"
+      ]
+    ],
+    "summary": "A four-person team can use Dayguild’s beta for $0. Asana Personal covers two people, and Starter for four costs $43.96 a month billed annually.",
+    "freeTitle": "2 users",
+    "freeDetail": "Four need a paid plan",
+    "mcpTitle": "No separate quota found",
+    "structure": "Projects and tasks",
+    "ai": "AI Teammates",
+    "review": "Formal approval tasks",
+    "verdict": "Asana fits teams that need structured stakeholder sign-off. Dayguild gives four people a shared board where Codex specialists can prepare and check the work before a human closes the task."
+  },
+  {
+    "slug": "clickup",
+    "name": "ClickUp",
+    "sources": [
+      [
+        "Super Agent instructions, Skills, triggers, knowledge, and memory",
+        "https://help.clickup.com/hc/en-us/articles/37092796379927-Super-Agent-instructions-Skills-triggers-knowledge-and-memory"
+      ],
+      [
+        "What are Super Agents?",
+        "https://help.clickup.com/hc/en-us/articles/31010910371991-What-are-Super-Agents"
+      ]
+    ],
+    "summary": "ClickUp bundles workspace AI and meters MCP tool calls by plan. Dayguild lets you bring your Codex subscription and has no daily or monthly MCP cap.",
+    "freeTitle": "Unlimited members",
+    "freeDetail": "60 MB storage on Free",
+    "mcpTitle": "100/day free · 300/day Core",
+    "structure": "Tasks and workspace knowledge",
+    "ai": "Super Agents",
+    "review": "Human approval for critical decisions",
+    "verdict": "ClickUp suits teams that want agents to draw on existing workspace knowledge. Dayguild gives you control over each specialist’s reasoning effort and which LoomLedger note it receives."
+  },
+  {
+    "slug": "microsoft-planner",
+    "name": "Microsoft Planner",
+    "sources": [
+      [
+        "What is Planner Agent in Copilot?",
+        "https://support.microsoft.com/en-us/planner/what-is-planner-agent-in-copilot"
+      ],
+      [
+        "Create buckets to sort your tasks",
+        "https://support.microsoft.com/en-us/planner/create-buckets-to-sort-your-tasks"
+      ]
+    ],
+    "summary": "Planner fits teams already paying for Microsoft 365. Dayguild gives a small team a shared board and a direct way to assign work to Codex.",
+    "freeTitle": "Eligible Microsoft 365 plan",
+    "freeDetail": "Basic Planner is included",
+    "mcpTitle": "No separate quota found",
+    "structure": "Plans, buckets and tasks",
+    "ai": "Planner Agent in Copilot",
+    "review": "Plan updates in Copilot",
+    "verdict": "Planner makes sense if Microsoft 365 is where your team already works. In Dayguild, Dawn can plan a project with you and hand specific assignments to specialists using your Codex account."
+  },
+  {
+    "slug": "monday",
+    "name": "monday.com",
+    "sources": [
+      [
+        "Get started with WorkForms",
+        "https://support.monday.com/hc/en-us/articles/360000358700-Get-started-with-WorkForms"
+      ],
+      [
+        "Run and manage your AI agents",
+        "https://support.monday.com/hc/en-us/articles/38411316441874-Run-and-manage-your-AI-agents"
+      ],
+      [
+        "Build and configure your AI agent",
+        "https://support.monday.com/hc/en-us/articles/38411699315346-Build-and-configure-your-AI-agent"
+      ]
+    ],
+    "summary": "monday.com starts with forms and configurable boards. Dayguild starts with Dawn, who helps define the project and assign work to Codex specialists.",
+    "freeTitle": "2 seats",
+    "freeDetail": "Four need a paid plan",
+    "mcpTitle": "200/day free · 1,000/day Basic",
+    "structure": "WorkForms and board items",
+    "ai": "Board agents",
+    "review": "Board updates and assignments",
+    "verdict": "Choose monday.com for structured intake from a form. Dayguild suits a team that wants Dawn to clarify a request, assign a specialist and pause for a decision when the work needs direction."
+  },
+  {
+    "slug": "airtable",
+    "name": "Airtable",
+    "sources": [
+      [
+        "Building and sharing forms in Airtable",
+        "https://support.airtable.com/articles/9431794285-building-and-sharing-forms-in-airtable"
+      ],
+      [
+        "Using Airtable AI in fields",
+        "https://support.airtable.com/articles/8052242094-using-airtable-ai-in-fields"
+      ]
+    ],
+    "summary": "Airtable is strongest when every submission is a record. Dayguild is built for handing a task to a specialist and reviewing the finished work.",
+    "freeTitle": "5 editors or creators",
+    "freeDetail": "Per workspace",
+    "mcpTitle": "1,000/month free · 100,000 Team",
+    "structure": "Tables, records and forms",
+    "ai": "Field agents",
+    "review": "Generated field values",
+    "verdict": "Choose Airtable for a repeatable result in each row. Dayguild lets a specialist compare several submissions, explain the trade-offs and pass a recommendation to a reviewer."
+  }
+]

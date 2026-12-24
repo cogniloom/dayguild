@@ -1,0 +1,52 @@
+import type {Guild} from './guild-state.js';
+
+export type Expression = 'welcome'|'question'|'working'|'review'|'celebrate'|'concern';
+type Job=Guild['jobs'][number];
+export const expressions: Record<Expression,string> = {
+    welcome:'Dawn waving hello', question:'Dawn has a question', working:'Dawn taking notes',
+    review:'Dawn asking for your review', celebrate:'Dawn celebrating', concern:'Dawn needs your help'
+};
+export function portrait(state:Expression) {
+    return `<span class="dawn-portrait" data-expression="${state}" role="img" aria-label="${expressions[state]}"></span>`;
+}
+
+export function jobExpression(j:Job):Expression {
+    switch(j.state) {
+        case 'running':return j.question&&!j.pending?'question':'working';
+        case 'review':return 'review';
+        case 'uncertain':case 'failed':return 'concern';
+        case 'blocked':return /[?？]$/.test(j.text.trim())?'question':'concern';
+        case 'done':
+            if (j.kind==='chat') return /[?？]$/.test(j.text.trim())?'question':'welcome';
+            return 'celebrate';
+        default:return 'welcome';
+    }
+}
+
+// Stay truthful about a queued assignment. Only a live lease means work has begun.
+export function presence(g:Guild):[Expression,string] {
+    const own=g.jobs.filter(j=>j.kind==='chat'||j.kind==='task'&&j.agentId==='dawn');
+    if(own.some(j=>j.state==='running'&&j.question&&!j.pending))return ['question','I need your input below before I can continue.'];
+    if(own.some(j=>j.state==='running'))return g.assistant.online
+        ?['working','I’m working on it. I’ll put my notes here.']
+        :['concern','I lost contact with your computer. Let’s check the last update.'];
+    if(own.some(j=>j.state==='review'))return ['review','I have work ready for you to review.'];
+    if(own.some(j=>j.state==='queued'))return g.assistant.online
+        ?['welcome','Your request is next in line.']
+        :['concern','I’ve saved your request. Open Dayguild Connect when you’re ready.'];
+    const last=own[0];
+    if(last && ['failed','uncertain','blocked'].includes(last.state))
+        return jobExpression(last)==='question'?['question','I have a question before I continue.']:['concern','I hit a snag. Let’s check the last update together.'];
+    if(last?.state==='done' && jobExpression(last)==='question')return ['question','I’ve got a question for you below.'];
+    if(last?.state==='done' && last.kind==='task')return ['celebrate','That one’s done. What’s next?'];
+    if(g.assistant.device)return ['review','Finish signing in at OpenAI so we can get started.'];
+    if(g.assistant.paired&&!g.assistant.online)return ['concern','I’m waiting for your computer to reconnect.'];
+    if(g.setup.done&&g.owner&&!own.length&&g.notifications.some(n=>!n.read&&n.title==='Your Guild is ready'))
+        return ['celebrate','Your Guild is ready! Let’s pick a first task.'];
+    if(!g.assistant.connected)return ['welcome','Connect your own Codex account to work with me.'];
+    return ['welcome','I’m here. What are we working on today?'];
+}
+export function livePortrait(g:Guild) {
+    const [state,line]=presence(g);
+    return `<div class="dawn-presence" data-live-dawn><div class="dawn-art">${portrait(state)}</div><div><h2>Ask Dawn</h2><p aria-live="polite">${line}</p></div></div>`;
+}

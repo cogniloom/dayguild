@@ -1,0 +1,39 @@
+{
+  "name": "Dayguild",
+  "short_name": "Dayguild",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#faf7f2",
+  "theme_color": "#faf7f2",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "id": "/",
+  "description": "Coordinate projects, tasks and agent assignments with Dawn.",
+  "shortcuts": [
+    {
+      "name": "Ask Dawn",
+      "url": "/#dawn"
+    },
+    {
+      "name": "My work",
+      "url": "/#my-work"
+    },
+    {
+      "name": "Notifications",
+      "url": "/#notifications"
+    }
+  ]
+}

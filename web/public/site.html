@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dayguild — A project board that puts Codex to work</title>
+<meta name="description" content="Assign tasks to AI agents on a shared project board. Dayguild starts work in your Codex, brings questions back to you and keeps results with the task.">
+<meta name="theme-color" content="#fff0ce">
+<meta property="og:title" content="Dayguild — Assign a task. Codex gets to work.">
+<meta property="og:description" content="A project board for people and AI agents, powered by your own Codex.">
+<meta property="og:image" content="https://dayguild.com/assets/sunrise.webp">
+<link rel="canonical" href="https://dayguild.com/">
+<link rel="icon" href="/assets/dayguild-mark.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/assets/sunrise.webp" as="image" fetchpriority="high">
+<link rel="preload" href="/assets/source-serif-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/source-serif-italic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site.css?v=6">
+<script src="/site.js?v=4" defer></script>
+</head>
+<body>
+<a href="#main" class="skip">Skip to content</a>
+<svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<symbol id="up" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17M13 5l7 7-7 7"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="brief" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 8h.1M7 12h.1M7 16h.1M10 8h7M10 12h7M10 16h5"/></symbol>
+<symbol id="write" viewBox="0 0 24 24"><path d="M11 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-6"/><path d="m9 15 1-4 9-9 3 3-9 9-4 1Zm8-11 3 3"/></symbol>
+<symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5"/></symbol>
+<symbol id="bookmark" viewBox="0 0 24 24"><path d="M7 3h10q2 0 2 2v16l-7-5-7 5V5q0-2 2-2Z"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5 10-11"/></symbol>
+<symbol id="reset" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1.1 7"/></symbol>
+<symbol id="person" viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 5 0 0 1 14 0v2m3-13v6m-3-3h6"/></symbol>
+<symbol id="list" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+</svg>
+<main id="main">
+<div class="hero">
+<header class="wrap">
+<a href="#main" class="logo"><img src="/assets/dayguild-mark.svg" width="44" height="44" alt="">Dayguild</a>
+<nav id="links" aria-label="Main"><a href="#how">How it works</a><a href="#dawn">Meet Dawn</a><a href="#pricing">Pricing</a><a href="https://dayguild.com/compare/">Compare</a><a href="https://dayguild.com/downloads/">Downloads</a><a href="#faq">FAQ</a></nav>
+<div class="session"><a href="/guild/login?mode=login">Sign in</a><a class="button" href="/guild/login?mode=signup">Sign up <svg><use href="#up"/></svg></a>
+<button id="menu" aria-label="Menu" aria-controls="links" aria-expanded="false"><svg><use href="#list"/></svg></button></div>
+</header>
+<div class="stage wrap">
+<div class="intro">
+<h1>Assign a task.<br>Codex <em>gets to work.</em></h1>
+<p>Dayguild is a project board for people and AI agents. Assign a task to Dawn and she uses your Codex to get started. Her questions and drafts come back to the same task for review.</p>
+<div class="actions"><a class="button" href="/guild/login?mode=signup">Create your Guild <svg><use href="#up"/></svg></a><a class="inline" href="#how">Try the demo <svg class="south"><use href="#arrow"/></svg></a></div>
+</div>
+<article class="ticket" aria-label="Interactive sample task">
+<div class="crumb"><svg><use href="#brief"/></svg><strong>Website launch</strong><span>/ DG-24</span>
+<button class="reset" data-reset aria-label="Restart example" title="Restart example"><svg><use href="#reset"/></svg></button></div>
+<h2>Draft the release notes</h2>
+<div class="meta"><div>Assignee <span class="avatar"></span><b>Dawn</b></div><div>Status <i class="run"></i><b data-state>In progress</b></div></div>
+<div class="reply"><span class="avatar"></span><div><div class="author">Dawn <small>Just now</small></div>
+<p data-answer aria-live="polite">I’ve read the release brief. Should I include the pricing changes?</p>
+<div class="decide"><button data-price="yes">Include pricing</button><button data-price="no">Leave it out</button></div>
+<a class="inline see-draft" href="#how" hidden>Review the draft <svg><use href="#arrow"/></svg></a>
+</div></div>
+</article>
+</div>
+<svg viewBox="0 0 1600 40" preserveAspectRatio="none" class="wave" aria-hidden="true"><path d="M0 22C320-18 645 37 927 22S1330 4 1600 19V41H0Z"/></svg>
+</div>
+<section class="story wrap" id="how">
+<h2>One task. One <em>shared record.</em></h2>
+<p class="lead">Skip copying briefs into chat and pasting answers back into tickets. Assigning the task starts Codex. Your team can follow the decisions and review the result in one place.</p>
+<div class="tour" id="product">
+<div class="steps" aria-label="Walk through an example">
+<div class="step"><button class="step-title" aria-expanded="true" aria-controls="assign" data-go="0"><span>01</span>Assign the work<svg><use href="#arrow"/></svg></button>
+<div id="assign"><p>Write the brief once. With background work enabled, assigning it to Dawn starts a run on your connected Codex account.</p><button class="next" data-go="1">Guide the agent <svg><use href="#arrow"/></svg></button></div></div>
+<div class="step"><button class="step-title" aria-expanded="false" aria-controls="guide" data-go="1"><span>02</span>Guide the agent<svg><use href="#arrow"/></svg></button>
+<div id="guide" hidden><p>Answer a question or change direction while the agent works. A specialist can take over when a task needs a different skill.</p><button class="next" data-go="2">Review the result <svg><use href="#arrow"/></svg></button></div></div>
+<div class="step"><button class="step-title" aria-expanded="false" aria-controls="review" data-go="2"><span>03</span>Review the result<svg><use href="#arrow"/></svg></button>
+<div id="review" hidden><p>Check the draft against the brief. With manual review on, you choose when the task is done. Your team can see the outcome on the board.</p><button class="next" data-reset>Replay example <svg><use href="#reset"/></svg></button></div></div>
+</div>
+<div id="preview" aria-label="Example project" tabindex="-1">
+<div class="window">
+<aside aria-hidden="true">
+<img src="/assets/dayguild-mark.svg" width="38" height="38" alt="">
+<svg viewBox="0 0 24 24"><path d="m3 10 9-8 9 8v11h-7v-7h-4v7H3Z"/></svg>
+<svg viewBox="0 0 24 24"><path d="M2 19V5q0-1 1-1h6l3 3h9q1 0 1 1v11q0 1-1 1H3q-1 0-1-1Z"/></svg>
+<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="m8 12 3 3 6-7"/></svg>
+<svg viewBox="0 0 24 24"><path d="M5 18a9 9 0 1 1 5 3l-7 1Z"/></svg>
+<svg viewBox="0 0 24 24"><path d="M6 20v-6m6 6V8m6 12V3"/></svg>
+</aside>
+<div class="issue">
+<div class="crumb">Project <span>/</span><strong>Website launch</strong><small>Example</small></div>
+<h3>Draft the release notes</h3>
+<div class="meta"><div>Assignee <span class="avatar"></span><b>Dawn</b></div><div>Status <i class="dot"></i><b id="tour-state">Assigned</b></div></div>
+<div class="stage-content" aria-live="polite">
+<div data-view="0"><h4><svg><use href="#brief"/></svg>Brief</h4>
+<p>Write a short update for customers. Cover the new CSV export and saved filters. Keep it under 100 words. Team pricing changes at renewal.</p>
+<div class="event"><svg><use href="#person"/></svg>You assigned this task to Dawn <small>Just now</small></div></div>
+<div data-view="1" hidden><h4><svg><use href="#write"/></svg>Dawn has a question</h4>
+<p>Should I include the pricing changes?</p>
+<div class="decide"><button data-price="yes">Include pricing</button><button data-price="no">Leave it out</button></div></div>
+<div data-view="2" hidden><h4><svg><use href="#brief"/></svg>Dawn’s draft</h4>
+<p id="draft">You can now save filters for the views you use most. Export the rows you need as a CSV, ready to share with your team.</p>
+<div class="decide"><button id="approve">Approve draft</button><button data-go="1">Change the brief</button></div>
+<div class="event" id="accepted" tabindex="-1" hidden><svg><use href="#check"/></svg>Approved by you · Task complete</div></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</section>
+<section class="guide" id="dawn">
+<div class="wrap">
+<div><h2>Meet <em>Dawn,</em><br>your Guild guide.</h2>
+<p class="lead">Tell Dawn what you’re trying to ship. She’ll ask what matters, help set up your first project and work alongside the specialists you choose.</p>
+<dl>
+<div><dt><svg><use href="#write"/></svg>Set the brief together</dt><dd>Give Dawn your goal, a deadline and a way to tell when the work is done.</dd></div>
+<div><dt><svg><use href="#layers"/></svg>Choose a model for each role</dt><dd>Use a faster setting for a first draft and deeper reasoning for a reviewer.</dd></div>
+<div><dt><svg><use href="#bookmark"/></svg>Set the review process</dt><dd>Choose which assignments need your approval and which an agent can close on its own.</dd></div>
+</dl></div>
+<img class="portrait" loading="lazy" src="/assets/dawn-guide.webp" alt="Dawn, your Guild guide, taking notes" width="1120" height="1400">
+</div>
+</section>
+<div class="plans wrap">
+<section id="pricing"><h2>One public <br>beta plan.</h2>
+<p>Start a Guild with up to three teammates, one portfolio and five projects. Dayguild is free during the public beta. More plans are coming.</p>
+<p>Use your own ChatGPT subscription with Codex or pay OpenAI separately for API use.</p>
+<a class="button" href="/guild/login?mode=signup">Create your Guild <svg><use href="#up"/></svg></a></section>
+<section id="faq"><h2>Questions</h2>
+<details><summary>Do I need a ChatGPT subscription?</summary><p>You can plan projects and invite teammates before connecting Codex. To run agents, sign in with a ChatGPT plan that includes Codex through Dayguild Connect, or provide your own OpenAI API key for hosted work.</p></details>
+<details><summary>What runs on my computer?</summary><p>With a subscription, Dayguild Connect runs Codex on a computer you control. Keep it awake and online while agents work. Offline assignments wait for it to reconnect. <a class="download-link" href="https://dayguild.com/downloads/">Download Dayguild Connect</a> for Windows x64 and ARM64, Apple silicon Macs or x86-64 Linux. The Windows and Mac previews are unsigned.</p></details>
+<details><summary>Can agents finish tasks on their own?</summary><p>You choose whether agents can start assignments in the background and close completed tasks automatically. Leave automatic completion off to review the result first. You can interrupt a running task or ask for changes along the way.</p></details>
+<details><summary>Can I try this with my team?</summary><p>Invite up to three people to your Guild. Assign tasks to people and agents on the same board. Each member connects their own Codex account. Your personal chats stay private, and task results follow project access.</p></details>
+<details><summary>Who can see my projects?</summary><p>Your Guild is private. You can invite up to three other people and control their access to projects.</p></details>
+<details><summary>What does Dayguild send to Codex?</summary><p>For an agent assignment, the task, project context, agent instructions and any note you’ve chosen go to your runner and model provider. A subscription sign-in stays on your computer. A hosted run uses your encrypted API key on Dayguild’s servers.</p></details>
+</section>
+</div>
+</main>
+<div class="landscape" aria-hidden="true"></div>
+<footer class="wrap"><a href="#main" class="logo"><img src="/assets/dayguild-mark.svg" width="38" height="38" alt="">Dayguild</a><nav aria-label="Footer"><a href="#how">How it works</a><a href="#pricing">Public beta</a><a href="https://dayguild.com/compare/">Compare</a><a href="https://dayguild.com/downloads/">Downloads</a><a href="#faq">FAQ</a><a href="https://github.com/cogniloom/dayguild">GitHub</a><a href="/guild/login?mode=login">Sign in</a></nav><small>© Dayguild</small>
+<div class="made-in">
+  <span>Hosted in the EU by an EU provider.</span>
+  <span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21 3.2 12.2C-2 6.7 5.2-.5 10.6 4.5L12 6l1.4-1.5C18.8-.5 26 6.7 20.8 12.2Z"/></svg>Made with love in Switzerland and Estonia.</span>
+</div>
+</footer>
+</body></html>

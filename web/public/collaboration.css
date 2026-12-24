@@ -1,0 +1,40 @@
+/* Shared work: compact, warm surfaces with clear section navigation. */
+.shared-work,.shared-project{max-width:1200px;margin:0 auto;color:var(--text);padding:8px 0 24px}
+.shared-work .page-intro,.shared-project>header{margin-bottom:20px;gap:20px;align-items:center}
+.shared-work h2,.shared-project h2{font-size:clamp(25px,3vw,36px);letter-spacing:-.045em;margin:4px 0 8px;line-height:1.15}
+.shared-work p,.shared-project p{color:var(--muted);line-height:1.5;margin:8px 0 12px}
+.shared-eyebrow{font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.09em;color:var(--orange-ink,var(--muted))}
+.shared-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0}
+.shared-toolbar .field{margin:0;max-width:360px}
+.shared-attention{border:1px solid var(--line);background:var(--surface);padding:16px 20px;border-radius:12px;margin-bottom:16px}
+.shared-attention h3{margin:0 0 8px;font-size:16px}
+.shared-attention-item{display:block;padding:10px 0;border-top:1px solid var(--line);text-decoration:none;color:var(--text)}
+.shared-attention-item strong{color:var(--orange-ink);margin-right:8px}
+.shared-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:12px}
+.shared-card{padding:20px;border:1px solid var(--line);border-radius:12px;background:var(--surface);min-width:0}
+.shared-card h3{font-size:20px;letter-spacing:-.025em;margin:6px 0}
+.shared-card .btn{margin:3px 4px 3px 0}
+.shared-card .shared-toolbar{padding-top:10px;border-top:1px solid var(--line)}
+.project-navigation{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:18px}
+.project-navigation .btn[aria-current=page]{background:var(--orange-soft);color:var(--orange-ink);border-color:transparent}
+.shared-project [data-body]>section{border:1px solid var(--line);border-radius:12px;padding:20px;background:var(--surface)}
+.shared-project [hidden]{display:none!important}
+.shared-project h3{font-size:22px;letter-spacing:-.025em;margin:0 0 6px}
+.shared-project details{border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:12px 0;background:var(--bg)}
+.shared-project summary{cursor:pointer;font-weight:600;min-height:24px}
+.shared-project form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:16px;max-width:850px}
+.shared-project form label{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:13px}
+.shared-project form label:has(textarea),.shared-project form fieldset,.shared-project form p{grid-column:1/-1}
+.shared-project form label:has(input[type=checkbox]){display:block}
+.shared-project form>button{justify-self:start;align-self:end}
+.shared-project input,.shared-project select,.shared-project textarea{max-width:100%;box-sizing:border-box}
+.shared-project article{padding:12px 0;border-bottom:1px solid var(--line)}
+.shared-project article small{margin:0 12px;color:var(--muted)}
+.shared-project pre,.incident-source pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;padding:14px;background:var(--subtle);border-radius:8px}
+.shared-project [data-status]{font-size:12px;margin:0 0 12px}
+.shared-project :focus-visible,.shared-work :focus-visible{outline:2px solid var(--orange);outline-offset:3px}
+@media(max-width:650px){.shared-project form{grid-template-columns:1fr}.shared-project [data-body]>section,.shared-card{padding:16px}.shared-work .page-intro{display:block}.shared-work .page-intro .field{margin-top:16px}.project-navigation{gap:6px}.project-navigation .btn{flex:1}.shared-toolbar>.btn{font-size:12px}}
+.shared-work .page-intro h2{font-size:22px;letter-spacing:-.025em}
+.shared-work .empty-state{padding:28px 20px;min-height:0;border:1px dashed var(--line);border-radius:12px;margin-top:16px}
+.shared-project>header h2{font-size:clamp(23px,2.3vw,30px)}
+.shared-project>header{margin-bottom:12px}

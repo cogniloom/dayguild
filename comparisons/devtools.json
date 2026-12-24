@@ -1,0 +1,164 @@
+[
+  {
+    "slug": "github",
+    "name": "GitHub",
+    "sources": [
+      [
+        "GitHub Copilot on GitHub.com and GitHub Mobile",
+        "https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-on-github"
+      ],
+      [
+        "Linking a pull request to an issue",
+        "https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue"
+      ]
+    ],
+    "summary": "Plan a release with Codex in Dayguild. Keep pull requests, code review and merges in GitHub.",
+    "freeTitle": "Free for four",
+    "freeDetail": "Private repositories included",
+    "mcpTitle": "No separate quota found",
+    "structure": "Issues and pull requests",
+    "ai": "Copilot cloud agent",
+    "review": "Pull request review",
+    "verdict": "Keep GitHub for code that needs a reviewed merge. Dayguild can turn a failed test into a test plan and assign a reviewer before anyone opens a branch."
+  },
+  {
+    "slug": "jira",
+    "name": "Jira",
+    "sources": [
+      [
+        "Collaborate on work items with AI agents",
+        "https://support.atlassian.com/jira-software-cloud/docs/collaborate-on-work-items-with-ai-agents/"
+      ],
+      [
+        "Jira Cloud workflow rule types",
+        "https://support.atlassian.com/jira-software-cloud/docs/what-are-the-different-workflow-rule-types/"
+      ]
+    ],
+    "summary": "Dayguild puts a Codex specialist on the task. Jira gives administrators finer control over who can move an issue to the next status.",
+    "freeTitle": "10 users",
+    "freeDetail": "Free Cloud plan",
+    "mcpTitle": "Rovo credits can apply",
+    "structure": "Issues and workflows",
+    "ai": "Rovo on work items",
+    "review": "Workflow checks and transitions",
+    "verdict": "Choose Jira for formal change control. With Dayguild, a specialist can draft acceptance criteria, ask about exceptions and hand the result to a person for review."
+  },
+  {
+    "slug": "gitlab",
+    "name": "GitLab",
+    "sources": [
+      [
+        "GitLab Developer Flow",
+        "https://docs.gitlab.com/user/project/merge_requests/developer/"
+      ],
+      [
+        "GitLab Duo in merge requests",
+        "https://docs.gitlab.com/user/project/merge_requests/duo_in_merge_requests/"
+      ]
+    ],
+    "summary": "Dayguild coordinates planning and review across roles. GitLab Duo can take the next step and propose a change in a repository.",
+    "freeTitle": "5 users",
+    "freeDetail": "Private top-level group on GitLab.com",
+    "mcpTitle": "60/min free · 600/min paid",
+    "structure": "Issues and merge requests",
+    "ai": "Duo Developer Flow",
+    "review": "Duo Code Review",
+    "verdict": "Use GitLab for code changes and pipeline checks. Dayguild lets you give the planner and reviewer different models and reasoning levels before implementation."
+  },
+  {
+    "slug": "azure-devops",
+    "name": "Azure DevOps",
+    "sources": [
+      [
+        "Use GitHub Copilot with Azure Boards",
+        "https://learn.microsoft.com/en-us/azure/devops/boards/github/work-item-integration-github-copilot"
+      ],
+      [
+        "Azure Boards Sprint 268 Update",
+        "https://learn.microsoft.com/en-us/azure/devops/release-notes/2026/boards/sprint-268-update"
+      ]
+    ],
+    "summary": "The first four users can start free in either tool. Choose Dayguild for Codex assignments or Azure Boards for a work item tied to a GitHub branch.",
+    "freeTitle": "5 users",
+    "freeDetail": "Basic access",
+    "mcpTitle": "No separate quota found",
+    "structure": "Azure Boards work items",
+    "ai": "GitHub Copilot integration",
+    "review": "Linked pull requests",
+    "verdict": "Azure Boards is a good fit for a backlog already linked to GitHub. Dayguild can divide a release checklist among specialists and flag decisions a teammate still needs to make."
+  },
+  {
+    "slug": "linear",
+    "name": "Linear",
+    "sources": [
+      [
+        "Assign and delegate issues",
+        "https://linear.app/docs/assigning-issues"
+      ],
+      [
+        "Agent platform",
+        "https://linear.app/docs/agents-in-linear"
+      ]
+    ],
+    "summary": "Linear keeps a person responsible for a delegated issue. Dayguild lets an agent own a task and hand it to another specialist.",
+    "freeTitle": "Unlimited members",
+    "freeDetail": "2 teams and 250 issues",
+    "mcpTitle": "No separate quota found",
+    "structure": "Issues and team queues",
+    "ai": "Connected agent integrations",
+    "review": "Human issue owner",
+    "verdict": "Linear fits teams that route work through their existing issue queues. Dayguild gives each specialist a model and reasoning setting, with an option to require a person’s review."
+  },
+  {
+    "slug": "redmine",
+    "name": "Redmine",
+    "sources": [
+      [
+        "Redmine Issues",
+        "https://www.redmine.org/projects/redmine/wiki/RedmineIssues"
+      ],
+      [
+        "Redmine Custom Fields",
+        "https://www.redmine.org/projects/redmine/wiki/RedmineCustomFields"
+      ],
+      [
+        "Redmine Time Tracking",
+        "https://www.redmine.org/projects/redmine/wiki/redminetimetracking"
+      ]
+    ],
+    "summary": "Redmine gives you control of the server. Dayguild hosts the board and lets each teammate connect their own Codex account.",
+    "freeTitle": "Self-hosted",
+    "freeDetail": "You operate the server",
+    "mcpTitle": "Depends on the plugin",
+    "structure": "Issues and custom fields",
+    "ai": "Plugins and custom workflows",
+    "review": "Issue status and time reports",
+    "verdict": "Use Redmine when you want to maintain and customize the tracker yourself. Dayguild combines time entries, project schedules and agent assignments without running a board server."
+  },
+  {
+    "slug": "youtrack",
+    "name": "YouTrack",
+    "sources": [
+      [
+        "Find Similar Issues and Articles",
+        "https://www.jetbrains.com/help/youtrack/cloud/find-similar-issues.html"
+      ],
+      [
+        "AI Assistant",
+        "https://www.jetbrains.com/help/youtrack/cloud/ai-assistant.html"
+      ],
+      [
+        "MCP Server",
+        "https://www.jetbrains.com/help/youtrack/cloud/model-context-protocol-server.html"
+      ]
+    ],
+    "summary": "YouTrack helps support teams search for duplicate tickets. Dayguild lets a specialist weigh the reports you select and prepare a reply.",
+    "freeTitle": "10 users",
+    "freeDetail": "YouTrack Cloud",
+    "mcpTitle": "No separate quota found",
+    "structure": "Issues and helpdesk tickets",
+    "ai": "YouTrack AI Assistant",
+    "review": "Similar issues and replies",
+    "verdict": "Choose YouTrack for a support queue with built-in issue matching. In Dayguild, ask one agent to compare the reports and another to check the draft response."
+  }
+]

@@ -1,0 +1,232 @@
+package guild
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"github.com/cogniloom/dayguild/internal/codex"
+	"github.com/cogniloom/dayguild/internal/core"
+	"net/http"
+	"time"
+)
+
+func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p core.Principal, op string) error {
+	if s.c.Ledger == "" && (op == "memory-preview" || op == "memory-save") {
+		return core.Missing()
+	}
+	var e error
+	result := map[string]any{"ok": true}
+	switch op {
+	case "live":
+		var c codex.Control
+		if e = decodeBody(w, r, &c); e != nil {
+			return e
+		}
+		if !s.limit("live/"+p.ID, 24) {
+			return busy()
+		}
+		e = i.svc.GuildLive(p, c)
+	case "thread":
+		var x core.GuildAction
+		if e = decodeBody(w, r, &x); e != nil {
+			return e
+		}
+		if !s.limit("work/"+p.ID, 18) {
+			return busy()
+		}
+		e = i.svc.GuildThread(p, x)
+	case "memory-preview":
+		return s.memoryPreview(w, r, p)
+	case "memory-save", "memory-clear":
+		var data struct{ GuildID, PreviewID string }
+		if err := decodeBody(w, r, &data); err != nil {
+			return err
+		}
+		if data.GuildID != p.TenantID {
+			return core.Forbidden()
+		}
+		var note *core.GuildMemory
+		if op == "memory-save" {
+			rec, ok := s.auth.take("preview", data.PreviewID, memoryBinding(p))
+			if !ok || rec.memory == nil {
+				return core.Bad("This preview expired. Choose the note again in Rembero.")
+			}
+			note = rec.memory
+		}
+		e = i.svc.SetGuildMemory(p, note)
+	case "memory-skip", "setup", "rename", "switch", "invite", "remove", "read", "preferences":
+		var x struct {
+			ID, Email, Name, Answer string
+			Step                    int
+			Back, EmailEnabled      bool
+		}
+		if e = decodeBody(w, r, &x); e != nil {
+			return e
+		}
+		switch op {
+		case "setup":
+			e = i.svc.GuildSetup(p, x.Step, x.Answer, x.Back)
+			if e == nil && x.Step == 6 && !x.Back {
+				var v map[string]any
+				v, e = i.svc.GuildView(p)
+				if e == nil {
+					e = s.exec("UPDATE guilds SET name=? WHERE id=?", v["name"].(string), p.TenantID)
+				}
+			}
+		case "memory-skip":
+			e = s.exec("INSERT INTO memory_choice(account,choice) VALUES(?,'skipped') ON CONFLICT(account) DO NOTHING", p.ID)
+		case "rename":
+			if e = i.svc.GuildRename(p, x.Name); e == nil {
+				e = s.exec("UPDATE guilds SET name=? WHERE id=?", x.Name, p.TenantID)
+			}
+		case "switch":
+			s.identity.Lock()
+			defer s.identity.Unlock()
+			if x.ID != p.TenantID {
+				if e = s.session(w, r, x.ID, p.ID); e == nil {
+					e = i.svc.RevokeBrowserSession(p, p.SessionID)
+				}
+			}
+		case "invite":
+			if !s.limit("invites/"+p.ID, 6) {
+				return busy()
+			}
+			e = s.invite(r.Context(), p, x.Email)
+		case "remove":
+			s.identity.Lock()
+			defer s.identity.Unlock()
+			if e = i.svc.GuildDisable(p, x.ID); e == nil {
+				e = s.exec("DELETE FROM members WHERE guild=? AND account=?", p.TenantID, x.ID)
+				if e == nil {
+					e = s.exec("DELETE FROM hosting WHERE guild=? AND account=?", p.TenantID, x.ID)
+				}
+			}
+		default:
+			e = i.svc.GuildPreference(p, op, x.ID, x.EmailEnabled, core.GuildPush{})
+		}
+	case "push", "native":
+		var d core.GuildPush
+		if e = decodeBody(w, r, &d); e != nil {
+			return e
+		}
+		if !d.Remove && s.c.PushURL == "" {
+			return core.Bad("Push delivery is not configured.")
+		}
+		e = i.svc.GuildPreference(p, op, "", false, d)
+	case "pair", "control", "profile", "chat", "config", "job":
+		var x core.GuildAction
+		if e = decodeBody(w, r, &x); e != nil {
+			return e
+		}
+		if (op == "pair" || op == "control" || op == "chat") && !s.limit("work/"+p.ID, 18) {
+			return busy()
+		}
+		if op == "pair" && x.Mode == "byok" && s.c.HostToken == "" {
+			return core.Bad("Hosted runners are currently unavailable.")
+		}
+		var token string
+		token, e = i.svc.GuildAction(p, op, x)
+		if e == nil && (op == "pair" || op == "control" && x.Action == "unpair") {
+			if op == "pair" && x.Mode == "byok" {
+				e = s.exec("INSERT OR REPLACE INTO hosting (guild,account,token) VALUES(?,?,?)", p.TenantID, p.ID, token)
+			} else {
+				e = s.exec("DELETE FROM hosting WHERE guild=? AND account=?", p.TenantID, p.ID)
+				if token != "" {
+					result["token"] = token
+				}
+			}
+		}
+	default:
+		return core.Missing()
+	}
+	if e != nil {
+		return e
+	}
+	output(w, 200, result)
+	return nil
+}
+
+// Only BYOK credentials can be issued to the host pool. BYOS pairing tokens
+// are returned once to their owner and never enter the hosting registry.
+func (s *Server) hostClaim(w http.ResponseWriter, r *http.Request) {
+	if s.c.HostToken == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.c.HostToken)) != 1 {
+		fail(w, core.Forbidden())
+		return
+	}
+	var b struct{}
+	if e := decodeBody(w, r, &b); e != nil {
+		fail(w, e)
+		return
+	}
+	list, e := s.rows("SELECT guild,account,token FROM hosting ORDER BY checked ASC LIMIT 8")
+	if e != nil {
+		fail(w, e)
+		return
+	}
+	for _, row := range list {
+		gid := row["guild"].(string)
+		user := row["account"].(string)
+		token := row["token"].(string)
+		if e = s.exec("UPDATE hosting SET checked=? WHERE guild=? AND account=?", time.Now().UnixNano(), gid, user); e != nil {
+			fail(w, e)
+			return
+		}
+		i, release, e := s.acquire(gid)
+		if e != nil {
+			continue
+		}
+		job, e := i.svc.GuildClaim(user, token, "byok")
+		release()
+		if e != nil || job == nil {
+			continue
+		}
+		job["workerToken"] = token
+		job["mode"] = "byok"
+		output(w, 200, job)
+		return
+	}
+	output(w, 204, nil)
+}
+func (s *Server) deliver(ctx context.Context, svc *core.Service) {
+	tick := time.NewTicker(5 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		_ = svc.ExpireGuildLeases()
+		n, e := svc.NextNotice()
+		if e != nil || n == nil {
+			continue
+		}
+		sent := true
+		if n.Email != "" && (s.c.Mail == nil || s.c.Mail.Send(ctx, n.Email, "Dayguild activity", "Open Dayguild to view your private notification.\n\n"+s.c.Origin+"/#notifications") != nil) {
+			sent = false
+		}
+		for _, device := range n.Devices {
+			data, _ := json.Marshal(map[string]any{"platform": device.Platform, "endpoint": device.Endpoint, "token": device.Token, "keys": device.Keys, "title": "Dayguild", "body": "You have a new notification."})
+			req, e := http.NewRequestWithContext(ctx, "POST", s.c.PushURL+"/send", bytes.NewReader(data))
+			if e != nil {
+				sent = false
+				continue
+			}
+			req.Header.Set("Authorization", "Bearer "+s.c.PushToken)
+			req.Header.Set("Content-Type", "application/json")
+			resp, e := s.c.Client.Do(req)
+			if e != nil {
+				sent = false
+				continue
+			}
+			resp.Body.Close()
+			if resp.StatusCode != 204 && resp.StatusCode != 410 {
+				sent = false
+			}
+		}
+		if sent {
+			_ = svc.NoticeDelivered(n.ID)
+		}
+	}
+}

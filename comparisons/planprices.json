@@ -1,0 +1,79 @@
+{
+  "confluence": {
+    "free": "Free for up to 10 users, including a team of four.",
+    "plan": "Standard",
+    "seat": 5.78,
+    "billing": "Monthly billing",
+    "four": 23.12,
+    "costNote": "Standard is priced monthly here. The annual plan sells seats in tiers.",
+    "mcp": "Rovo credits vary by tool",
+    "mcpNote": "Some Rovo MCP tools consume credits. Atlassian reports 1–10 credits for most enriched Teamwork Graph calls, depending on context and reasoning.",
+    "priceUrl": "https://www.atlassian.com/software/confluence/pricing",
+    "mcpUrl": "https://developer.atlassian.com/cloud/rovo-mcp/",
+    "extraUrl": "https://wac-cdn-a.atlassian.com/licensing/future-pricing/cloud/list/pricing-tables"
+  },
+  "obsidian": {
+    "free": "Free for local notes. All four need Sync for a shared Obsidian Sync vault.",
+    "plan": "Sync",
+    "seat": 4,
+    "billing": "Annual billing",
+    "four": 16,
+    "costNote": "Each collaborator needs an active Sync subscription, including anyone joining an existing vault.",
+    "mcp": "Community integration",
+    "mcpNote": "Community plugins can expose a local vault to MCP clients. Obsidian lists no Sync plan quota for those calls.",
+    "priceUrl": "https://obsidian.md/pricing",
+    "mcpUrl": "https://community.obsidian.md/plugins/mcp-server",
+    "extraUrl": "https://obsidian.md/help/sync/collaborate"
+  },
+  "google-workspace": {
+    "free": "Free Essentials Starter supports up to 100 people using existing work email.",
+    "plan": "Business Starter",
+    "seat": 7,
+    "billing": "One-year commitment",
+    "four": 28,
+    "costNote": "The regular rate includes custom business email for each user and excludes introductory discounts.",
+    "mcp": "5,000 Drive requests/day",
+    "mcpNote": "The Drive MCP Standard Tier caps each Google Cloud project at 5,000 daily requests. Separate per-minute limits apply by tool category.",
+    "priceUrl": "https://workspace.google.com/pricing",
+    "mcpUrl": "https://developers.google.com/workspace/drive/api/guides/quotas",
+    "extraUrl": "https://knowledge.workspace.google.com/admin/getting-started/editions/compare-essentials-editions"
+  },
+  "miro": {
+    "free": "Free for four with three editable boards.",
+    "plan": "Starter",
+    "seat": 8,
+    "billing": "Annual billing",
+    "four": 32,
+    "costNote": "Four paid members get unlimited editable boards and private boards.",
+    "mcp": "500 tool calls/day on Starter",
+    "mcpNote": "Free includes 100 daily tool calls. Each MCP tool invocation counts and the allowance resets at midnight UTC.",
+    "priceUrl": "https://miro.com/pricing/?country=US",
+    "mcpUrl": "https://developers.miro.com/docs/mcp-usage-and-daily-limits"
+  },
+  "lucid": {
+    "free": "Free for four with up to three editable Lucidspark documents per account.",
+    "plan": "Lucidspark Team",
+    "seat": 10,
+    "billing": "Annual billing for Lucidspark",
+    "four": 40,
+    "costNote": "This covers four Lucidspark licenses only. Lucid prices the bundle with Lucidchart separately.",
+    "mcp": "No separate quota found",
+    "mcpNote": "Lucid lists MCP access on Free, Individual, Team and Enterprise. Its setup guide gives no numeric tool-call allowance.",
+    "priceUrl": "https://lucid.co/blog/the-ultimate-lucidspark-guide",
+    "mcpUrl": "https://help.lucid.co/hc/en-us/articles/42578801807508-Integrate-Lucid-with-AI-tools-using-the-Lucid-MCP-server",
+    "extraUrl": "https://lucid.app/pricing/lucidspark"
+  },
+  "coda": {
+    "free": "Free for four with up to 50 objects and 1,000 rows per shared doc.",
+    "plan": "Pro",
+    "seat": 12,
+    "billing": "Annual billing per Doc Maker",
+    "four": 48,
+    "costNote": "Four Doc Makers cost $48 a month. One Maker and three editors cost $12.",
+    "mcp": "30 requests/week on Free",
+    "mcpNote": "Free members and editors also face a 60-request monthly cap, and editors can only read. Paid Doc Makers get all tools subject to fair use.",
+    "priceUrl": "https://superhuman.com/plans/docs",
+    "mcpUrl": "https://help.coda.io/hc/en-us/articles/44722756780173-Using-the-Coda-MCP",
+    "extraUrl": "https://help.coda.io/hc/en-us/articles/39555798022797-Doc-limits-on-Free-plan"
+  }
+}

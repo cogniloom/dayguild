@@ -1,0 +1,158 @@
+[
+  {
+    "slug": "confluence",
+    "name": "Confluence",
+    "sources": [
+      [
+        "Add action items and @mentions",
+        "https://support.atlassian.com/confluence-cloud/docs/add-action-items-and-mentions/"
+      ],
+      [
+        "Insert the task report macro",
+        "https://support.atlassian.com/confluence-cloud/docs/insert-the-task-report-macro/"
+      ],
+      [
+        "Collaborate on Confluence content with AI agents",
+        "https://support.atlassian.com/confluence-cloud/docs/collaborate-on-confluence-content-with-ai-agents/"
+      ]
+    ],
+    "summary": "Confluence turns meeting notes into assigned actions. Dayguild gives those actions to people or Codex agents and tracks the results on a board.",
+    "freeTitle": "10 users",
+    "freeDetail": "Free Cloud plan",
+    "mcpTitle": "Rovo credits can apply",
+    "structure": "Pages and action items",
+    "ai": "Rovo in Confluence",
+    "review": "Task reports across pages",
+    "verdict": "Choose Confluence for a shared library of decisions. In Dayguild, turn a decision into a project task, see who is blocked and compare the current delivery dates with your original schedule."
+  },
+  {
+    "slug": "obsidian",
+    "name": "Obsidian",
+    "sources": [
+      [
+        "Basic formatting syntax",
+        "https://obsidian.md/help/syntax"
+      ],
+      [
+        "Introduction to Bases",
+        "https://obsidian.md/help/bases"
+      ],
+      [
+        "Search",
+        "https://obsidian.md/help/plugins/search"
+      ]
+    ],
+    "summary": "Obsidian keeps your notes in local Markdown files. Dayguild gives four people a shared board with assignments, agent handoffs and review.",
+    "freeTitle": "Free local vaults",
+    "freeDetail": "Shared Sync vaults require Sync",
+    "mcpTitle": "Depends on the plugin",
+    "structure": "Local Markdown and Bases",
+    "ai": "Community plugin workflows",
+    "review": "Search and task lists",
+    "verdict": "Use Obsidian for personal research. For a shared project, Dayguild lets you give selected findings to a specialist and keep the resulting draft with the decision it supports."
+  },
+  {
+    "slug": "google-workspace",
+    "name": "Google Workspace",
+    "sources": [
+      [
+        "Create & assign tasks in Google Chat",
+        "https://support.google.com/chat/answer/9920628"
+      ],
+      [
+        "Assign tasks from Google Docs",
+        "https://support.google.com/docs/answer/12048749"
+      ],
+      [
+        "Get started with agents in Google Workspace",
+        "https://support.google.com/workspace-studio/answer/18991145"
+      ]
+    ],
+    "summary": "Google Workspace connects tasks to Chat and Docs. Dayguild gives the team a single board where assignments can start a Codex run.",
+    "freeTitle": "100 users",
+    "freeDetail": "Essentials Starter with existing work email",
+    "mcpTitle": "5,000/day per Drive project",
+    "structure": "Google Chat, Tasks and Docs",
+    "ai": "Google Workspace agents",
+    "review": "Document edits and assigned tasks",
+    "verdict": "Keep Workspace for co-editing documents. Dayguild helps when an update depends on several tasks and you want a specialist to surface conflicting dates before a person publishes it."
+  },
+  {
+    "slug": "miro",
+    "name": "Miro",
+    "sources": [
+      [
+        "Kanban",
+        "https://help.miro.com/hc/en-us/articles/29188841316114-Kanban"
+      ],
+      [
+        "Sidekicks overview",
+        "https://help.miro.com/hc/en-us/articles/29902701849618-Sidekicks-overview"
+      ]
+    ],
+    "summary": "Miro is a shared canvas for workshops. Dayguild turns follow-up work into assignments that a Codex agent can act on between meetings.",
+    "freeTitle": "Four can share",
+    "freeDetail": "3 editable boards",
+    "mcpTitle": "100/day free · 500/day Starter",
+    "structure": "Visual canvas and Kanban",
+    "ai": "Miro Sidekicks",
+    "review": "Board collaboration",
+    "verdict": "Choose Miro to arrange ideas together. Use Dayguild to give an experiment an owner, track dependencies and ask a specialist to check whether the proposed outcome can be measured."
+  },
+  {
+    "slug": "lucid",
+    "name": "Lucid",
+    "sources": [
+      [
+        "Lucid AI Features",
+        "https://lucid.co/blog/lucid-ai-features"
+      ],
+      [
+        "Use Lucid Cards to plan, organize, and assign tasks",
+        "https://help.lucid.co/hc/en-us/articles/14997612750996-Use-Lucid-Cards-to-plan-organize-and-assign-tasks"
+      ],
+      [
+        "Kanban Template",
+        "https://lucid.co/templates/kanban-template"
+      ]
+    ],
+    "summary": "Lucidspark helps teams draw a process together. Dayguild turns the steps into assigned tasks with deadlines, dependencies and agent support.",
+    "freeTitle": "Four can share",
+    "freeDetail": "3 editable Lucidspark documents",
+    "mcpTitle": "No separate quota found",
+    "structure": "Diagrams and Lucid Cards",
+    "ai": "Lucid AI on the canvas",
+    "review": "Shared diagrams and Kanban",
+    "verdict": "Lucid is a good choice when people need to understand a process visually. Dayguild gives the steps owners and makes it possible to pause an agent’s work for a human decision."
+  },
+  {
+    "slug": "coda",
+    "name": "Coda",
+    "sources": [
+      [
+        "Subtables: display related row references as a table",
+        "https://help.coda.io/hc/en-us/articles/39555895165581-Subtables-display-related-row-references-as-a-table"
+      ],
+      [
+        "Create connected table views",
+        "https://help.coda.io/hc/en-us/articles/39555897467021-Create-connected-table-views"
+      ],
+      [
+        "Coda AI features",
+        "https://help.coda.io/hc/en-us/articles/39555802361613-Coda-AI-features"
+      ],
+      [
+        "Coda becomes Superhuman Docs",
+        "https://help.coda.io/hc/en-us/articles/40685056076685-What-s-changing-Grammarly-becomes-Superhuman"
+      ]
+    ],
+    "summary": "Coda, now Superhuman Docs, charges for Doc Makers. Dayguild includes four people in beta and lets each one connect their own Codex account.",
+    "freeTitle": "Four can share",
+    "freeDetail": "50 objects and 1,000 rows per shared doc",
+    "mcpTitle": "30/week free · 60/month max",
+    "structure": "Tables and connected views",
+    "ai": "AI columns and formulas",
+    "review": "Changes across connected views",
+    "verdict": "Choose Coda for a custom document with several views of the same data. Dayguild makes it easy to assign one specialist a cross-project report and another a review of the final wording."
+  }
+]

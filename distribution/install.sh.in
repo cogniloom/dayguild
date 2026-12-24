@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Dayguild Connect. Installs only for the current user. Pairing is a separate step.
+set -euo pipefail
+umask 077
+fail() { printf 'Dayguild Connect: %s\n' "$*" >&2; exit 1; }
+[[ $EUID -ne 0 ]] || fail 'Run as your regular user, without sudo.'
+[[ ${HOME:-} = /* && $HOME != / ]] || fail 'A private home directory is required.'
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64|Linux/amd64)
+    file=linux-amd64.tar.gz
+    expected='@LINUX@'
+    program='Dayguild Connect/dayguild-worker'
+    ;;
+  Darwin/arm64)
+    file=darwin-arm64.zip
+    expected='@MAC@'
+    program='Dayguild Connect.app/Contents/MacOS/dayguild-worker'
+    ;;
+  *) fail 'Supported platforms are Linux x86-64 and Apple silicon macOS. For Windows use install.ps1.' ;;
+esac
+root="$HOME/.local/share/@CMD@-connect"
+bin="$HOME/.local/bin"
+link="$bin/@CMD@"
+mkdir -p "$root" "$bin"
+[[ ! -L "$root" && -O "$root" ]] || fail 'The install folder must be a directory owned by you.'
+if [[ -L "$link" ]]; then
+  case "$(readlink "$link")" in "$root"/release-*) ;; *) fail "An unrelated link exists at $link." ;; esac
+elif [[ -e "$link" ]]; then
+  fail "Another command already exists at $link."
+fi
+scratch=$(mktemp -d "$root/.install.XXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+curl --fail --silent --show-error --proto '=https' --connect-timeout 15 --retry 2 -o "$scratch/$file" "@SITE@/downloads/files/$file"
+if command -v sha256sum >/dev/null 2>&1; then
+  sum=$(sha256sum < "$scratch/$file")
+else
+  sum=$(shasum -a 256 < "$scratch/$file")
+fi
+[[ ${sum%% *} == "$expected" ]] || fail 'Checksum failed. The existing installation was left in place.'
+mkdir "$scratch/new"
+case "$file" in
+  *.zip) /usr/bin/ditto -x -k "$scratch/$file" "$scratch/new" ;;
+  *) tar -xzf "$scratch/$file" -C "$scratch/new" ;;
+esac
+[[ -x "$scratch/new/$program" && -x "$scratch/new/${program%/*}/codex" ]] || fail 'Incomplete Connect bundle.'
+release="$root/release-$expected"
+if [[ ! -e "$release" && ! -L "$release" ]]; then
+  mv "$scratch/new" "$release"
+else
+  [[ ! -L "$release" && -O "$release" ]] && cmp -s "$scratch/new/$program" "$release/$program" &&
+    cmp -s "$scratch/new/${program%/*}/codex" "$release/${program%/*}/codex" || fail "An existing installation was modified. Check $release."
+fi
+ln -s "$release/$program" "$scratch/command"
+mv -f "$scratch/command" "$link"
+printf 'Installed Dayguild Connect at %s\n' "$link"
+case ":${PATH:-}:" in
+  *":$bin:"*) printf 'Run @CMD@ to pair or resume. Run @CMD@ studio for Studio.\n' ;;
+  *) printf 'Run "$HOME/.local/bin/@CMD@" to pair or resume. To enable the short command, run\nexport PATH="$HOME/.local/bin:$PATH"\n' ;;
+esac

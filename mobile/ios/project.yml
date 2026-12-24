@@ -1,0 +1,63 @@
+name: Dayguild
+options:
+  deploymentTarget:
+    iOS: "16.0"
+configs:
+  Debug: debug
+  Release: release
+  StagingDebug: debug
+  StagingRelease: release
+schemes:
+  Dayguild:
+    build:
+      targets:
+        Dayguild: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  DayguildStaging:
+    build:
+      targets:
+        Dayguild: all
+    run:
+      config: StagingDebug
+    profile:
+      config: StagingRelease
+    analyze:
+      config: StagingDebug
+    archive:
+      config: StagingRelease
+targets:
+  Dayguild:
+    type: application
+    platform: iOS
+    sources: [Dayguild]
+    settings:
+      base:
+        DAYGUILD_DOMAIN: dayguild.com
+        PRODUCT_BUNDLE_IDENTIFIER: com.teraniq.dayguild
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Dayguild
+        CODE_SIGN_ENTITLEMENTS: Dayguild/Dayguild.entitlements
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: 1.0.0
+        CURRENT_PROJECT_VERSION: 1
+        TARGETED_DEVICE_FAMILY: "1,2"
+      configs:
+        Debug:
+          PUSH_ENV: development
+        Release:
+          PUSH_ENV: production
+        StagingDebug:
+          PUSH_ENV: development
+          DAYGUILD_DOMAIN: dev.teraniq.com
+          PRODUCT_BUNDLE_IDENTIFIER: com.teraniq.dayguild.staging
+          INFOPLIST_KEY_CFBundleDisplayName: Dayguild Staging
+        StagingRelease:
+          PUSH_ENV: production
+          DAYGUILD_DOMAIN: dev.teraniq.com
+          PRODUCT_BUNDLE_IDENTIFIER: com.teraniq.dayguild.staging
+          INFOPLIST_KEY_CFBundleDisplayName: Dayguild Staging

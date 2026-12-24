@@ -1,0 +1,40 @@
+# Dayguild web contract
+Same-origin, GET /guild/me with credentials, no-store. 404 legacy, 401 signed out. POSTs to /guild/* require existing /api/auth/me CSRF via request() and JSON body. On success actions return {ok:true} except where noted. Errors {error:string}. Refresh /guild/me after mutations. While work is pending the visible Guild feed refreshes about every two seconds. User-supplied values must always be escaped.
+
+GET /guild/me returns
+```ts
+{
+ id:string, name:string, owner:boolean, userId:string, accounts:string, ledgerUrl:string,
+ guilds:{id:string,name:string}[], members:{id:string,name:string,email:string,role:string}[],
+ limits:{portfolios:number,projects:number,guests:number},
+ setup:{step:number, answers:string[],question:string, done:boolean},
+ assistant:{connected:boolean,online:boolean,mode:string,background:boolean,autoClose:boolean,
+  model:string,effort:string,paired:boolean,device?:{url:string,code:string},
+  models:{id:string,name:string,efforts:string[],defaultEffort:string,isDefault:boolean}[],rateLimits?:unknown},
+ profiles:{resourceId:string,instructions:string,model:string,effort:string}[],
+ jobs:{id:string,kind:string,state:string,agentId:string,recordId:string,input:string,text:string,at:string}[],
+ notifications:{id:string,title:string,body:string,at:string,read:boolean}[],
+ pushKey:string, pushEnabled:boolean,emailEnabled:boolean
+}
+```
+GET /guild/login?mode=login or signup, or emailed /guild/join?token=... redirects into SSO. Account security uses the Accounts origin. `ledgerUrl` is the optional Rembero origin. The `/dayguild/connect` link starts OAuth with Dayguild as the authority. The separate `/dayguild/notes` flow allows the member to preview one snapshot.
+POST /guild/switch {id} then reload, /guild/invite {email}, /guild/remove {id} for owner only, /guild/rename {name} for owner. /api/auth/logout as usual.
+POST /guild/pair {mode:"byok"|"byos",apiKey?:string} => {token:string} one time worker pairing token, give worker configuration DAYGUILD_URL and DAYGUILD_WORKER_TOKEN_FILE, never store on client. BYOS requires user's own worker. BYOK deployed dedicated isolated worker, their own key required. /guild/control {action:"login"|"status"|"disconnect"|"unpair"|"discover"}.
+POST /guild/config {model:string,effort:string,background:boolean,autoClose:boolean} explicit opt-in, model/effort may be empty (inherit). /guild/profile {resourceId:string,model:string,effort:string,instructions:string} for Dawn (resourceId "dawn") and any resource with kind agent. /guild/chat {text:string,model?:string,effort?:string} requires connected, list jobs ordered newest first, kinds task/chat/status/login/disconnect. states queued/running/done/failed/blocked/review/uncertain/cancelled. /guild/job {id,action:"cancel"|"retry"|"approve"}.
+POST /guild/setup {step:number,answer:string} draft step is zero based, backend supplies question. Step 0 guild name, 1 goal, 2 adaptive based on goal, 3 first project name, 4 roles comma separated or 'Dawn only', 5 definition of done, 6 review answers + connect Codex (can connect earlier). /guild/setup {step:6,answer:"confirm"} creates initial portfolio, project, agent resources atomically and completes setup, then reload. /guild/setup {step:number,answer:"",back:true} goes back. Allow settings, Codex pairing, chat and invitations outside setup. Don't lock user out when provider unavailable. No auto-creation for existing guilds.
+POST /guild/read {id} (empty id marks all), /guild/preferences {emailEnabled:boolean}, /guild/push {endpoint:string,keys:{auth:string,p256dh:string}} or {endpoint:string,remove:true} (PushSubscription.toJSON shape, remove expirationTime).
+
+## Connect 2
+
+The additive response fields are defined in [guild-state.ts](web/src/guild-state.ts). Personal chat threads use opaque conversation IDs. The browser never supplies a Codex thread ID, turn ID, worker lease or RPC method. All browser writes require the signed-in member and CSRF header.
+
+| Route | Request and meaning |
+| --- | --- |
+| POST `/guild/control` | `{"action":"discover"}` queues a bounded capability report. Read `assistant.features` on completion. `assistant.liveSupported` is set by a compatible connected status response. |
+| POST `/guild/thread` | Send `action` and the selected conversation's `id`. Choices are `new` (omit ID), `resume`, `rename`, `fork`, `archive`, `unarchive`, `compact`, `goal` and `clearGoal`. Supply `text` for names and goals. `new` clears the current selection. Other changes apply after runner confirmation. |
+| POST `/guild/live` | Send the job's `id`, its active `turnRef`, and either `kind="steer"` with `text` or `kind="answer"` with `requestId` and `answers` mapping question IDs to arrays of strings. Only one command can be pending. A conflict requires a fresh read. |
+| POST `/guild/job` | `{"action":"cancel","id":"…"}` cancels a queued job or revokes the live lease. Late results are rejected. |
+| POST `/guild/worker/live` | Worker bearer authentication and JSON containing `id` and `lease`. Returns 204 when idle, otherwise the pending command carrying a new command ID. The worker deduplicates until a progress event acknowledges that ID in `ack`. |
+| POST `/guild/worker/event` | Authenticated runner updates include `progress` with bounded `activity` and optional `question`, `features` for discovery, and `thread` for scoped conversation completion. The service validates ownership, current lease and source authorization. |
+
+Treat question labels, tool summaries, output and diffs as untrusted text. Do not copy raw reasoning, local credentials, secret questions or raw App Server messages into the web feed. The local Studio terminal has no network route from Dayguild.

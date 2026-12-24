@@ -1,0 +1,13 @@
+FROM gradle:8.11.1-jdk17 AS gradle
+FROM ghcr.io/cirruslabs/android-sdk:36 AS build
+COPY --from=gradle /opt/gradle /opt/gradle
+WORKDIR /src
+COPY settings.gradle.kts gradle.properties ./
+COPY app/build.gradle.kts app/
+COPY app/src app/src
+ARG DAYGUILD_ENVIRONMENT=production
+ENV GRADLE_USER_HOME=/cache
+RUN --mount=type=cache,target=/cache /opt/gradle/bin/gradle -PdayguildEnvironment="$DAYGUILD_ENVIRONMENT" --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx1536m -Dfile.encoding=UTF-8" :app:assembleDebug :app:testDebugUnitTest
+FROM scratch
+ARG DAYGUILD_ENVIRONMENT=production
+COPY --from=build /src/app/build/outputs/apk/debug/app-debug.apk /Dayguild-${DAYGUILD_ENVIRONMENT}-debug.apk

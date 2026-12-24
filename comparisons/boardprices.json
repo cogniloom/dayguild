@@ -1,0 +1,93 @@
+{
+  "notion": {
+    "free": "Free fits four with a 1,000-block workspace limit.",
+    "plan": "Plus",
+    "seat": 10,
+    "billing": "Annual billing",
+    "four": 40,
+    "costNote": "Plus removes the shared block cap for four members.",
+    "mcp": "Shared API limits",
+    "mcpNote": "Every MCP tool call counts toward API limits. Free and Plus allow 180 requests per minute per connection, with a separate workspace cap.",
+    "priceUrl": "https://www.notion.com/pricing",
+    "mcpUrl": "https://developers.notion.com/guides/mcp/rate-limits",
+    "extraUrl": "https://developers.notion.com/reference/request-limits"
+  },
+  "trello": {
+    "free": "Free fits four with up to 10 collaborators and 10 boards per Workspace.",
+    "plan": "Standard",
+    "seat": 5,
+    "billing": "Annual billing",
+    "four": 20,
+    "costNote": "Four Workspace members pay for Standard to get unlimited boards.",
+    "mcp": "No separate quota found",
+    "mcpNote": "Trello MCP lets assistants read and update cards within granted permissions. Trello’s setup guide lists no MCP call allowance.",
+    "priceUrl": "https://trello.com/pricing",
+    "mcpUrl": "https://support.atlassian.com/trello/docs/connect-trello-to-ai-assistants-with-trello-mcp/"
+  },
+  "asana": {
+    "free": "Free Personal supports two users, so four need a paid plan.",
+    "plan": "Starter",
+    "seat": 10.99,
+    "billing": "Annual billing, 2-seat minimum",
+    "four": 43.96,
+    "costNote": "Personal covers two people. A team of four can buy exactly four Starter seats.",
+    "mcp": "No separate quota found",
+    "mcpNote": "Asana’s hosted MCP v2 server supports task and project tools. Its setup guide gives no MCP-specific call limit.",
+    "priceUrl": "https://asana.com/pricing",
+    "mcpUrl": "https://developers.asana.com/docs/using-asanas-mcp-server",
+    "extraUrl": "https://help.asana.com/s/article/asana-subscriptions-and-pricing"
+  },
+  "clickup": {
+    "free": "Free Forever fits four with unlimited members and 60 MB of storage.",
+    "plan": "Core",
+    "seat": 9,
+    "billing": "Annual billing",
+    "four": 36,
+    "costNote": "Core includes 1,000 pooled credits per user each month and a Brain² trial.",
+    "mcp": "100 MCP calls per 24 hours on Free",
+    "mcpNote": "Core raises the limit to 300 calls per person per 24 hours across all connected clients. Per-minute API limits also apply.",
+    "priceUrl": "https://clickup.com/pricing",
+    "mcpUrl": "https://help.clickup.com/hc/en-us/articles/20686299081879-ClickUp-AI-feature-availability-and-limits",
+    "extraUrl": "https://clickup.com/faqs"
+  },
+  "microsoft-planner": {
+    "free": "Four can share basic plans if all have eligible Microsoft 365 licenses.",
+    "plan": "Planner Plan 1",
+    "seat": 10,
+    "billing": "Annual billing",
+    "four": 40,
+    "costNote": "This covers four premium Plan 1 licenses and excludes any Microsoft 365 subscription costs.",
+    "mcp": "No separate quota found",
+    "mcpNote": "Microsoft describes Planner MCP through Work IQ, which requires tenant enablement. Its announcement gives no Planner-specific call allowance.",
+    "priceUrl": "https://www.microsoft.com/en-us/microsoft-365/planner/microsoft-planner-plans-and-pricing",
+    "mcpUrl": "https://techcommunity.microsoft.com/blog/PlannerBlog/enable-agentic-work-management-with-microsoft-planner-mcp-server/4529339",
+    "extraUrl": "https://support.microsoft.com/en-us/planner/frequently-asked-questions-about-microsoft-planner"
+  },
+  "monday": {
+    "free": "Free allows two seats, so four need a paid plan.",
+    "plan": "Basic",
+    "seat": 9,
+    "billing": "Annual billing, 5 seats for four",
+    "four": 55,
+    "costNote": "Five seats cost $45. Accounts opened from May 6, 2026 add $10 for 1,000 AI credits before any promotional discount.",
+    "mcp": "Shared daily API limit",
+    "mcpNote": "Hosted Platform MCP tools count toward the account’s daily API budget of 200 calls on Free or 1,000 on Basic.",
+    "priceUrl": "https://monday.com/pricing",
+    "mcpUrl": "https://developer.monday.com/api-reference/docs/rate-limits",
+    "extraUrl": "https://monday.com/blog/updates/how-much-does-monday-com-cost/"
+  },
+  "airtable": {
+    "free": "Free fits four with up to five editors or creators per workspace.",
+    "plan": "Team",
+    "seat": 20,
+    "billing": "Annual billing",
+    "four": 80,
+    "costNote": "Four editors pay for Team to increase capacity, and commenters can also incur charges.",
+    "mcp": "Shared monthly API limit",
+    "mcpNote": "MCP uses the workspace API budget of 1,000 calls per month on Free or 100,000 on Team.",
+    "priceUrl": "https://airtable.com/pricing",
+    "mcpUrl": "https://support.airtable.com/articles/9897799762-using-the-airtable-mcp-server",
+    "extraUrl": "https://support.airtable.com/articles/2277136852-airtable-plans-overview",
+    "limitUrl": "https://support.airtable.com/articles/7735693959-managing-api-call-limits-in-airtable"
+  }
+}

@@ -1,0 +1,104 @@
+{
+  "confluence": [
+    [
+      "automation",
+      "Free \u00b7 50 steps per subscription monthly",
+      "https://www.atlassian.com/software/confluence/pricing"
+    ],
+    [
+      "access",
+      "Standard \u00b7 advanced permissions",
+      "https://www.atlassian.com/software/confluence/pricing"
+    ],
+    [
+      "audit",
+      "Standard \u00b7 administrator audit log",
+      "https://support.atlassian.com/confluence-cloud/docs/view-the-audit-log/"
+    ]
+  ],
+  "obsidian": [
+    [
+      "planning",
+      "Free \u00b7 Bases tables and cards",
+      "https://obsidian.md/help/bases"
+    ],
+    [
+      "fields",
+      "Free \u00b7 note properties as table columns",
+      "https://obsidian.md/help/bases"
+    ],
+    [
+      "access",
+      "Sync \u00b7 vault invitation and removal",
+      "https://obsidian.md/help/sync/collaborate"
+    ]
+  ],
+  "google-workspace": [
+    [
+      "timeline",
+      "Business Starter \u00b7 timeline view in Sheets",
+      "https://support.google.com/docs/answer/12935277"
+    ],
+    [
+      "calendar",
+      "Dated tasks appear in Google Calendar",
+      "https://support.google.com/tasks/answer/9901136"
+    ],
+    [
+      "access",
+      "Drive viewer, commenter and editor roles",
+      "https://support.google.com/a/users/answer/9310248"
+    ]
+  ],
+  "miro": [
+    [
+      "timeline",
+      "Free \u00b7 interactive board timelines",
+      "https://help.miro.com/hc/en-us/articles/20185235301650-Timeline"
+    ],
+    [
+      "planning",
+      "Free \u00b7 tables and Kanban on boards",
+      "https://miro.com/pricing/"
+    ],
+    [
+      "access",
+      "Starter \u00b7 private boards",
+      "https://help.miro.com/hc/en-us/articles/360017730413-Starter-Plan"
+    ]
+  ],
+  "lucid": [
+    [
+      "timeline",
+      "Individual \u00b7 timelines in Lucid documents",
+      "https://help.lucid.co/hc/en-us/articles/14595226846996-Add-a-Timeline-to-a-Lucid-document"
+    ],
+    [
+      "capacity",
+      "Team \u00b7 workload tracker for Lucid Cards",
+      "https://help.lucid.co/hc/en-us/articles/30492484672276-Measure-progress-and-track-workload-in-Lucid"
+    ],
+    [
+      "reporting",
+      "Team \u00b7 progress bars and ownership charts",
+      "https://help.lucid.co/hc/en-us/articles/30492484672276-Measure-progress-and-track-workload-in-Lucid"
+    ]
+  ],
+  "coda": [
+    [
+      "timeline",
+      "Timeline charts built from tables",
+      "https://help.coda.io/hc/en-us/articles/39555914336781-Create-a-timeline-chart"
+    ],
+    [
+      "dependencies",
+      "Team \u00b7 automatically reschedule dependent tasks",
+      "https://help.coda.io/hc/en-us/articles/39555816244877-Create-dependencies-in-your-project-tracker"
+    ],
+    [
+      "automation",
+      "Free \u00b7 100 event-based runs per doc monthly",
+      "https://help.coda.io/hc/en-us/articles/39555760015757-Overview-Doc-limits"
+    ]
+  ]
+}
