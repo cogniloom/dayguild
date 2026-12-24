@@ -248,3 +248,5 @@ footer small,.made-in{color:#4d5b50}
 .download-link{text-decoration:underline;text-underline-offset:.2em}
 @media(min-width:761px){#links,footer nav{gap:clamp(14px,2.1vw,38px)}}
 @media(min-width:761px) and (max-width:895px){#links,footer nav{gap:1em;font-size:12px}.session{font-size:12px}.logo{font-size:22px}}
+
+footer nav{flex-wrap:wrap}

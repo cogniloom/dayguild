@@ -1,0 +1,19 @@
+.transfer{display:grid;gap:14px;min-width:0}
+.transfer>*{min-width:0;overflow-wrap:anywhere}
+.transfer p{color:var(--text);line-height:1.55}
+.transfer a,.transfer-link{color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+.transfer details{border-block-start:1px solid var(--line);padding-block:10px}
+.transfer summary{cursor:pointer;font-weight:600;line-height:1.5}
+.transfer-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));margin-block:8px 14px}
+.transfer label,.transfer-grid label{min-width:0;font-size:13px;font-weight:550;overflow-wrap:anywhere}
+.transfer-grid :is(select,input[type=file]){display:block;width:100%;min-width:0;margin-top:5px;border:1px solid var(--line-strong);color:var(--text);background:var(--surface);padding:8px;border-radius:8px;min-height:40px}
+.transfer [data-report]{font-weight:650;margin-block:14px}
+.transfer [data-rows]{max-height:240px;overflow:auto;background:var(--subtle);padding-inline:12px;border-radius:10px}
+.transfer [data-rows] p{white-space:pre-wrap;padding:5px}
+.transfer [data-rows] .transfer-error{color:var(--danger)}
+.transfer [data-info]{font-size:13px}
+.transfer-grid [data-action]{align-self:end}
+.transfer [hidden]{display:none}
+
+
+.transfer textarea{display:block;width:100%;margin-block:8px;resize:vertical;min-height:84px}

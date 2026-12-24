@@ -1,6 +1,7 @@
 """Check the generated public pages locally, without a network or a browser."""
 from html.parser import HTMLParser
 from pathlib import Path
+import json
 from xml.etree import ElementTree
 
 
@@ -28,7 +29,13 @@ class Page(HTMLParser):
 
 root = Path(__file__).resolve().parents[1] / "marketing"
 urls = [node.text for node in ElementTree.parse(root / "sitemap.xml").findall(".//{*}loc")]
-assert len(urls) == len(set(urls)) == 23
+assert len(urls) == len(set(urls)) == 56
+profiles=json.loads((root.parent / 'comparisons/transfers.json').read_text())
+assert len(profiles)==23
+for profile in profiles:
+    path = '/docs/migrate/' + profile['id'] + '/'
+    assert 'https://dayguild.com' + path in urls
+    assert (root / path.lstrip('/') / (profile['id']+'-example.'+profile['format'])).stat().st_size>0
 for url in urls:
     assert url.startswith("https://dayguild.com/")
     html = (root / url.removeprefix("https://dayguild.com/") / "index.html").read_text()
@@ -39,6 +46,12 @@ for url in urls:
     assert "Hosted in the EU by an EU provider." in html
     assert "Made with love in Switzerland and Estonia." in html
     assert ".dev.teraniq.com" not in html, url
+    for link in page.links:
+        if link and link.startswith('/'):
+            dest = root / link.split('#')[0].lstrip('/')
+            if dest.is_dir():
+                dest = dest / 'index.html'
+            assert dest.is_file() or link.startswith(('/downloads/files/', '/install.')), (url, link)
     for asset in page.assets:
         path = asset.split("?")[0].lstrip("/")
         assert (root / path).is_file(), (url, asset)

@@ -1,3 +1,6 @@
+import { productOptions, showImport } from './transfer-ui.js';
+import { products } from './product-formats.js';
+import { exportFor } from './transfers.js';
 import { captureConnect, resumeConnect } from './guild-connect.js';
 import { nativeReady, nativeSignOut } from './guild-native.js';
 import { guild, guildMode, guildPages, detectGuild, mountGuild, ssoEntry, watchGuild } from './guild.js';
@@ -148,7 +151,7 @@ function drawControls(): void {
         return;
     }
     const tabs = base ? boot!.views.filter(v => v.baseId === base!.id) : [];
-    target.innerHTML = `<div class="view-bar"><div class="view-tabs" role="tablist" aria-label="Views">${(tabs.length ? tabs : [view]).map(v => `<button type="button" class="view-tab ${v.id === view.id ? 'active' : ''}" role="tab" aria-selected="${v.id === view.id}" data-view="${esc(v.id)}">${icon(viewIcon[v.type])}${esc(v.name)}${v.locked ? icon('lock', 'small') : ''}</button>`).join('')}</div>${base && can(ctx, 'views.write', base.id) ? iconButton('Add a saved view', 'new-view', 'plus') : ''}${base ? iconButton('View settings and columns', 'view-settings', 'settings') : ''}</div><div class="toolbar"><label class="search-box">${icon('search')}<input type="search" data-search aria-label="Search this view" placeholder="Search items…" value="${esc(search)}"></label>${button('Filter' + (view.filters.length ? ' · ' + view.filters.length : ''), 'filters', 'filter')}${button('Sort', 'sort', 'sort')}${button('Group', 'group', 'group')}${base ? button('Columns', 'view-settings', 'columns') : ''}<span class="toolbar-spacer"></span>${base ? button('Baselines', 'baselines', 'history') : ''}${button('Export', 'export', 'download')}${viewDirty && can(ctx, 'views.write', base?.id) && view.id ? button('Save view', 'save-view', 'save', 'primary') : ''}${viewDirty ? button('Reset', 'reset-view', '', 'ghost') : ''}</div>${view.filters.length ? `<div class="filter-chips">${view.filters.map((f, i) => `<span class="filter-chip">${esc(columnNames(base)[f.field] || f.field)} ${esc(f.op)} ${esc(Array.isArray(f.value) ? f.value.join(', ') : f.value)}<button type="button" data-remove-filter="${i}" aria-label="Remove filter ${i + 1}">${icon('x')}</button></span>`).join('')}</div>` : ''}<div class="summary-strip" data-summary></div><div data-bulk></div>`;
+    target.innerHTML = `<div class="view-bar"><div class="view-tabs" role="tablist" aria-label="Views">${(tabs.length ? tabs : [view]).map(v => `<button type="button" class="view-tab ${v.id === view.id ? 'active' : ''}" role="tab" aria-selected="${v.id === view.id}" data-view="${esc(v.id)}">${icon(viewIcon[v.type])}${esc(v.name)}${v.locked ? icon('lock', 'small') : ''}</button>`).join('')}</div>${base && can(ctx, 'views.write', base.id) ? iconButton('Add a saved view', 'new-view', 'plus') : ''}${base ? iconButton('View settings and columns', 'view-settings', 'settings') : ''}</div><div class="toolbar"><label class="search-box">${icon('search')}<input type="search" data-search aria-label="Search this view" placeholder="Search items…" value="${esc(search)}"></label>${button('Filter' + (view.filters.length ? ' · ' + view.filters.length : ''), 'filters', 'filter')}${button('Sort', 'sort', 'sort')}${button('Group', 'group', 'group')}${base ? button('Columns', 'view-settings', 'columns') : ''}<span class="toolbar-spacer"></span>${base ? button('Baselines', 'baselines', 'history') : ''}${base && !base.archived && base.kind!=='portfolio' && can(ctx,'records.write',base.id) ? button('Import','import') : ''}${button('Export', 'export', 'download')}${viewDirty && can(ctx, 'views.write', base?.id) && view.id ? button('Save view', 'save-view', 'save', 'primary') : ''}${viewDirty ? button('Reset', 'reset-view', '', 'ghost') : ''}</div>${view.filters.length ? `<div class="filter-chips">${view.filters.map((f, i) => `<span class="filter-chip">${esc(columnNames(base)[f.field] || f.field)} ${esc(f.op)} ${esc(Array.isArray(f.value) ? f.value.join(', ') : f.value)}<button type="button" data-remove-filter="${i}" aria-label="Remove filter ${i + 1}">${icon('x')}</button></span>`).join('')}</div>` : ''}<div class="summary-strip" data-summary></div><div data-bulk></div>`;
     const input = $<HTMLInputElement>('[data-search]', root);
     input.addEventListener('input', () => { search = input.value; offset = 0; selected.clear(); clearTimeout(searchTimer); searchTimer = window.setTimeout(() => { void renderData(); }, 180); });
     drawSummary();
@@ -260,18 +263,25 @@ function bulkEditor(name: string): void {
     formDialog(`Update ${selected.size} items`, field(name === 'assignees' ? 'Replace assignees' : name === 'status' ? 'New status' : 'New priority', control, 'Conflicting edits, workflow restrictions and capacity rules cancel the entire batch.'), async (f) => { const valueNext = name === 'assignees' ? new FormData(f).getAll('assignees').map(String) : value(f, 'newValue'); await command('records.batch', { ids: records.map(r => r.id), versions: Object.fromEntries(records.map(r => [r.id, r.version])), field: name, value: valueNext }); selected.clear(); drawBulk(); await refresh(); toast('All selected items updated.'); }, { submit: 'Update all items' });
 }
 async function exportRecords(): Promise<void> {
-    const d = dialog('Export this view', `<p>Exports include every matching record, not just the current page. A concurrent workspace change stops the export rather than mixing different snapshots.</p><div class="button-group" style="margin-top:20px">${button('CSV spreadsheet', 'export-csv', 'table', 'primary')}${button('JSON records', 'export-json', 'code')}</div><p class="view-note">CSV uses the visible columns and neutralizes spreadsheet formula prefixes. JSON includes calculated values and record versions.</p><div data-export-state role="status"></div>`);
+    const d = dialog('Export this view', `<p>Exports include every matching record, not just the current page. A concurrent workspace change stops the export rather than mixing different snapshots.</p><div class="button-group" style="margin-top:20px">${button('CSV spreadsheet', 'export-csv', 'table', 'primary')}${button('JSON records', 'export-json', 'code')}</div><p class="view-note">CSV uses the visible columns and neutralizes spreadsheet formula prefixes. JSON includes calculated values and record versions.</p><div class="transfer-grid"><label>Export for another product<select data-destination>${productOptions}</select></label>${button('Download file','export-product','download')}</div><p class="view-note">Exports task fields from this view, excluding assignments, files and history. <a class="transfer-link" data-outguide target="_blank" rel="noopener noreferrer">Check the destination format ↗</a></p><div data-export-state role="status"></div>`);
+    const destination=$<HTMLSelectElement>('[data-destination]',d.el);
+    const guide=$<HTMLAnchorElement>('[data-outguide]',d.el);
+    const updateGuide=()=>{guide.href='https://dayguild.com/docs/migrate/'+destination.value+'/#export';};
+    destination.onchange=updateGuide;
+    updateGuide();
+    const snapshot=getQuery(), directory=boot!.bases, label=base?.name||'workspace';
     d.el.addEventListener('click', async (e) => {
         const a = (e.target as Element).closest<HTMLElement>('button')?.dataset.action;
-        if (a !== 'export-csv' && a !== 'export-json')
+        if (a !== 'export-csv' && a !== 'export-json' && a !== 'export-product')
             return;
         const buttons = d.el.querySelectorAll<HTMLButtonElement>('[data-action]');
         buttons.forEach(b => b.disabled = true);
+        destination.disabled=true;
         try {
             const records: ComputedRecord[] = [];
             let rev: number | undefined;
             for (let start = 0;; start += 2000) {
-                const q = await command<QueryResult>('records.list', { ...getQuery(), offset: start, limit: 2000 });
+                const q = await command<QueryResult>('records.list', { ...snapshot, offset: start, limit: 2000 });
                 if (rev !== undefined && q.revision !== rev)
                     throw new Error('The workspace changed during export. Retry for a consistent snapshot.');
                 rev = q.revision;
@@ -280,8 +290,12 @@ async function exportRecords(): Promise<void> {
                 if (records.length >= q.total || !q.records.length)
                     break;
             }
-            const filename = (base?.name || 'workspace').replace(/[^a-z0-9_-]/gi, '-');
-            if (a === 'export-json')
+            const filename = label.replace(/[^a-z0-9_-]/gi, '-');
+            if (a === 'export-product') {
+                const product=products.find(p=>p.id===destination.value)!;
+                download(filename+'-'+product.id+'.'+product.format,exportFor(product,records,directory),
+                    ({csv:'text/csv',tsv:'text/tab-separated-values',md:'text/markdown',json:'application/json'})[product.format]);
+            } else if (a === 'export-json')
                 download(filename + '.json', JSON.stringify({ version: boot?.version, revision: rev, records }, null, 2), 'application/json');
             else {
                 const columns = view.columns?.length ? view.columns : ['key', 'title', 'status', 'estimate'];
@@ -298,6 +312,7 @@ async function exportRecords(): Promise<void> {
         }
         finally {
             buttons.forEach(b => b.disabled = false);
+            destination.disabled=false;
         }
     });
 }
@@ -352,7 +367,7 @@ function commandPalette(): void {
     input.focus();
     void searchNow();
 }
-function help(): void { dialog('Work with fewer clicks', `<div class="settings-row"><strong>Find anything</strong><kbd>Ctrl / ⌘ K</kbd></div><div class="settings-row"><strong>New item</strong><kbd>N</kbd></div><div class="settings-row"><strong>Search current view</strong><kbd>/</kbd></div><div class="settings-row"><strong>Save the active editor</strong><kbd>Ctrl / ⌘ S</kbd></div><div class="settings-row"><strong>Close an editor</strong><kbd>Escape</kbd></div><hr><p><a href="/site">Explore Dayguild →</a></p><h3>One base, different perspectives</h3><p>A record edited in the table immediately changes in the board, Gantt, calendar and reports. Filters, grouping and visible columns can be saved per view. Estimates belong to leaf items; parent effort is a rollup.</p><p style="margin-top:12px">Configure schemas and workflow transitions under Configure base. Resource calendars and time off control the scheduler. Delivery commands run only on a separately configured, trusted-code runner.</p>`); }
+function help(): void { dialog('Work with fewer clicks', `<div class="settings-row"><strong>Find anything</strong><kbd>Ctrl / ⌘ K</kbd></div><div class="settings-row"><strong>New item</strong><kbd>N</kbd></div><div class="settings-row"><strong>Search current view</strong><kbd>/</kbd></div><div class="settings-row"><strong>Save the active editor</strong><kbd>Ctrl / ⌘ S</kbd></div><div class="settings-row"><strong>Close an editor</strong><kbd>Escape</kbd></div><hr><p><a href="https://dayguild.com/docs/" target="_blank" rel="noopener">Documentation</a> · <a href="https://dayguild.com/docs/migrate/" target="_blank" rel="noopener">Migration guides</a> · <a href="/site">Explore Dayguild →</a></p><h3>One base, different perspectives</h3><p>A record edited in the table immediately changes in the board, Gantt, calendar and reports. Filters, grouping and visible columns can be saved per view. Estimates belong to leaf items; parent effort is a rollup.</p><p style="margin-top:12px">Configure schemas and workflow transitions under Configure base. Resource calendars and time off control the scheduler. Delivery commands run only on a separately configured, trusted-code runner.</p>`); }
 async function action(name: string): Promise<void> {
     try {
         switch (name) {
@@ -438,6 +453,9 @@ async function action(name: string): Promise<void> {
                 break;
             case 'baselines':
                 await baselineEditor(ctx);
+                break;
+            case 'import':
+                if(base)showImport(base,async()=>refresh(true));
                 break;
             case 'export':
                 await exportRecords();

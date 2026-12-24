@@ -82,7 +82,7 @@ export const command = <T = unknown>(name: string, args: unknown = {}, signal?: 
 // Only commands with the atomic server receipt contract may be retried. This
 // excludes security, identity, arbitrary GitHub writes and schedule application.
 export const trackedCommands = new Set([
-    'bases.create', 'bases.save', 'records.save', 'records.batch', 'records.archive',
+    'bases.create', 'bases.save', 'records.save', 'records.import', 'records.batch', 'records.archive',
     'views.save', 'views.delete', 'resources.save', 'dependencies.save', 'dependencies.delete',
     'times.save', 'comments.create', 'automations.save', 'documents.save', 'baselines.create',
     'pipelines.save', 'pipelines.run', 'runs.approve', 'runs.cancel',

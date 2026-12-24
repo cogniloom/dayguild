@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 from survey import selected, SURVEY
+import manuals
 
 HERE=Path(__file__).resolve().parent
 PUBLIC=HERE.parent/'marketing'
@@ -55,10 +56,11 @@ def path(name):
 def group(name):
     return next(g for g in GROUPS if name in GROUPS[g])
 
-def render(url,title,desc,hero,body,name=None):
+def render(url,title,desc,hero,body,name=None,manual=None):
     canonical = ORIGIN + url
     crumbs=[('Dayguild','/'),('Downloads','/downloads/')] if url=='/downloads/' else [('Dayguild','/'),('Compare','/compare/')]
     if name: crumbs.append(('Dayguild vs '+name,url))
+    if manual: crumbs=manual
     ld={'@context':'https://schema.org','@type':'BreadcrumbList','itemListElement':[
         {'@type':'ListItem','position':i,'name':label,'item':ORIGIN+link}
         for i,(label,link) in enumerate(crumbs,1)]}
@@ -67,6 +69,11 @@ def render(url,title,desc,hero,body,name=None):
     mode='comparisons' if is_download else ('comparison-guide' if name else 'comparison-index')
     nav=header if is_download else header.replace('href="/compare/"','href="/compare/" aria-current="page"')
     scripts='<script src="/compare.js?v=5" defer></script>'
+    if manual:
+        mode='manual'
+        css='manual.css?v=1'
+        nav=header.replace('href="/docs/"','href="/docs/" aria-current="page"') if url.startswith('/docs/') else header
+        scripts='<script src="/manual.js?v=1" defer></script>'
     dest=PUBLIC/url.strip('/')
     dest.mkdir(parents=True,exist_ok=True)
     (dest/'index.html').write_text(f'''<!doctype html>
@@ -84,7 +91,7 @@ def render(url,title,desc,hero,body,name=None):
 <meta property="og:type" content="website">
 <meta name="theme-color" content="#fff0ce">
 <link rel="icon" href="/assets/dayguild-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/site.css?v=7">
+<link rel="stylesheet" href="/site.css?v=8">
 <link rel="stylesheet" href="/{css}">
 <script type="application/ld+json">{json.dumps(ld).replace('<','&lt;')}</script>
 <script src="/site.js?v=5" defer></script>{scripts}
@@ -242,7 +249,7 @@ def guide(i,name,count):
 <div><h3>{mark(slug)}Choose {n} if…</h3><p>{h(copy["theirs"])}</p></div></div>
 <div class="inpractice"><h3>From assignment to review</h3>
 <p>Give one specialist a task and choose its model. With background work on, Connect starts Codex on your computer. When the draft arrives, you can ask for changes, hand it to another specialist or approve it yourself.</p>
-<div><a class="button" href="/#how">Try the demo {arrow}</a><a class="choose-tool" href="/downloads/">Download Connect {symbol("down")}</a></div></div></section>
+<div><a class="button" href="/#how">Try the demo {arrow}</a><a class="choose-tool" href="/docs/migrate/{slug}/">Move from {n} {symbol("arrow")}</a><a class="choose-tool" href="/downloads/">Download Connect {symbol("down")}</a></div></div></section>
 <section id="mcp"><h2>How many MCP requests?</h2>
 <p>One task can take several requests. An assistant might read a task, check its dependencies and post a result.</p>
 <div class="twoup"><div><h3>{mark()}Dayguild</h3><strong>90 requests per minute</strong>
@@ -297,6 +304,7 @@ if __name__=='__main__':
     for i,(name,count) in enumerate(ranking,1): guide(i,name,count)
     downloads()
     urls=['/','/compare/']+[path(name) for name,_ in ranking]+['/downloads/']
+    urls+=manuals.generate(PUBLIC, SIGNUP.split('/guild/')[0], render, {slug:mark(slug) for slug in by_slug})
     sitemap=''.join(f'  <url><loc>{ORIGIN}{url}</loc></url>\n' for url in urls)
     (PUBLIC/'sitemap.xml').write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'+sitemap+'</urlset>\n')
     (PUBLIC/'robots.txt').write_text(f'User-agent: *\nAllow: /\nSitemap: {ORIGIN}/sitemap.xml\n')

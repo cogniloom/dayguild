@@ -387,6 +387,7 @@ func TestRequestEverySupportedMutationShape(t *testing.T) {
 	}
 	apply("bases.create", map[string]any{"kind": "project", "name": "Additional base", "prefix": "ADD"})
 	apply("bases.save", b)
+	apply("records.import", recordImport{BaseID: b.ID, BaseVersion: b.Version + 1, Rows: []importRow{{Title: "Imported task", Kind: "task", Status: "backlog", Priority: "normal"}}})
 	r := receiptRecord(t, apply("records.save", Record{BaseID: b.ID, Title: "First item", Kind: "task", Status: "backlog", Priority: "normal"}))
 	second := receiptRecord(t, tracked(t, s, admin, "all-shapes-second-item", "records.save", Record{BaseID: b.ID, Title: "Second item", Kind: "task", Status: "backlog", Priority: "normal"}))
 	apply("records.batch", map[string]any{"ids": []string{r.ID}, "versions": map[string]int64{r.ID: r.Version}, "field": "priority", "value": "high"})

@@ -15,7 +15,7 @@ import (
 
 // RequestOperations is deliberately an allowlist: authentication secrets and
 // external effects have separate protocols and cannot enter this replay path.
-var RequestOperations = []string{"bases.create", "bases.save", "records.save", "records.batch", "records.archive", "views.save", "views.delete", "resources.save", "dependencies.save", "dependencies.delete", "times.save", "comments.create", "automations.save", "documents.save", "baselines.create", "pipelines.save", "pipelines.run", "runs.approve", "runs.cancel"}
+var RequestOperations = []string{"bases.create", "bases.save", "records.save", "records.import", "records.batch", "records.archive", "views.save", "views.delete", "resources.save", "dependencies.save", "dependencies.delete", "times.save", "comments.create", "automations.save", "documents.save", "baselines.create", "pipelines.save", "pipelines.run", "runs.approve", "runs.cancel"}
 
 func init() {
 	RequestOperations = append(RequestOperations, "brands.save", "assets.save", "assets.archive", "assets.revise", "assets.comment", "assets.review", "inbox.convert", "inbox.resolve", "planning.apply", "conversations.save", "conversations.message", "skills.save", "roles.save", "agentConnections.save", "agentRuns.start", "agentRuns.cancel", "agentRuns.approve", "agentRuns.reject", "agentRuns.retry", "agentRuns.reconcile")

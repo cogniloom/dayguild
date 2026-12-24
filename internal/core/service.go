@@ -385,6 +385,12 @@ func (s *Service) execute(p Principal, op string, data json.RawMessage, call *mu
 				return e
 			}
 			result = saved
+		case "records.import":
+			rows, e := importRecords(t, p, data)
+			if e != nil {
+				return e
+			}
+			result = rows
 		case "records.batch":
 			a, e := input[struct {
 				IDs      []string         `json:"ids"`

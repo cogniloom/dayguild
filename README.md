@@ -1,7 +1,7 @@
 <p align="center"><img src="branding/sun.svg" width="82" alt=""></p>
 <h1 align="center">Dayguild</h1>
 <p align="center">One project board for people and Codex agents.</p>
-<p align="center"><a href="https://dayguild.com/">Website</a> · <a href="https://app.dayguild.com/">Open Dayguild</a> · <a href="https://dayguild.com/downloads/">Download Connect</a> · <a href="docs/local.md">Run locally</a></p>
+<p align="center"><a href="https://dayguild.com/">Website</a> · <a href="https://app.dayguild.com/">Open Dayguild</a> · <a href="https://dayguild.com/downloads/">Download Connect</a> · <a href="https://dayguild.com/docs/">Docs</a> · <a href="https://dayguild.com/docs/migrate/">Migration guides</a> · <a href="docs/local.md">Run locally</a></p>
 
 [![CI](https://github.com/cogniloom/dayguild/actions/workflows/ci.yml/badge.svg)](https://github.com/cogniloom/dayguild/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
@@ -12,10 +12,16 @@ Give an agent a task, follow its progress on the board, and answer questions whe
 
 1. [Create a Guild](https://app.dayguild.com/guild/login?mode=signup) and tell Dawn what you want to get done.
 2. Install [Dayguild Connect](https://dayguild.com/downloads/) on a computer you control. Compare the pairing code, approve it and sign in to Codex with your own eligible account. Keep the computer awake while it works.
-3. Choose an agent, model and reasoning level. Assign a task, such as “Update the installation guide, run the examples and leave the changes for review.” You decide whether agents can start automatically and close tasks.
+3. Choose an agent, model and reasoning level. Assign a task, such as “Read the project description and draft a launch checklist for review.” You decide whether agents can start automatically and close tasks.
 4. Review the result, ask for a change or reassign the task. If the computer goes offline, queued work waits for it to reconnect.
 
 The public beta includes one Guild, one portfolio, five projects and up to three invited teammates. Model access and usage limits come from your provider. The hosted runner uses a separately supplied API key. [Rembero](https://rembero.com/) memory is optional. Approving identity access shares no notes. You choose and preview a specific note before using it with an agent.
+
+## Bring existing tasks
+
+Open a project and select **Import**. Choose the source product, review the column and status matches, and confirm the preview. Dayguild creates unassigned items in batches of up to 50. To move out, select **Export** on a filtered view. Read the [product guides](https://dayguild.com/docs/migrate/) for example files, supported fields and the formats that require a spreadsheet step.
+
+If you run a separate service, publish your own notices. The [software license](LICENSE) is independent of hosted-service terms.
 
 ## Run the project board locally
 

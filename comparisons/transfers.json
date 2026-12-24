@@ -1,0 +1,439 @@
+[
+  {
+    "id": "airtable",
+    "name": "Airtable",
+    "format": "csv",
+    "columns": [
+      "Name",
+      "Description",
+      "Status",
+      "Priority",
+      "Due date",
+      "Start date",
+      "Type",
+      "Tags"
+    ],
+    "step": "Create a grid view with the records and fields to move. Open the view menu and download CSV. Hidden fields and filtered records will be missing.",
+    "check": "Choose the primary field for the title. Formula and lookup values are snapshots. Linked records, attachments and formulas remain in the base.",
+    "out": "Use the CSV import option in Airtable. Map Name to your primary field and review select options before creating records in a new table.",
+    "source": "https://support.airtable.com/articles/5189551686-Getting-started-with-Airtable-views"
+  },
+  {
+    "id": "asana",
+    "name": "Asana",
+    "format": "csv",
+    "columns": [
+      "Name",
+      "Notes",
+      "Section/Column",
+      "Priority",
+      "Due Date",
+      "Start Date",
+      "Type",
+      "Tags"
+    ],
+    "step": "Open a project, use the menu beside its name and choose Export/Print → CSV. Export one project at a time.",
+    "check": "Check the Section/Column values. A populated Completed At cell marks the row done. A task in two Asana projects can appear twice. Parent tasks and attachments stay separate.",
+    "out": "Use Asana’s CSV importer to match Name, Notes, dates and Section/Column. Recreate dependencies and assign members after verifying the preview.",
+    "source": "https://help.asana.com/s/article/project-importing-and-exporting"
+  },
+  {
+    "id": "azure-devops",
+    "name": "Azure DevOps",
+    "format": "csv",
+    "columns": [
+      "Title",
+      "Description",
+      "State",
+      "Priority",
+      "Due Date",
+      "Start Date",
+      "Work Item Type",
+      "Tags"
+    ],
+    "step": "In Azure Boards, create a flat query for the work items to move. Add Title, State, Work Item Type and Tags to its columns. Run the query and choose Export to CSV.",
+    "check": "Description may contain HTML, which Dayguild treats as plain text. Review tags separated by semicolons and choose the right Dayguild type for user stories. Links between items stay in Azure.",
+    "out": "For new items in Boards, start with Work Item Type and Title. Map types to your process and remove State and other server-controlled fields before importing.",
+    "source": "https://learn.microsoft.com/en-us/azure/devops/boards/queries/import-work-items-from-csv"
+  },
+  {
+    "id": "clickup",
+    "name": "ClickUp",
+    "format": "csv",
+    "columns": [
+      "Task Name",
+      "Task Content",
+      "Status",
+      "Priority",
+      "Due Date",
+      "Start Date",
+      "Task Type",
+      "Tags"
+    ],
+    "step": "Choose a List or Table view, show the fields to migrate, then open its menu and export as CSV. Use readable or ISO dates where the export offers a choice.",
+    "check": "Include subtasks only if you want standalone tasks. Map custom statuses and confirm the date format. Checklists, relationships and time entries stay in ClickUp.",
+    "out": "In the spreadsheet importer, match Task Name, Task Content and the status and date columns. Check the destination List’s status options before continuing.",
+    "source": "https://help.clickup.com/hc/en-us/articles/6310174308631-Export-List-and-Table-views"
+  },
+  {
+    "id": "coda",
+    "name": "Coda",
+    "format": "csv",
+    "columns": [
+      "Task",
+      "Notes",
+      "Status",
+      "Priority",
+      "Due date",
+      "Start date",
+      "Type",
+      "Tags"
+    ],
+    "step": "Open the task table or a filtered view in your doc. Use the table options to download a CSV, or copy the table with column headers into a spreadsheet and save as CSV.",
+    "check": "Choose the display column as the title. Calculated fields are exported values. Check that the view includes all rows you need. Buttons, Packs and formulas stay in the doc.",
+    "out": "Import or paste the sheet into a new Coda table. Map Task to the display column and set up any formulas again after checking the data.",
+    "source": "https://help.coda.io/hc/en-us/articles/39555767136013-Overview-Export-data-from-Coda"
+  },
+  {
+    "id": "confluence",
+    "name": "Confluence",
+    "format": "tsv",
+    "columns": [
+      "Task",
+      "Page",
+      "Status",
+      "Priority",
+      "Due date",
+      "Start date",
+      "Type",
+      "Labels"
+    ],
+    "step": "Create a Task Report for the relevant spaces or pages. Display the task, page, status and due date. Copy the report into a spreadsheet and save it as TSV or CSV with those headings.",
+    "check": "Check all pages of the report. Map the source page to Description for context. If a checkbox loses its state during copying, fill the status column before importing. Pages and comments remain in Confluence.",
+    "out": "Paste the tab-separated rows from a spreadsheet into a Confluence table. To track them as action items, add the relevant Confluence tasks separately.",
+    "source": "https://support.atlassian.com/confluence-cloud/docs/insert-the-task-report-macro"
+  },
+  {
+    "id": "github",
+    "name": "GitHub Projects",
+    "format": "tsv",
+    "columns": [
+      "Title",
+      "Body",
+      "Status",
+      "Priority",
+      "Due date",
+      "Start date",
+      "Type",
+      "Labels"
+    ],
+    "step": "Open your project and select the view you want to migrate. Show the columns you need, open the view menu and choose Export view. Keep the downloaded TSV file.",
+    "check": "A view can mix drafts, issues and pull requests. Check for filters and remove pull requests you do not want as tasks. A linked issue body comes across only if present in the file.",
+    "out": "Open the tab-separated file in a spreadsheet to review your project fields. Use it as a worksheet when recreating issues. It cannot restore repository links or pull requests.",
+    "source": "https://docs.github.com/en/issues/planning-and-tracking-with-projects/managing-your-project/exporting-your-projects-data"
+  },
+  {
+    "id": "gitlab",
+    "name": "GitLab",
+    "format": "csv",
+    "columns": [
+      "Title",
+      "Description",
+      "State",
+      "Priority",
+      "Due Date",
+      "Start Date",
+      "Type",
+      "Labels"
+    ],
+    "step": "Open the project issue list, apply the filters you want and choose Export as CSV from the actions menu. Download the file from the export email.",
+    "check": "Check that the file includes only issues that belong in this Guild, especially confidential issues. Closed issues map to Done. Milestones, discussions and merge requests stay in GitLab.",
+    "out": "Map Title and Description in a GitLab CSV import. Check which extra fields your GitLab version accepts and remove the rest before uploading.",
+    "source": "https://docs.gitlab.com/user/project/issues/csv_export/"
+  },
+  {
+    "id": "google-workspace",
+    "name": "Google Workspace",
+    "format": "csv",
+    "columns": [
+      "Task",
+      "Notes",
+      "Status",
+      "Priority",
+      "Due date",
+      "Start date",
+      "Type",
+      "Tags"
+    ],
+    "step": "In Google Sheets select the tab that tracks tasks. Add one header row, then choose File → Download → Comma-separated values. For Docs checklists, copy the items to a Sheet first.",
+    "check": "Only the current sheet exports. Map a TRUE/FALSE checkbox column to Status if it represents completion. Formulas become values. Comments and Drive access settings stay in Google.",
+    "out": "Use File → Import in Sheets and create a new tab. Turn off automatic formula conversion where available. Review date formats and sharing permissions.",
+    "source": "https://support.google.com/docs/answer/49114?hl=en"
+  },
+  {
+    "id": "jira",
+    "name": "Jira",
+    "format": "csv",
+    "columns": [
+      "Summary",
+      "Description",
+      "Status",
+      "Priority",
+      "Due date",
+      "Start date",
+      "Issue Type",
+      "Labels"
+    ],
+    "step": "Run an issue search for one project or sprint. Show Summary, Description, Status, Issue Type and any date fields you need. Use Export and choose CSV with current fields.",
+    "check": "Check repeated Labels columns and combine them if needed. Select the right day and month order. Subtasks become standalone items, and sprint relationships stay in Jira.",
+    "out": "Map Summary first in the Jira CSV importer. Review issue types, dates and workflow names against the destination project before creating issues.",
+    "source": "https://support.atlassian.com/automation/kb/how-to-export-issues-from-jira-cloud-in-csv-format/"
+  },
+  {
+    "id": "linear",
+    "name": "Linear",
+    "format": "csv",
+    "columns": [
+      "Title",
+      "Description",
+      "Status",
+      "Priority",
+      "Due Date",
+      "Started",
+      "Type",
+      "Labels"
+    ],
+    "step": "From a filtered issue view, open the menu and export issues as CSV. For a workspace export, an administrator can use Settings → Administration → Import Export.",
+    "check": "Isolate a single team or project before importing. Confirm that In Review maps to the right status. Cycles, issue relations and attachments do not transfer.",
+    "out": "Use the Title and Description columns in your Linear migration workflow. Match priorities and team-specific states before sending any rows to Linear.",
+    "source": "https://linear.app/docs/exporting-data"
+  },
+  {
+    "id": "lucid",
+    "name": "Lucid",
+    "format": "csv",
+    "columns": [
+      "Text Area 1",
+      "Text Area 2",
+      "Status",
+      "Priority",
+      "Due date",
+      "Start date",
+      "Type",
+      "Tags"
+    ],
+    "step": "From the Lucidchart document export a CSV of shape data. Keep the rows for the process steps you want to track. Remove connectors and empty presentation shapes.",
+    "check": "Map the text area containing the step name to Title. Additional shape text can go to Description. Page coordinates, diagrams and line relationships remain in Lucid.",
+    "out": "Use the Text Area columns as a worksheet for shapes. Add diagram-specific IDs and connection data before using a process diagram importer.",
+    "source": "https://help.lucid.co/hc/en-us/articles/16324571257492-Export-or-print-a-Lucid-document"
+  },
+  {
+    "id": "microsoft-planner",
+    "name": "Microsoft Planner",
+    "format": "csv",
+    "columns": [
+      "Task Name",
+      "Description",
+      "Progress",
+      "Priority",
+      "Due date",
+      "Start date",
+      "Type",
+      "Labels"
+    ],
+    "step": "In the plan menu choose Export plan to Excel. Copy the task sheet with its headers and paste it into Import, or save it as CSV UTF-8. Keep the original workbook for reference.",
+    "check": "Use Progress for workflow status. Planner buckets can be mapped to tags instead. Check the dates after Excel conversion. Checklist items and assignments are not recreated.",
+    "out": "Open the Planner-shaped CSV in Excel. Use it to stage new Planner tasks or map the rows in your own Power Automate flow. It is not a restorable Planner workbook.",
+    "source": "https://support.microsoft.com/en-us/planner/export-a-plan-to-excel"
+  },
+  {
+    "id": "miro",
+    "name": "Miro",
+    "format": "csv",
+    "columns": [
+      "Text",
+      "Description",
+      "Status",
+      "Priority",
+      "Due date",
+      "Start date",
+      "Type",
+      "Tags"
+    ],
+    "step": "Select a frame or the board content that represents work. Use the export menu to save the board text as CSV. Open the file and remove background labels and headings.",
+    "check": "Some Miro exports put everything in one column. Choose the no-header option for those files. Check each row before importing because sticky notes, shapes and card text can all appear. Positions and connectors stay in Miro.",
+    "out": "Open the CSV in a spreadsheet. Copy the Text column to paste as sticky notes in Miro. Rebuild spatial groups on the board.",
+    "source": "https://help.miro.com/hc/en-us/articles/360017572754-How-to-export-your-board"
+  },
+  {
+    "id": "monday",
+    "name": "monday.com",
+    "format": "csv",
+    "columns": [
+      "Name",
+      "Description",
+      "Status",
+      "Priority",
+      "Date",
+      "Start date",
+      "Type",
+      "Tags"
+    ],
+    "step": "Open the board menu and export the board to Excel. In the workbook keep one header row and one row per item. Remove board headings, group titles and totals. Copy the cells into Import or save as CSV UTF-8.",
+    "check": "Select the first column as the title if you renamed it. Choose the correct status column when several exist. Mirror columns transfer only as exported text. Updates and subitem links stay on the board.",
+    "out": "Open the CSV in Excel and save as a workbook if your importer requires it. Match Name to the item name and review the destination status labels.",
+    "source": "https://support.monday.com/hc/en-us/articles/26989749858578-Export-from-monday-to-Excel"
+  },
+  {
+    "id": "multica",
+    "name": "Multica",
+    "format": "json",
+    "columns": [
+      "title",
+      "description",
+      "status",
+      "priority",
+      "due_date",
+      "start_date",
+      "type",
+      "labels"
+    ],
+    "step": "Use the Multica CLI in the workspace you want to move. Run `multica issue list --output json > multica.json`. Use its project filter to narrow the results and include closed issues only if needed.",
+    "check": "Check the issue count against the filtered board. Export any additional pages separately. Keep the original issue threads and agent run history in Multica.",
+    "out": "The JSON array uses issue fields. Review it before adapting it to your CLI workflow. No agents, squads or runtime permissions are provisioned.",
+    "source": "https://multica.ai/docs/cli"
+  },
+  {
+    "id": "notion",
+    "name": "Notion",
+    "format": "csv",
+    "columns": [
+      "Name",
+      "Description",
+      "Status",
+      "Priority",
+      "Due",
+      "Start",
+      "Type",
+      "Tags"
+    ],
+    "step": "Open the database as a full page. Use Export → Markdown & CSV. Unzip the download and choose the CSV for the database, not the Markdown pages.",
+    "check": "Map your title property to Title. Copy any essential page text into a plain text property before exporting. Page bodies, relations and embedded files are separate.",
+    "out": "Import the CSV into a new Notion database. Set Name as the title and check property types before merging with an existing database.",
+    "source": "https://www.notion.com/help/export-your-content"
+  },
+  {
+    "id": "obsidian",
+    "name": "Obsidian",
+    "format": "md",
+    "columns": [
+      "Title",
+      "Description",
+      "Status",
+      "Priority",
+      "Due date",
+      "Start date",
+      "Type",
+      "Tags"
+    ],
+    "step": "Choose one Markdown note from your vault. Keep standard checklist lines such as `- [ ] Prepare launch` and `- [x] Review copy`. You can collect tasks into a separate note first.",
+    "check": "Only checklist lines outside fenced code blocks are read. Checked items become Done. Plain paragraphs, attachments, indentation and backlinks are not imported.",
+    "out": "Save the downloaded Markdown file in your vault. Tasks use ordinary checkboxes. Descriptions and due dates are indented notes for reading, not structured plugin data.",
+    "source": "https://help.obsidian.md/syntax"
+  },
+  {
+    "id": "paperclip",
+    "name": "Paperclip",
+    "format": "json",
+    "columns": [
+      "title",
+      "description",
+      "status",
+      "priority",
+      "dueDate",
+      "startDate",
+      "type",
+      "labels"
+    ],
+    "step": "Select the company that owns the tickets. Substitute its ID in `paperclipai issue list --company-id COMPANY_ID --json > paperclip.json`.",
+    "check": "Inspect the file for the right company and project. Map in_progress and in_review separately. Budgets, approval chains and reporting lines stay in Paperclip.",
+    "out": "Use the issue-shaped JSON array as input to a reviewed migration script. Add your own company and project IDs there. Dayguild does not create live Paperclip tickets.",
+    "source": "https://docs.paperclip.ing/reference/cli/output-and-scripting/"
+  },
+  {
+    "id": "redmine",
+    "name": "Redmine",
+    "format": "csv",
+    "columns": [
+      "Subject",
+      "Description",
+      "Status",
+      "Priority",
+      "Due date",
+      "Start date",
+      "Tracker",
+      "Tags"
+    ],
+    "step": "Open Issues in the project. Set a filter that includes the statuses you want. Choose CSV under the other available formats and include descriptions where needed.",
+    "check": "Select UTF-8. Confirm the date order and check how Tracker maps to task or bug. Versions, watchers and spent time remain in Redmine.",
+    "out": "In the Redmine issue importer match Subject, Tracker and the date columns. Check the target project has those trackers and the chosen statuses.",
+    "source": "https://www.redmine.org/projects/redmine/wiki/RedmineIssueList"
+  },
+  {
+    "id": "trello",
+    "name": "Trello",
+    "format": "csv",
+    "columns": [
+      "Card Name",
+      "Card Description",
+      "List Name",
+      "Priority",
+      "Due Date",
+      "Start Date",
+      "Type",
+      "Labels"
+    ],
+    "step": "Open the board menu and choose Print, export and share. Download JSON, or CSV if your plan offers it. For JSON, keep the full board file so card list IDs can be resolved.",
+    "check": "The JSON reader skips archived cards and archived lists. Map each list to a workflow status. Cards are tasks, while comments, cover images and checklists stay in Trello.",
+    "out": "Filter the CSV by List Name and paste the Card Name column into a new card to create separate cards. Review names first. The sheet is not a Trello board backup.",
+    "source": "https://support.atlassian.com/trello/docs/exporting-data-from-trello/"
+  },
+  {
+    "id": "vibe-kanban",
+    "name": "Vibe Kanban",
+    "format": "json",
+    "columns": [
+      "title",
+      "description",
+      "status",
+      "priority",
+      "due_date",
+      "start_date",
+      "type",
+      "labels"
+    ],
+    "step": "Use the Vibe Kanban MCP tool list_issues for the chosen project. Save the returned issue array as JSON, without the surrounding chat or Markdown fences.",
+    "check": "Check whether hidden statuses and descriptions are included. For a shorter list, copy the titles into the downloadable example. Worktrees, branches and agent sessions stay on the original machine.",
+    "out": "The JSON array contains issue data only. Review it before creating issues in Vibe Kanban. Reattach repositories and start new workspaces separately.",
+    "source": "https://github.com/BloopAI/vibe-kanban/blob/main/docs/integrations/vibe-kanban-mcp-server.mdx"
+  },
+  {
+    "id": "youtrack",
+    "name": "YouTrack",
+    "format": "csv",
+    "columns": [
+      "Summary",
+      "Description",
+      "State",
+      "Priority",
+      "Due Date",
+      "Start Date",
+      "Type",
+      "Tags"
+    ],
+    "step": "Run a search in Issues. Select the fields you need, then use the export menu to download CSV. Check the exported count against the search results.",
+    "check": "If the project uses a custom field for State, select its header in the preview. Check resolved and verified issues. Saved searches, links and article content stay in YouTrack.",
+    "out": "Use the Summary column for issue titles. Convert custom field values to the names accepted by your destination project before using the sheet in a YouTrack import.",
+    "source": "https://www.jetbrains.com/help/youtrack/cloud/export-issues-csv-excel-format.html"
+  }
+]
