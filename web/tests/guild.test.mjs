@@ -82,8 +82,10 @@ test('service worker skips all API, callback and asset requests and ignores noti
 test('marketing entry links use the beta app without requiring JavaScript',()=>{
     const html=readFileSync(new URL('../../marketing/index.html',import.meta.url),'utf8');
     assert.match(html,/One public <br>beta plan/);
-    assert.match(html,/Assign a task.<br>Codex <em>gets to work/);
-    assert.match(html,/Dayguild is a project board for people and AI agents/);
+    assert.match(html,/A project manager<br>for <em>Codex agents/);
+    assert.match(html,/href="#memory">super brain with Rembero/);
+    assert.ok(html.includes('Connecting your account shares no notes'));
+    assert.ok(html.includes('https://rembero.com/'));
     for(const mode of ['login','signup']) assert.ok(html.includes('https://app.dayguild.com/guild/login?mode='+mode));
 });
 

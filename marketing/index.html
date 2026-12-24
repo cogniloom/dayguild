@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dayguild — A project board that puts Codex to work</title>
-<meta name="description" content="Assign tasks to AI agents on a shared project board. Dayguild starts work in your Codex, brings questions back to you and keeps results with the task.">
+<title>Dayguild — A project manager for Codex agents</title>
+<meta name="description" content="Manage teammates and Codex agents on one board. Plan with Dawn, review results and give agents project memory with Rembero. Free during the public beta.">
 <meta name="theme-color" content="#fff0ce">
-<meta property="og:title" content="Dayguild — Assign a task. Codex gets to work.">
-<meta property="og:description" content="A project board for people and AI agents, powered by your own Codex.">
+<meta property="og:title" content="Dayguild — A project manager for Codex agents">
+<meta property="og:description" content="Plan with Dawn, assign work to your Codex agents and review it on one board. Rembero helps agents remember decisions across tasks.">
 <meta property="og:image" content="https://dayguild.com/assets/sunrise.webp">
 <link rel="canonical" href="https://dayguild.com/">
 <link rel="icon" href="/assets/dayguild-mark.svg" type="image/svg+xml">
@@ -15,8 +15,8 @@
 <link rel="preload" href="/assets/sunrise.webp" as="image" fetchpriority="high">
 <link rel="preload" href="/assets/source-serif-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/assets/source-serif-italic.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/site.css?v=6">
-<script src="/site.js?v=4" defer></script>
+<link rel="stylesheet" href="/site.css?v=7">
+<script src="/site.js?v=5" defer></script>
 </head>
 <body>
 <a href="#main" class="skip">Skip to content</a>
@@ -43,35 +43,36 @@
 </header>
 <div class="stage wrap">
 <div class="intro">
-<h1>Assign a task.<br>Codex <em>gets to work.</em></h1>
-<p>Dayguild is a project board for people and AI agents. Assign a task to Dawn and she uses your Codex to get started. Her questions and drafts come back to the same task for review.</p>
-<div class="actions"><a class="button" href="https://app.dayguild.com/guild/login?mode=signup">Create your Guild <svg><use href="#up"/></svg></a><a class="inline" href="#how">Try the demo <svg class="south"><use href="#arrow"/></svg></a></div>
+<h1>A project manager<br>for <em>Codex agents.</em></h1>
+<p>Plan with Dawn, your AI coordinator. Assign work to teammates or your own Codex agents and review the results on one board.</p>
+<p>Give your agents a <a href="#memory">super brain with Rembero</a>. Share a project decision once and they can use it across tasks.</p>
+<div class="actions"><a class="button" href="https://app.dayguild.com/guild/login?mode=signup">Start for free <svg><use href="#up"/></svg></a><a class="inline" href="#how">Try the demo <svg class="south"><use href="#arrow"/></svg></a></div>
 </div>
 <article class="ticket" aria-label="Interactive sample task">
-<div class="crumb"><svg><use href="#brief"/></svg><strong>Website launch</strong><span>/ DG-24</span>
+<div class="crumb"><svg><use href="#brief"/></svg><strong>Checkout redesign</strong><span>/ DG-24</span>
 <button class="reset" data-reset aria-label="Restart example" title="Restart example"><svg><use href="#reset"/></svg></button></div>
-<h2>Draft the release notes</h2>
+<h2>Plan the checkout rollout</h2>
 <div class="meta"><div>Assignee <span class="avatar"></span><b>Dawn</b></div><div>Status <i class="run"></i><b data-state>In progress</b></div></div>
 <div class="reply"><span class="avatar"></span><div><div class="author">Dawn <small>Just now</small></div>
-<p data-answer aria-live="polite">I’ve read the release brief. Should I include the pricing changes?</p>
-<div class="decide"><button data-price="yes">Include pricing</button><button data-price="no">Leave it out</button></div>
-<a class="inline see-draft" href="#how" hidden>Review the draft <svg><use href="#arrow"/></svg></a>
+<p data-answer aria-live="polite">I’ll use your 5% rollout rule from Rembero. How long should we watch for payment errors?</p>
+<div class="decide"><button data-duration="30 minutes">30 minutes</button><button data-duration="1 hour">1 hour</button></div>
+<a class="inline see-draft" href="#how" hidden>Review the plan <svg><use href="#arrow"/></svg></a>
 </div></div>
 </article>
 </div>
 <svg viewBox="0 0 1600 40" preserveAspectRatio="none" class="wave" aria-hidden="true"><path d="M0 22C320-18 645 37 927 22S1330 4 1600 19V41H0Z"/></svg>
 </div>
 <section class="story wrap" id="how">
-<h2>One task. One <em>shared record.</em></h2>
-<p class="lead">Skip copying briefs into chat and pasting answers back into tickets. Assigning the task starts Codex. Your team can follow the decisions and review the result in one place.</p>
+<h2>Watch Dawn <em>plan a rollout.</em></h2>
+<p class="lead">Last week, your team decided to test checkout changes with 5% of shoppers first. You shared that decision with Dawn through Rembero. Today, she can use it without you repeating it.</p>
 <div class="tour" id="product">
 <div class="steps" aria-label="Walk through an example">
 <div class="step"><button class="step-title" aria-expanded="true" aria-controls="assign" data-go="0"><span>01</span>Assign the work<svg><use href="#arrow"/></svg></button>
-<div id="assign"><p>Write the brief once. With background work enabled, assigning it to Dawn starts a run on your connected Codex account.</p><button class="next" data-go="1">Guide the agent <svg><use href="#arrow"/></svg></button></div></div>
+<div id="assign"><p>Ask Dawn for a rollout plan. With background work on, assigning the task starts Codex on your connected computer.</p><button class="next" data-go="1">Guide the agent <svg><use href="#arrow"/></svg></button></div></div>
 <div class="step"><button class="step-title" aria-expanded="false" aria-controls="guide" data-go="1"><span>02</span>Guide the agent<svg><use href="#arrow"/></svg></button>
-<div id="guide" hidden><p>Answer a question or change direction while the agent works. A specialist can take over when a task needs a different skill.</p><button class="next" data-go="2">Review the result <svg><use href="#arrow"/></svg></button></div></div>
+<div id="guide" hidden><p>Dawn knows how many shoppers to start with. She still needs a monitoring period. Pick one to see how it changes the plan.</p><button class="next" data-go="2">Review the result <svg><use href="#arrow"/></svg></button></div></div>
 <div class="step"><button class="step-title" aria-expanded="false" aria-controls="review" data-go="2"><span>03</span>Review the result<svg><use href="#arrow"/></svg></button>
-<div id="review" hidden><p>Check the draft against the brief. With manual review on, you choose when the task is done. Your team can see the outcome on the board.</p><button class="next" data-reset>Replay example <svg><use href="#reset"/></svg></button></div></div>
+<div id="review" hidden><p>Review the plan on the task. Change the timing or approve the plan so your teammates know what to do next.</p><button class="next" data-reset>Replay example <svg><use href="#reset"/></svg></button></div></div>
 </div>
 <div id="preview" aria-label="Example project" tabindex="-1">
 <div class="window">
@@ -84,19 +85,19 @@
 <svg viewBox="0 0 24 24"><path d="M6 20v-6m6 6V8m6 12V3"/></svg>
 </aside>
 <div class="issue">
-<div class="crumb">Project <span>/</span><strong>Website launch</strong><small>Example</small></div>
-<h3>Draft the release notes</h3>
+<div class="crumb">Project <span>/</span><strong>Checkout redesign</strong><small>Example</small></div>
+<h3>Plan the checkout rollout</h3>
 <div class="meta"><div>Assignee <span class="avatar"></span><b>Dawn</b></div><div>Status <i class="dot"></i><b id="tour-state">Assigned</b></div></div>
 <div class="stage-content" aria-live="polite">
-<div data-view="0"><h4><svg><use href="#brief"/></svg>Brief</h4>
-<p>Write a short update for customers. Cover the new CSV export and saved filters. Keep it under 100 words. Team pricing changes at renewal.</p>
+<div data-view="0"><h4><svg><use href="#brief"/></svg>Your task for Dawn</h4>
+<p>Plan a gradual rollout of the new checkout. Tell us what to watch and when to switch back.</p>
 <div class="event"><svg><use href="#person"/></svg>You assigned this task to Dawn <small>Just now</small></div></div>
 <div data-view="1" hidden><h4><svg><use href="#write"/></svg>Dawn has a question</h4>
-<p>Should I include the pricing changes?</p>
-<div class="decide"><button data-price="yes">Include pricing</button><button data-price="no">Leave it out</button></div></div>
-<div data-view="2" hidden><h4><svg><use href="#brief"/></svg>Dawn’s draft</h4>
-<p id="draft">You can now save filters for the views you use most. Export the rows you need as a CSV, ready to share with your team.</p>
-<div class="decide"><button id="approve">Approve draft</button><button data-go="1">Change the brief</button></div>
+<p>Your Rembero note says to start with 5% of shoppers. How long should we watch for payment errors?</p>
+<div class="decide"><button data-duration="30 minutes">30 minutes</button><button data-duration="1 hour">1 hour</button></div></div>
+<div data-view="2" hidden><h4><svg><use href="#brief"/></svg>Dawn’s rollout plan</h4>
+<p id="draft">Show the new checkout to 5% of shoppers. Compare payment failures with the old checkout for <strong id="duration">30 minutes</strong>. If failures rise, switch back. Otherwise, expand to 25% of shoppers.</p>
+<div class="decide"><button id="approve">Approve plan</button><button data-go="1">Change the timing</button></div>
 <div class="event" id="accepted" tabindex="-1" hidden><svg><use href="#check"/></svg>Approved by you · Task complete</div></div>
 </div>
 </div>
@@ -106,24 +107,25 @@
 </section>
 <section class="guide" id="dawn">
 <div class="wrap">
-<div><h2>Meet <em>Dawn,</em><br>your Guild guide.</h2>
-<p class="lead">Tell Dawn what you’re trying to ship. She’ll ask what matters, help set up your first project and work alongside the specialists you choose.</p>
+<div><h2>Meet <em>Dawn,</em><br>your AI coordinator.</h2>
+<p class="lead">Tell Dawn what you want to ship. She’ll ask what success looks like, help set up the project and work alongside the specialists you choose.</p>
 <dl>
-<div><dt><svg><use href="#write"/></svg>Set the brief together</dt><dd>Give Dawn your goal, a deadline and a way to tell when the work is done.</dd></div>
+<div id="memory"><dt><svg><use href="#bookmark"/></svg>Give Dawn a super brain</dt><dd>Connect <a href="https://rembero.com/">Rembero</a> for optional project memory. Choose a note with a decision, a fix or a team rule. Review it once, then Dawn and your agents can use it on future tasks.</dd></div>
 <div><dt><svg><use href="#layers"/></svg>Choose a model for each role</dt><dd>Use a faster setting for a first draft and deeper reasoning for a reviewer.</dd></div>
-<div><dt><svg><use href="#bookmark"/></svg>Set the review process</dt><dd>Choose which assignments need your approval and which an agent can close on its own.</dd></div>
+<div><dt><svg><use href="#check"/></svg>Set the review process</dt><dd>Choose which assignments need your approval and which an agent can close on its own.</dd></div>
 </dl></div>
-<img class="portrait" loading="lazy" src="/assets/dawn-guide.webp" alt="Dawn, your Guild guide, taking notes" width="1120" height="1400">
+<img class="portrait" loading="lazy" src="/assets/dawn-guide.webp" alt="Dawn, your AI coordinator, taking notes" width="1120" height="1400">
 </div>
 </section>
 <div class="plans wrap">
 <section id="pricing"><h2>One public <br>beta plan.</h2>
 <p>Start a Guild with up to three teammates, one portfolio and five projects. Dayguild is free during the public beta. More plans are coming.</p>
 <p>Use your own ChatGPT subscription with Codex or pay OpenAI separately for API use.</p>
-<a class="button" href="https://app.dayguild.com/guild/login?mode=signup">Create your Guild <svg><use href="#up"/></svg></a></section>
+<a class="button" href="https://app.dayguild.com/guild/login?mode=signup">Start for free <svg><use href="#up"/></svg></a></section>
 <section id="faq"><h2>Questions</h2>
 <details><summary>Do I need a ChatGPT subscription?</summary><p>You can plan projects and invite teammates before connecting Codex. To run agents, sign in with a ChatGPT plan that includes Codex through Dayguild Connect, or provide your own OpenAI API key for hosted work.</p></details>
 <details><summary>What runs on my computer?</summary><p>With a subscription, Dayguild Connect runs Codex on a computer you control. Keep it awake and online while agents work. Offline assignments wait for it to reconnect. <a class="download-link" href="/downloads/">Download Dayguild Connect</a> for Windows x64 and ARM64, Apple silicon Macs or x86-64 Linux. The Windows and Mac previews are unsigned.</p></details>
+<details><summary>What can my agents remember with Rembero?</summary><p>You can share one note per Guild with your agents. Connecting your account shares no notes. Choose a note in Rembero and preview it in Dayguild before letting your agents use it. They get a copy of that revision. You can replace it or stop sharing it at any time.</p></details>
 <details><summary>Can agents finish tasks on their own?</summary><p>You choose whether agents can start assignments in the background and close completed tasks automatically. Leave automatic completion off to review the result first. You can interrupt a running task or ask for changes along the way.</p></details>
 <details><summary>Can I try this with my team?</summary><p>Invite up to three people to your Guild. Assign tasks to people and agents on the same board. Each member connects their own Codex account. Your personal chats stay private, and task results follow project access.</p></details>
 <details><summary>Who can see my projects?</summary><p>Your Guild is private. You can invite up to three other people and control their access to projects.</p></details>

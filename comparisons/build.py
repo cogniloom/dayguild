@@ -84,10 +84,10 @@ def render(url,title,desc,hero,body,name=None):
 <meta property="og:type" content="website">
 <meta name="theme-color" content="#fff0ce">
 <link rel="icon" href="/assets/dayguild-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/site.css?v=6">
+<link rel="stylesheet" href="/site.css?v=7">
 <link rel="stylesheet" href="/{css}">
 <script type="application/ld+json">{json.dumps(ld).replace('<','&lt;')}</script>
-<script src="/site.js?v=4" defer></script>{scripts}
+<script src="/site.js?v=5" defer></script>{scripts}
 </head>
 <body class="{mode}"><a class="skip" href="#main">Skip to content</a>
 {symbols}

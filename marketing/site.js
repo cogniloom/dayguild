@@ -16,7 +16,8 @@ document.addEventListener('keydown',e=>{
 if (one('.ticket')) setupExample();
 function setupExample() {
 const question=one('[data-answer]').textContent;
-const draft=one('#draft').textContent;
+const duration=one('#duration');
+const initialDuration=duration.textContent;
 const steps=all('.step-title');
 function step(n,moveFocus=false) {
     steps.forEach((button,index)=>{
@@ -36,19 +37,17 @@ function step(n,moveFocus=false) {
 all('[data-go]').forEach(button=>button.addEventListener('click',()=>{
     step(Number(button.dataset.go), !button.classList.contains('step-title'));
 }));
-function answer(include) {
-    one('#draft').textContent=draft+(include?' The new team price takes effect on your next renewal.':'');
-    one('[data-answer]').textContent=include
-        ?'I added a note about the new team price. Your draft is ready to review.'
-        :'I kept the update focused on CSV exports and filters. Your draft is ready.';
+function answer(time) {
+    duration.textContent=time;
+    one('[data-answer]').textContent=`I’ve planned a 5% rollout with ${time} of monitoring. The plan is ready for review.`;
     one('[data-state]').textContent='In review';
     one('.ticket i').className='dot';
     one('.ticket .decide').hidden=true;
     one('.see-draft').hidden=false;
 }
-all('[data-price]').forEach(button=>button.addEventListener('click',()=>{
+all('[data-duration]').forEach(button=>button.addEventListener('click',()=>{
     const hero=button.closest('.ticket');
-    answer(button.dataset.price==='yes');
+    answer(button.dataset.duration);
     step(2,!hero);
     if(hero)one('.see-draft').focus({preventScroll:true});
 }));
@@ -63,7 +62,7 @@ one('#approve').addEventListener('click',()=>{
     one('#accepted').hidden=false;
     one('#tour-state').textContent='Done';
     one('[data-state]').textContent='Done';
-    one('[data-answer]').textContent='You approved the draft. The final release notes are on the task.';
+    one('[data-answer]').textContent='You approved the rollout plan. Your team can find it on the task.';
     one('.ticket i').className='dot';
     one('.ticket .decide').hidden=true;
     one('.see-draft').hidden=true;
@@ -71,7 +70,7 @@ one('#approve').addEventListener('click',()=>{
 });
 all('[data-reset]').forEach(button=>button.addEventListener('click',()=>{
     step(0,!button.closest('.ticket'));
-    one('#draft').textContent=draft;
+    duration.textContent=initialDuration;
     one('[data-answer]').textContent=question;
     one('[data-state]').textContent='In progress';
     one('.ticket i').className='run';
