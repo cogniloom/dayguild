@@ -83,3 +83,28 @@ jobs:
           go-version: '1.26.x'
       - run: go test -mod=vendor -count=1 ./cmd/dayguild-worker ./internal/codex ./internal/studio
       - run: go build -mod=vendor -trimpath ./cmd/dayguild-worker
+
+  manuals:
+    name: Technical manuals
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - run: npm ci --prefix docs/tools --ignore-scripts --no-audit
+      - run: docs/tools/node_modules/.bin/playwright install --with-deps chromium
+      - run: npm --prefix docs/tools run build
+      - run: cd build/manual && sha256sum --strict -c SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dayguild-manuals
+          path: |
+            build/manual/*.pdf
+            build/manual/*.zip
+            build/manual/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,1 @@
+Stop the pilot after two failed checks. Require a human decision before restarting.

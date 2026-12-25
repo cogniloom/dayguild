@@ -1,12 +1,18 @@
 <p align="center"><img src="branding/sun.svg" width="82" alt=""></p>
 <h1 align="center">Dayguild</h1>
 <p align="center">One project board for people and Codex agents.</p>
-<p align="center"><a href="https://dayguild.com/">Website</a> · <a href="https://app.dayguild.com/">Open Dayguild</a> · <a href="https://dayguild.com/downloads/">Download Connect</a> · <a href="https://dayguild.com/docs/">Docs</a> · <a href="https://dayguild.com/docs/migrate/">Migration guides</a> · <a href="docs/local.md">Run locally</a></p>
+<p align="center"><a href="https://dayguild.com/">Website</a> · <a href="https://app.dayguild.com/">Open Dayguild</a> · <a href="https://dayguild.com/downloads/">Download Connect</a> · <a href="docs/README.md">Technical documentation</a> · <a href="https://dayguild.com/docs/migrate/">Migration guides</a> · <a href="docs/local.md">Run locally</a></p>
 
 [![CI](https://github.com/cogniloom/dayguild/actions/workflows/ci.yml/badge.svg)](https://github.com/cogniloom/dayguild/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 Give an agent a task, follow its progress on the board, and answer questions where the work happens. Dayguild keeps the assignment, conversation, result and review together. Dawn, your first assistant, helps turn a goal into a project and a team.
+
+## Technical manuals
+
+[Read the manuals](docs/README.md) · [Download the illustrated PDF](https://github.com/cogniloom/dayguild/releases/download/manual-2026.12/Dayguild-Technical-Manual-2026.12.pdf) · [Download the offline kit](https://github.com/cogniloom/dayguild/releases/download/manual-2026.12/Dayguild-Documentation-2026.12.zip)
+
+Use the [Connect command reference](docs/manual/02-connect.md), [system and API diagrams](docs/manual/06-interfaces.md) or [troubleshooting procedures](docs/manual/07-recovery.md). The offline edition includes a separate transfer reference and sample files for 23 products.
 
 ## Try it with your own Codex account
 

@@ -1,0 +1,66 @@
+@page {size:A4; margin:0}
+@font-face {font-family:Inter; src:url(FONT_SANS); font-weight:100 900}
+@font-face {font-family:Source; src:url(FONT_SERIF); font-weight:200 900}
+:root {--ink:#123b32; --text:#1e3632; --muted:#48635e; --accent:#a54413; --line:#c8d6d1}
+* {box-sizing:border-box}
+body {margin:0; color:var(--text); font:11pt/1.44 Inter,sans-serif; print-color-adjust:exact}
+a {color:#18574d; text-underline-offset:.14em}
+.page {position:relative; width:210mm; height:296mm; padding:24mm 17mm 21mm; break-after:page}
+.page:last-child {break-after:auto}
+header,footer {position:absolute; left:17mm; right:17mm; display:flex; align-items:center; gap:9px; color:var(--muted); font-size:9pt; height:12mm}
+header {top:5mm; border-bottom:1px solid var(--line)}
+footer {bottom:4.5mm; border-top:1px solid var(--line)}
+header img {width:23px}
+header b,footer b {color:var(--ink); font-size:10pt}
+header span,footer a {margin-left:auto}
+footer a {text-decoration:none; margin-right:12px}
+h1,h2,h3,p,pre,ol,ul,blockquote,table {margin:0}
+h1,h2 {font:600 26pt/1.07 Source,serif; letter-spacing:-.032em; color:var(--ink); text-wrap:balance}
+h2 {margin-bottom:5mm}
+h3 {font-size:1.04em; font-weight:690; color:var(--ink); margin:1.15em 0 .45em; letter-spacing:-.012em}
+p,li {text-wrap:pretty; overflow-wrap:anywhere}
+main>p,ol,ul,pre,table,blockquote {margin-bottom:.79em}
+ol,ul {padding-left:1.5em}
+li {padding-left:.24em; margin-bottom:.45em}
+li::marker {font-weight:680; color:var(--accent)}
+strong {font-weight:650}
+.kicker {font:700 9pt/1.25 Inter,sans-serif; letter-spacing:.115em; color:var(--accent); margin:0 0 3mm; text-transform:uppercase}
+table {border-collapse:collapse; width:100%; table-layout:fixed; font-size:.915em; line-height:1.37}
+th,td {padding:.58em .76em; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; overflow-wrap:anywhere}
+th {background:#e5efeb; color:var(--ink); font-weight:660}
+tr:nth-child(even) td {background:#f7f9f8}
+th:first-child:nth-last-child(2) {width:36%}
+th:first-child:nth-last-child(3) {width:26%}
+pre,code {font-family:"DejaVu Sans Mono",monospace; font-variant-ligatures:none}
+code {font-size:.89em; color:#114f43; background:#edf4f1; padding:.04em .14em; border-radius:2px; overflow-wrap:anywhere}
+pre {border:1px solid #d5e0dc; border-left:3px solid #377f70; padding:.83em 1em; background:#f2f6f5; font-size:.87em; line-height:1.42; white-space:pre-wrap; overflow-wrap:anywhere}
+pre code {padding:0; background:none; color:#12342f; font-size:inherit}
+blockquote {background:#fff3e1; border-left:3px solid #ce631e; padding:.8em 1em; font-size:.95em}
+main img {display:block; width:auto; max-width:100%; height:auto; max-height:var(--max-height,132mm); margin:0 auto; border:1px solid #d6dfdb; border-radius:5px}
+main img.diagram {border:0; border-radius:0}
+main p:has(img) {margin:1em 0 .45em}
+main p:has(>em:only-child) {font-size:9.1pt; color:var(--muted); margin:0 0 1.15em; line-height:1.34}
+main em {font-style:normal}
+.cover {background:linear-gradient(to bottom,#fffcf4,#fff 60%); padding-top:21mm}
+.cover .brand {display:flex; align-items:center; gap:12px; font-size:22pt; font-weight:760; color:var(--ink); letter-spacing:-.04em}
+.brand img {width:48px}
+.cover .edition {margin:23mm 0 5mm; padding-top:5mm; border-top:1px solid var(--line)}
+.cover h1 {font-size:51pt; max-width:165mm; margin-bottom:6mm}
+.cover p {font-size:13.6pt; max-width:150mm; line-height:1.43; margin:0 0 12mm; color:var(--muted)}
+.cover .index {display:flex; color:var(--ink); align-items:center; border-bottom:1px solid var(--line); padding:3.1mm 0; gap:5mm; font-size:11.5pt; font-weight:580; text-decoration:none}
+.index small,.group small {font-weight:650; color:var(--accent); font-variant-numeric:tabular-nums}
+.index span,.group span {margin-left:auto; color:var(--muted); font-variant-numeric:tabular-nums; font-size:9.2pt}
+.colset {display:grid; grid-template-columns:1fr 1fr; gap:10mm; margin-top:8mm}
+.group {margin-bottom:4mm}
+.group h3 {margin:0 0 2mm; font-size:10.4pt; color:var(--accent)}
+.group a {display:flex; gap:1.6mm; align-items:baseline; border-bottom:1px solid var(--line); color:var(--text); text-decoration:none; padding:1mm 0; font-size:9.4pt; line-height:1.22}
+.group small {min-width:5mm; font-size:8.2pt}
+.group span {padding-left:2mm}
+.toc p,.scope {font-size:10pt; color:var(--muted)}
+.scope {position:absolute; bottom:23mm; left:17mm; right:17mm; border-left:3px solid var(--accent); padding-left:4mm}
+.cover .scope {font-size:9.7pt}
+
+
+.format {display:grid; grid-template-columns:28mm auto; gap:4mm; font-size:10pt; padding:3mm 0; border-bottom:1px solid var(--line)}
+.format b {color:var(--accent)}
+.format a {text-decoration:none}

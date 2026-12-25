@@ -1,0 +1,82 @@
+.TH DAYGUILD 1 "25 December 2026" "Connect 2" "Dayguild commands"
+.SH NAME
+dayguild \- pair and run a personal Dayguild Connect worker
+.SH SYNOPSIS
+.B dayguild
+.RI [ \-\-headless ]
+.br
+.B dayguild connect
+.RI [ https://origin ]
+.RI [ \-\-headless ]
+.br
+.B dayguild pair
+.I https://origin
+.br
+.B dayguild resume
+.RI [ pair-ID ]
+.br
+.B dayguild autostart
+.BR enable " | " disable
+.br
+.B dayguild studio
+.SH DESCRIPTION
+A personal worker initiates HTTPS requests to the configured Guild gateway.
+It can process one assignment at a time and requires an awake computer.
+With no arguments it resumes the current pairing or initiates a link.
+Enable background assignments separately under Codex in Dayguild.
+.SH COMMANDS
+.TP
+.B connect
+Request a fresh pairing. Check your account and compare the eight digits
+before granting access. The public default origin is https://app.dayguild.com.
+.TP
+.B \-\-headless
+Print the link without opening a browser. Authorization is still required.
+.TP
+.B pair
+Use a previously issued token at the hidden interactive prompt.
+Never pass a credential on the command line.
+.TP
+.B resume
+Use an existing profile without launching a browser.
+.TP
+.B autostart enable
+Register the current executable for the next OS login. Pair first.
+.TP
+.B autostart disable
+Remove the startup entry and stop the supervised worker.
+Stop foreground processes separately with Ctrl+C.
+.TP
+.B studio
+Open an interactive client of the local Codex App Server in a separate
+private profile. Enter quit to exit.
+.SH FILES
+.TP
+.I ~/.local/bin/dayguild
+Launcher link created by the public Bash installer.
+.TP
+.I ~/.local/share/dayguild-connect/
+Program releases installed by the public Bash installer.
+.TP
+.I ~/.local/share/dayguild.com/
+Private public-build pairing state and Studio history.
+Keep these files out of logs, ticket attachments and source control.
+.SH ENVIRONMENT
+.B DAYGUILD_HEADLESS=1
+disables automatic browser launch.
+.B DAYGUILD_MODE
+selects explicit worker configuration for a no-argument invocation.
+See the manual before setting it.
+.SH EXAMPLES
+.nf
+dayguild connect https://app.dayguild.com \-\-headless
+dayguild resume
+.fi
+.SH REMOVAL
+Disconnect and unpair in Codex before retiring a computer.
+Disable startup before moving files. Verify the launcher target before
+removing the link and installer-owned program directory.
+Local history remains in the private profile until separately erased.
+.SH SEE ALSO
+Dayguild Technical manual, Connect administration and Fault isolation.
+https://github.com/cogniloom/dayguild/tree/main/docs

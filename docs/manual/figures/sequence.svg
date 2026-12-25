@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="498" viewBox="0 0 880 498" role="img" aria-labelledby="title">
+<title id="title">Long poll, queue, runner turn, live guidance and result. Simplified request sequence.</title>
+<defs><marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0 0L7 3L0 6Z" fill="#226154"/></marker></defs>
+<rect width="880" height="498" fill="#fff"/>
+<g font-family="Arial, sans-serif" text-anchor="middle">
+<rect x="7" y="7" width="194" height="47" rx="7" fill="#103d34"/><text x="104" y="37" fill="white" font-size="20" font-weight="bold">Browser</text><path d="M104 55V490" stroke="#90aaa2" stroke-width="1.5" stroke-dasharray="5 5"/>
+<rect x="229" y="7" width="194" height="47" rx="7" fill="#103d34"/><text x="326" y="37" fill="white" font-size="20" font-weight="bold">Gateway</text><path d="M326 55V490" stroke="#90aaa2" stroke-width="1.5" stroke-dasharray="5 5"/>
+<rect x="457" y="7" width="194" height="47" rx="7" fill="#a8440a"/><text x="554" y="37" fill="white" font-size="20" font-weight="bold">Connect</text><path d="M554 55V490" stroke="#90aaa2" stroke-width="1.5" stroke-dasharray="5 5"/>
+<rect x="680" y="7" width="194" height="47" rx="7" fill="#103d34"/><text x="777" y="37" fill="white" font-size="20" font-weight="bold">App Server</text><path d="M777 55V490" stroke="#90aaa2" stroke-width="1.5" stroke-dasharray="5 5"/>
+<text x="440" y="82" font-size="16.5" fill="#103d34">Claim · wait up to 25 s</text><path d="M554 92H328" stroke="#226154" stroke-width="2" marker-end="url(#arr)"/>
+<text x="215" y="125" font-size="16.5" fill="#103d34">Save new assignee</text><path d="M104 135H324" stroke="#226154" stroke-width="2" marker-end="url(#arr)"/>
+<text x="440" y="168" font-size="16.5" fill="#103d34">Job and lease</text><path d="M326 178H552" stroke="#226154" stroke-width="2" marker-end="url(#arr)"/>
+<text x="665.5" y="211" font-size="16.5" fill="#103d34">Start or resume thread</text><path d="M554 221H775" stroke="#226154" stroke-width="2" marker-end="url(#arr)"/>
+<text x="440" y="254" font-size="16.5" fill="#103d34">Progress and heartbeat</text><path d="M554 264H328" stroke="#226154" stroke-width="2" marker-end="url(#arr)"/>
+<text x="215" y="297" font-size="16.5" fill="#103d34">Guidance or answer</text><path d="M104 307H324" stroke="#226154" stroke-width="2" marker-end="url(#arr)"/>
+<text x="440" y="340" font-size="16.5" fill="#103d34">Poll for live controls</text><path d="M554 350H328" stroke="#226154" stroke-width="2" marker-end="url(#arr)"/>
+<text x="440" y="383" font-size="16.5" fill="#103d34">Pending command</text><path d="M326 393H552" stroke="#226154" stroke-width="2" marker-end="url(#arr)"/>
+<text x="440" y="426" font-size="16.5" fill="#103d34">Result or checkpoint</text><path d="M554 436H328" stroke="#226154" stroke-width="2" marker-end="url(#arr)"/>
+<text x="215" y="469" font-size="16.5" fill="#103d34">Review in Dawn</text><path d="M326 479H106" stroke="#226154" stroke-width="2" marker-end="url(#arr)"/>
+</g></svg>

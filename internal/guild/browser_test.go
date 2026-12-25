@@ -93,6 +93,13 @@ const mobile=viewport==='mobile'
  const api=await request.newContext({baseURL:base})
  const errors=[]
  const page=await ctx.newPage()
+ // Optional documentation figures use the disposable Guild and synthetic provider.
+ const illustrate=process.env.DAYGUILD_MANUAL_CAPTURE==='1'
+ const figure=async(name,locator)=>{
+   if(!illustrate)return
+   await page.evaluate(()=>document.fonts.ready)
+   await locator.screenshot({path:shots+'/figure-'+name+'.png',animations:'disabled'})
+ }
  page.setDefaultTimeout(10000)
  await ctx.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort())
  page.on('pageerror',err=>errors.push(err.message))
@@ -126,6 +133,7 @@ const mobile=viewport==='mobile'
    const form=page.locator('[data-op=approve-link]')
    assert.equal((await page.locator('.g-device-code').innerText()).replace(/ /g,''),link.code)
    await snapshot('confirm')
+   if(!mobile)await figure('pair',page.locator('.g-connect'))
    await form.locator('button[type=submit]').click()
    assert.equal(await form.locator(':invalid').count(),1)
    for(const box of await form.getByRole('checkbox').all())await box.check()
@@ -141,6 +149,7 @@ const mobile=viewport==='mobile'
    await device.waitFor()
    assert.equal(await device.getAttribute('href'),'https://auth.openai.com/codex/device')
    await snapshot('device')
+   if(!mobile)await figure('device',page.locator('article').filter({has:device}))
    await send({type:'status',connected:true,liveSupported:true,rateLimits:{primary:{usedPercent:17,windowDurationMins:300}},models:[{id:'sample',name:'Sample model',efforts:['low','medium','high'],defaultEffort:'medium',isDefault:true}]})
    await page.getByText('ChatGPT connected.',{exact:false}).waitFor()
    const config=page.locator('[data-op=config]')
@@ -153,6 +162,10 @@ const mobile=viewport==='mobile'
    await config.waitFor()
    assert.equal(await config.locator('[name=effort]').inputValue(),'high')
    await snapshot('connected')
+   if(!mobile){
+     await figure('status',page.locator('article').filter({has:page.locator('[data-guild-action=status]')}))
+     await figure('defaults',page.locator('article').filter({has:config}))
+   }
    await page.getByRole('link',{name:'Return to Dawn'}).click()
    const setup=page.locator('[data-op=setup]')
    await setup.waitFor()
@@ -167,6 +180,7 @@ const mobile=viewport==='mobile'
    await setup.getByRole('button',{name:'Create workspace'}).waitFor()
    await page.locator('.dawn-intro [data-expression=review]').waitFor()
    await snapshot('review')
+   if(!mobile)await figure('workspace',page.locator('.g-welcome'))
    const done=page.waitForResponse(r=>r.url()===base+'/guild/setup')
    await setup.getByRole('button',{name:'Create workspace'}).click()
    assert.equal((await done).status(),200)
@@ -177,6 +191,7 @@ const mobile=viewport==='mobile'
    await page.getByText('Want to give me and the others a super brain?').waitFor()
    await page.locator('img[src="/assets/dawn-brain.png"]').evaluate(i=>i.decode())
    await snapshot('brain')
+   if(!mobile)await figure('memory',page.getByRole('link',{name:'Connect Rembero'}).locator('xpath=ancestor::article[1]'))
    assert.equal(await page.getByRole('link',{name:'Connect Rembero'}).getAttribute('href'),'https://ledger.example.test/dayguild/connect')
    await page.getByRole('button',{name:'Not now'}).click()
    await page.getByText('Want to give me and the others a super brain?').waitFor({state:'detached'})
@@ -222,6 +237,7 @@ const mobile=viewport==='mobile'
        await page.locator('[data-live-dawn] [data-expression=question]').waitFor()
        await answer.evaluate(el=>el.closest('[data-run]').scrollIntoView({block:'start'}))
        await snapshot('user-input')
+       await figure(mobile?'answer-mobile':'answer',answer)
        const choice=await live(()=>answer.locator('button').click())
        assert.equal(choice.requestId,'date')
        assert.deepEqual(choice.answers.week,['This Thursday'])
@@ -249,6 +265,7 @@ const mobile=viewport==='mobile'
    await page.locator('[data-panel=skills] summary').click()
    await page.getByText('Design',{exact:true}).first().waitFor()
    await snapshot('features')
+   if(!mobile)await figure('capabilities',page.locator('[data-panel=skills]').locator('xpath=ancestor::article[1]'))
    const panel=page.locator('details[data-panel^=thread-]').first()
    await panel.locator('summary').click()
    const rename=panel.locator('form[data-op=thread-rename]')
@@ -264,6 +281,15 @@ const mobile=viewport==='mobile'
    await panel.evaluate(el=>el.scrollIntoView({block:'center'}))
    assert.equal(await page.locator('[data-refresh-banner]:visible').count(),0)
    await snapshot('conversations')
+   if(illustrate&&!mobile){
+     await figure('thread',panel)
+     await page.goto(base+'/#specialists')
+     const profile=page.locator('[data-op=profile][data-id=dawn]')
+     await profile.locator('textarea').fill('Review the rollout plan. Ask for a date if one is missing.')
+     await figure('profile',profile.locator('xpath=ancestor::article[1]'))
+     await page.goto(base+'/#notifications')
+     await figure('delivery',page.locator('aside').filter({has:page.locator('[data-op=preferences]')}))
+   }
    const bootstrap=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
    const project=bootstrap.bases.find(b=>b.kind==='project')
    assert.ok(project)
@@ -287,6 +313,7 @@ const mobile=viewport==='mobile'
    assert.match(await page.locator('[data-report]').innerText(),/1 ready/)
    await page.locator('[data-rows]').scrollIntoViewIfNeeded()
    await snapshot('import')
+   if(!mobile)await figure('import',page.locator('dialog[open]'))
    const imported=page.waitForResponse(r=>r.url().endsWith('/commands/requests.execute')&&r.request().postDataJSON().operation==='records.import')
    await page.locator('[data-import]').click()
    assert.equal((await imported).status(),200)
@@ -296,6 +323,7 @@ const mobile=viewport==='mobile'
    await page.locator('[data-cancel]').click()
    await page.locator('[data-action=export]').click()
    await page.locator('[data-destination]').selectOption('github')
+   if(!mobile)await figure('export',page.locator('dialog[open]'))
    const download=page.waitForEvent('download')
    await page.locator('[data-action=export-product]').click()
    const file=await download
