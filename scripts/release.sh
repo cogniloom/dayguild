@@ -10,6 +10,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/dist"
 python3 comparisons/build.py
+npm ci --prefix docs/site --ignore-scripts --no-audit
+npm --prefix docs/site run publish-docs
 python3 scripts/sync-marketing.py
 python3 tests/marketing.py
 python3 cmd/dayguild-worker/package.py --fetch "${CODEX_CACHE:-$work/codex}" "$work/dist"

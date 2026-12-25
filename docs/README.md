@@ -1,8 +1,8 @@
 # Dayguild technical documentation
 
-**Edition 2026.12** · Connect 2 · Bundled Codex 0.179.0 · [Application baseline ba3ab92](https://github.com/cogniloom/dayguild/tree/ba3ab9233d8cd16a4764d9943c0d72adcbecfd2a)
+[Read the online documentation](https://dayguild.com/docs/) · [Connect](https://dayguild.com/docs/configure/) · [Troubleshooting](https://dayguild.com/docs/troubleshooting/) · [Migration guides](https://dayguild.com/docs/migrate/)
 
-[Technical manual · PDF](https://github.com/cogniloom/dayguild/releases/download/manual-2026.12/Dayguild-Technical-Manual-2026.12.pdf) · [Data transfer reference · PDF](https://github.com/cogniloom/dayguild/releases/download/manual-2026.12/Dayguild-Data-Transfer-Reference-2026.12.pdf) · [Offline kit · ZIP](https://github.com/cogniloom/dayguild/releases/download/manual-2026.12/Dayguild-Documentation-2026.12.zip) · [Checksums](https://github.com/cogniloom/dayguild/releases/download/manual-2026.12/SHA256SUMS)
+The [Docusaurus project](site/README.md) is the published reference. The following source chapters provide the shared procedures, examples and figures.
 
 ## Start with the procedure
 

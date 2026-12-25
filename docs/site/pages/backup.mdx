@@ -1,0 +1,35 @@
+# Back up and restore a local board
+
+Protect your data volume and encryption keys together, and test recovery away from the original workspace.
+
+## Identify what you need {#identify-what-you-need}
+
+This guide covers the [local Compose board](/docs/local-board/). For a hosted account, export filtered work from a project or contact the service operator. A task export cannot restore an entire workspace.
+
+The named volume holds the databases and supporting files. The private `.env` holds `STRATA_DB_KEY` for strata.db, `STRATA_GITHUB_DB_KEY` for github.db and `STRATA_INTEGRATION_KEY` for integration credentials. These are three different 64-character hexadecimal values. You need the originals even after a reinstall.
+
+## Take a consistent copy {#take-a-consistent-copy}
+
+1. Record your source revision with `git rev-parse HEAD`. Keep a protected copy of the full configuration in a separate secure store. Check that the copy is readable without printing secrets into logs.
+2. Ask users to finish edits. From the repository directory, identify the volume and stop the app.
+
+```bash
+docker compose volumes
+docker compose stop app
+docker compose ps --all
+```
+
+Confirm the app is stopped. Use the volume backup feature of your Docker environment or storage provider to capture the complete volume with ownership and permissions. Protect the backup, record its date and matching configuration version, and start the original service again.
+
+```bash
+docker compose start app
+docker compose ps
+```
+
+## Rehearse recovery {#rehearse-recovery}
+
+1. Use an isolated machine with a separate empty volume and the same source revision. Keep the original deployment and backup intact.
+2. Restore the complete volume to the destination used by Compose. Restore the matching protected `.env` in the checkout before the first start. Limit file access to the owner.
+3. Run `bash scripts/up.sh`. Sign in with an existing account and compare known tasks, dates and attachments with your recovery checklist. Record the outcome and recovery time.
+
+On a key or database error, stop the test. Verify the configuration and volume belong to the same deployment. New keys cannot recover existing data. The local quickstart does not convert plaintext volumes or support the built-in SQLite backup commands in encrypted mode.

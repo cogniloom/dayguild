@@ -1,0 +1,31 @@
+# Connect command reference
+
+Start, pair, resume or stop a worker from a terminal. See which commands open a browser.
+
+## Choose your launcher {#choose-your-launcher}
+
+Examples assume an [installer](/docs/install/) set up `@CLI@`. With a manual download, open a terminal in the extracted folder and replace the first word with the launcher for your system.
+
+- PowerShell on Windows · `& ".\Dayguild Connect.exe"`
+- Terminal on macOS · `"./Dayguild Connect.app/Contents/MacOS/dayguild-worker"`
+- Linux · `./dayguild-worker`
+
+## Choose one command {#choose-one-command}
+
+- **`@CLI@`** · Resume the current pairing. With no pairing, open the browser to create one.
+
+- **`@CLI@ connect`** · Request a new link. Use this after unpairing a previous computer.
+
+- **`@CLI@ connect @APP@ --headless`** · Display a pairing link in the terminal for use on another device. Only use the HTTPS origin for your trusted Dayguild installation.
+
+- **`@CLI@ resume`** · Run the saved worker without opening a browser. If you see “No current pairing”, start with connect.
+
+- **`@CLI@ autostart enable`** · Register this program at the current path for the next sign-in.
+
+- **`@CLI@ autostart disable`** · Remove automatic startup and stop the supervised worker.
+
+- **`@CLI@ studio`** · Open [Studio](/docs/studio/) in an interactive terminal with its own profile.
+
+## Check or stop the process {#check-or-stop-the-process}
+
+Use **Codex → Check connection** in the app. Running the launcher again can start another worker. After current work finishes, press Ctrl+C in a foreground worker terminal. In Studio enter `quit`. For permanent removal follow [Uninstall Connect](/docs/uninstall/).

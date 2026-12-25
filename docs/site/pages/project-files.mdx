@@ -1,0 +1,43 @@
+# Share selected project files
+
+Give a personal worker a narrow, temporary set of text snapshots and review any proposed edits locally.
+
+## Choose a safe test {#choose-a-safe-test}
+
+Start with a separate directory containing only non-sensitive sample files. This is an advanced opt-in for personal assignment runs. Content goes to the model provider and can appear in responses shared in your Guild. Leave out credentials, access tokens, customer files and confidential code.
+
+1. Open your project and copy the identifier immediately after `#base/` and before the next slash in its URL. Use the actual project ID, even if the display name is similar.
+2. Choose an absolute, canonical directory on the runner. Avoid the filesystem root and symbolic links. Put `brief.md` and `scope.txt` directly inside.
+3. Finish active work. Stop any other worker and disable [automatic startup](/docs/autostart/) during the test.
+
+## Run with a temporary grant {#run-with-a-temporary-grant}
+
+Replace the sample ID and path before starting. On Linux and macOS the variables below apply only to this command.
+
+```bash
+DAYGUILD_PROJECT_ID='replace-with-project-id' \
+DAYGUILD_PROJECT_PATH='/absolute/path/to/sample' \
+DAYGUILD_PROJECT_FILES='brief.md,scope.txt' \
+@CLI@ resume
+```
+
+On Windows use a new PowerShell window. Close it after the exercise to discard the environment variables.
+
+```powershell
+$env:DAYGUILD_PROJECT_ID = 'replace-with-project-id'
+$env:DAYGUILD_PROJECT_PATH = 'C:\Projects\Sample'
+$env:DAYGUILD_PROJECT_FILES = 'brief.md,scope.txt'
+@CLI@ resume
+```
+
+## Test the boundaries {#test-the-boundaries}
+
+In that project assign a task asking for a summary of the two test files. Matching task runs receive the snapshots. A Dawn chat or a task in another project does not receive this grant. A task description cannot add another path.
+
+If you see “Check local project grant, filenames and file sizes”, use up to 12 comma-separated filenames with no spaces or subdirectories. Start each name with a letter or digit and use only ASCII letters, digits, periods, underscores and hyphens. Supported endings are .md, .txt, .go, .ts, .css, .html, .py, .rs, .js, .swift and .kt. Use regular UTF-8 files with no NUL bytes and a combined size of at most 32,768 bytes.
+
+## Inspect the result and end access {#inspect-the-result-and-end-access}
+
+When a run proposes file changes, inspect `pair-…/state/proposal-….json` beneath the [private profile](/docs/configure/). Compare the suggested content with the current original and apply only reviewed changes yourself. The runner leaves original files untouched.
+
+Stop with Ctrl+C, close the terminal and resume from a clean session without the variables. Restore startup if needed. This ends future access. Earlier snapshots may already have been processed.

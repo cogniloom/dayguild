@@ -1,0 +1,29 @@
+# Pair without a desktop
+
+Run a personal worker in a terminal and authorize it from a separate browser.
+
+## Choose a private computer {#choose-a-private-computer}
+
+Use a computer you exclusively control, with a persistent private home folder and outbound internet access. Avoid shared shells, team service accounts, public build logs and ephemeral workspaces. For a container, follow the [private Docker runner guide](/docs/docker-runner/).
+
+## Pair in the terminal {#pair-in-the-terminal}
+
+After [installing Connect](/docs/install/), open a private terminal on the runner. For a new pairing, run this once.
+
+```text
+@CLI@ connect @APP@ --headless
+```
+
+1. Keep the terminal open. Open the printed HTTPS link in a trusted browser on your phone or another computer. Check the hostname against `@APP@`.
+2. Sign in to Dayguild. Confirm the Guild and compare the eight digits with the terminal. Authorize only your own matching request within ten minutes.
+3. Complete the separate [ChatGPT authorization](/docs/pair/). Look for “Dayguild Connect is running.” in the terminal and check the connection under Codex.
+
+## Keep it running {#keep-it-running}
+
+Closing a remote terminal can end its foreground worker. Use [start at login](/docs/autostart/) where supported. For a manual restart, sign in as the same user and run the command below. It resumes without opening a browser.
+
+```text
+@CLI@ resume
+```
+
+The environment setting `DAYGUILD_HEADLESS=1` also suppresses opening the browser for automatic pairing. You still need to approve the request. If the command reports no current pairing, check the active user and installation before trying to pair again.

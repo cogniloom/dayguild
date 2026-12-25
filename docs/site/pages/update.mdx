@@ -1,0 +1,22 @@
+# Update or move Connect
+
+Replace your installation, restore automatic startup and confirm the right copy is running.
+
+## Prepare the old copy {#prepare-the-old-copy}
+
+1. Check **Dawn → Conversations & assignments** for active work. Let it finish. Temporarily disable background assignments under Codex if needed.
+2. Use [Disable start at login](/docs/autostart/) if enabled. Stop any foreground worker. Enter `quit` in Studio.
+3. Keep the [private profile folder](/docs/configure/) in place. To keep using the same account on this computer, leave the current pairing intact.
+
+## Replace the program {#replace-the-program}
+
+- **Bash or PowerShell install** · Download a fresh installer from [Downloads](/downloads/). Each script pins a particular build. Inspect it and repeat the [install steps](/docs/install/) for your operating system. Check the command path in a new terminal.
+- **ZIP or tar archive** · Verify the checksum, extract the complete new package into a fresh directory and keep it there. Mixing files from different builds can leave you with an incompatible engine.
+
+## Confirm the update {#confirm-the-update}
+
+Open the new copy. In **Codex**, choose **Check connection**. Once online, restore your assignment preference, re-enable startup from the new copy and verify it after your next login. Remove the old version only after testing the new one.
+
+## Moving computers {#moving-computers}
+
+On the old machine, [disconnect, unpair and remove Connect](/docs/uninstall/). Install on the new machine and pair again. Plan time for a new OpenAI authorization. Studio history is stored on the old machine, so keep any work you still need before removing its profile.

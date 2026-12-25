@@ -1,0 +1,29 @@
+# Migrate projects to Dayguild
+
+Choose a product to get its export steps, example file, column mapping and instructions for taking your data back out. For a practice import, [try the illustrated walkthrough](/docs/data/).
+
+## Before importing {#limits}
+
+Use UTF-8 files of up to 5 MiB, 2,000 rows and 150 columns. Extract archives first. Choose a project where you can create work. Use one header row or enable **No header row**. Choose the delimiter and date order under **File settings**. Dates default to YYYY-MM-DD. Times are discarded.
+
+For spreadsheets, copy the column headings and rows and choose **Or paste rows from a spreadsheet**. Start small. Check titles, item types, priorities and every status mapping in the preview.
+
+## Supported products
+
+| Migration manual | Example format |
+| --- | --- |
+@PRODUCTS@
+
+## Duplicates and recovery
+
+Dayguild skips matching titles and due dates inside the file and among visible active tasks by default. Matching ignores capitalization. A skipped row never updates an existing item. Review possible duplicates or turn off skipping if both are needed.
+
+Batches save up to 50 tasks together. A failure stops subsequent batches. Check the last confirmed count and **Operation history** before retrying. Permissions and project rules still apply. An automatic assignment rule can block an import.
+
+## What moves
+
+Flat task records can include titles, descriptions, status, priority, dates, item type and tags. Assignees, attachments, comments, custom fields, hierarchy, histories, links and access settings stay in the original tool. Keep a complete backup until you verify the results.
+
+## Leaving Dayguild
+
+Choose **Export** on a filtered view. CSV exports visible columns, JSON exports records, and a product preset exports supported task fields even when a column is hidden. Field permissions still apply. Import the file into the other service yourself. Some products require a spreadsheet or script. There is no live synchronization.

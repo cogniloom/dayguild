@@ -1,0 +1,40 @@
+# Configure Connect on your system
+
+Set up the command path, locate private files and decide which work can run while you are away.
+
+## Check which copy will run {#check-which-copy-will-run}
+
+Use the same operating system account for installation, pairing and automatic startup. Start in a new terminal. On Windows the installer adds its bin directory to the user Path. The following lists every matching executable in search order.
+
+```powershell
+Get-Command @CLI@ -All | Select-Object -ExpandProperty Source
+```
+
+On Linux and macOS, check the installed link and the command your shell will run.
+
+```bash
+readlink "$HOME/.local/bin/@CLI@"
+command -v @CLI@
+```
+
+If only the link appears, add the following line once to your interactive shell settings, usually `~/.zshrc` for Zsh or `~/.bashrc` for Bash. Open a new terminal and check again. Run it directly to try it for just this session.
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+A manual download has no short command. Use the [executable in your extracted folder](/docs/commands/). Never copy the executable out on its own.
+
+## Find the private profile {#find-the-private-profile}
+
+For this site’s downloads, open `%LOCALAPPDATA%\@WINSTATE@\` in Windows Explorer or `~/.local/share/@STATE@/` in Finder’s Go to Folder or your Linux file manager. Each paired worker keeps its own state. The `studio` subfolder has separate history and sign-in data. Keep these folders local, private and out of shared drives. Do not copy a pairing to a second computer.
+
+## Choose what starts automatically {#choose-what-starts-automatically}
+
+1. In Dayguild open **Codex → My Codex defaults**. Choose a model and reasoning effort. Save your changes.
+2. To let assigned work use your account, check **Allow background work on assignments**. Leave it off to use Dawn interactively without automatic starts. Keep automatic closing off if you want to inspect results first.
+3. To keep the runner available after signing in to this computer, enable [start at login](/docs/autostart/). This setting belongs to the computer. Changing it does not change your account preferences.
+
+## Check network and file access {#check-network-and-file-access}
+
+Connect makes outbound HTTPS requests. It needs access to [the Dayguild app](@APP@/) and OpenAI. Leave inbound ports closed. On managed networks ask the administrator to allow long requests. Use [headless mode](/docs/headless/) when there is no desktop. To supply specific local text files for one project, use a [file grant](/docs/project-files/).

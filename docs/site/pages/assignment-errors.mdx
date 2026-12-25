@@ -1,0 +1,25 @@
+# Fix stuck assignments
+
+Follow a task from assignment to review and decide whether it is safe to retry.
+
+## There is no run {#there-is-no-run}
+
+Open the saved task and confirm it is assigned to the intended agent in the correct Guild. A newly imported task starts unassigned. Under **Codex**, check that the correct account is connected and that **Allow background work on assignments** is enabled and saved. Creating a profile alone does not start work.
+
+Open Dawn’s assignment history and check whether an earlier run already exists. If needed, make a small test task with a distinct title and one clear deliverable. Leave automatic closing disabled so you can inspect the result.
+
+## Queued or waiting {#queued-or-waiting}
+
+Each personal worker handles one claim at a time. Look for an earlier run still in progress or awaiting an answer. If the worker shows Offline, [restore the connection](/docs/connection-errors/). For **Waiting for you**, answer the question inside that run. Reassigning can create additional work.
+
+## Blocked or failed {#blocked-or-failed}
+
+Read the last event and open the task. Supply missing information. Check that the selected model and reasoning level are still [available](/docs/models/) and that the connected account has usage remaining. For a local file proposal, review the indicated file on the runner. For long work that timed out, split the task into smaller verifiable steps.
+
+## Cancelled or uncertain {#cancelled-or-uncertain}
+
+Check activity, comments, outputs and the task status first. A lost connection can leave the outcome unclear. An interruption may still have consumed provider usage. If work is missing and it is safe to repeat, use **Run settings & retry → Retry** once and watch the new run.
+
+## Finished but still open {#finished-but-still-open}
+
+If the run says Review, read the result, check the acceptance criteria and [approve it](/docs/review/) when ready. Check required fields, permissions and allowed workflow transitions if the board status is unchanged.

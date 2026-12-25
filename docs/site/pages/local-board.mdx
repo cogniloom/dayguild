@@ -1,0 +1,35 @@
+# Run the project board locally
+
+Start a single private workspace on localhost with Docker Compose and inspect the first login.
+
+## Choose the right installation {#choose-the-right-installation}
+
+The local quickstart provides one project board with an administrator and encrypted databases. It leaves hosted identity, multiple Guilds, Dawn, automatic assignments and external mail disabled. To use your own Codex account with the hosted service, [install Connect](/docs/install/). A server for multiple Guilds requires a separate [gateway and identity service](/docs/hosted-guild/).
+
+## Start the board {#start-the-board}
+
+On Linux, macOS or WSL, install Git, Bash and Docker with Compose v2 supporting `up --wait`. Run the following in a private working directory. Allow time for the initial image downloads and build.
+
+```bash
+git clone https://github.com/cogniloom/dayguild.git
+cd dayguild
+bash scripts/up.sh
+docker compose ps
+```
+
+When the app is healthy, open `http://localhost:7080` on this machine. Use this exact origin. Sign in as `admin@localhost.test` with the initial password on the `STRATA_ADMIN_PASSWORD` line of the newly generated `.env`. Read it locally and keep the file private. Changing this value later will not reset the existing account.
+
+## Verify persistence {#verify-persistence}
+
+Create a test item and refresh the page. Stop the stack from the repository root, then restart it and check that the item remains.
+
+```bash
+docker compose down
+bash scripts/up.sh
+```
+
+The named volume survives a normal shutdown. Preserve it and the original `.env`. Removing the volume destroys the workspace. Review [backup and recovery](/docs/backup/) before changing the deployment.
+
+## If startup fails {#if-startup-fails}
+
+Run `docker compose ps` and inspect `docker compose logs app` privately. Check Docker is running, port 7080 is free and the original configuration is present. If an encryption key is missing, recover the original. Do not initialize a blank workspace over existing data or publish the local HTTP port on the internet.

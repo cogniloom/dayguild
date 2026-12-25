@@ -305,7 +305,10 @@ if __name__=='__main__':
     for i,(name,count) in enumerate(ranking,1): guide(i,name,count)
     downloads()
     urls=['/','/compare/']+[path(name) for name,_ in ranking]+['/downloads/']
-    urls+=manuals.generate(PUBLIC, SIGNUP.split('/guild/')[0], render, {slug:mark(slug) for slug in by_slug})
+    manuals.formats()
+    urls += manuals.notices(render)
+    urls += sorted('/' + file.parent.relative_to(PUBLIC).as_posix() + '/'
+                   for file in (PUBLIC / 'docs').rglob('index.html') if file.parent.name != 'search')
     sitemap=''.join(f'  <url><loc>{ORIGIN}{url}</loc></url>\n' for url in urls)
     (PUBLIC/'sitemap.xml').write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'+sitemap+'</urlset>\n')
     (PUBLIC/'robots.txt').write_text(f'User-agent: *\nAllow: /\nSitemap: {ORIGIN}/sitemap.xml\n')

@@ -1,0 +1,78 @@
+# Uninstall Dayguild Connect
+
+Stop automatic startup, revoke access and remove the app on Windows, macOS or Linux. Decide what to keep.
+
+## 1. Choose what to keep {#1-choose-what-to-keep}
+
+**Reinstalling on this computer?** Keep your pairing and profile. Skip revocation and follow [the update instructions](/docs/update/). To just pause work, turn off background assignments under Codex and stop the worker.
+
+**Removing this computer permanently?** First let active assignments finish. While Connect is still running, open **Codex** in Dayguild, choose **Disconnect** if available and wait for the account to show as disconnected. Choose **Unpair**. Check that the runner now shows as unpaired. If the machine is lost, unpair from another trusted device immediately and review your provider sessions. Unpairing cannot erase remote files.
+
+If you used Studio, open it separately, enter `logout`, confirm and enter `quit`. Save any proposals or notes you want to keep.
+
+## 2. Remove automatic startup {#2-remove-automatic-startup}
+
+If you enabled it, run this before deleting the program. For manual installs, use **Disable start at login** in the extracted folder.
+
+```text
+@CLI@ autostart disable
+```
+
+Stop any foreground copies with Ctrl+C. If you already deleted the app, restore the same download in its original location to run the disable helper. [Check the startup entry](/docs/autostart/) under the same operating system user.
+
+## 3. Remove the program {#3-remove-the-program}
+
+**Manual ZIP or tar install, any platform** · Move the extracted app folder and the helpers you unpacked to the Recycle Bin or Trash. Keep other files in the parent folder. Skip to step 4.
+
+### Windows PowerShell install {#windows-powershell-install}
+
+1. Search Windows for **Edit environment variables for your account**. In User variables choose **Path → Edit**. Remove only the entry for `%LOCALAPPDATA%\Programs\@WINAPP@\bin`. It may be shown as an expanded path.
+2. In File Explorer open `%LOCALAPPDATA%\Programs`. Check the `@WINAPP@` folder for the installer’s `.dayguild-install` marker in bin and any previous versions. Move just the Connect installation folder to the Recycle Bin.
+3. Open a new PowerShell window. This check should return no command. If one appears, inspect its location before removing anything else.
+
+```powershell
+Get-Command @CLI@ -ErrorAction SilentlyContinue
+```
+
+### macOS or Linux Bash install {#macos-or-linux-bash-install}
+
+Check where the launcher points.
+
+```bash
+readlink "$HOME/.local/bin/@CLI@"
+```
+
+Only proceed if the target is inside `~/.local/share/@CLI@-connect/release-…/`. In Finder use Go → Go to Folder. In a Linux file manager show hidden files. Move the link `~/.local/bin/@CLI@` and the directory `~/.local/share/@CLI@-connect/` to Trash. Keep the shared `bin` and `share` folders and any PATH setting used by other software. Open a fresh terminal. This check should print nothing.
+
+```bash
+command -v @CLI@
+```
+
+## 4. Optional permanent data removal {#4-optional-permanent-data-removal}
+
+By default, leave the profile in place. To delete local sign-ins, pairing state, proposals and Studio history for **all pairings of this build under your user**, review the following directory first. Once you empty the Trash the local history may be unrecoverable.
+
+- Windows · `%LOCALAPPDATA%\@WINSTATE@\`
+- macOS and Linux · `~/.local/share/@STATE@/`
+
+Move only that profile folder to the Recycle Bin or Trash. Leave your independent Codex home, repositories and other Dayguild builds alone. Removing Connect leaves your Dayguild account, Guild and cloud tasks intact. See the [privacy policy](/privacy/) for account data requests.
+
+## Verify removal
+
+Open a fresh terminal. These checks should return no command or startup entry. Identify any remaining installation before removing it.
+
+### Windows
+
+```powershell
+Get-Command @CLI@ -ErrorAction SilentlyContinue
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+Get-ItemPropertyValue -Path $key -Name '@WINAPP@' -ErrorAction SilentlyContinue
+```
+
+### macOS and Linux
+
+```bash
+command -v @CLI@
+```
+
+Leave `~/.local/bin` and its PATH entry in place for other software.

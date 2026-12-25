@@ -1,0 +1,33 @@
+# Verify a download
+
+Check the package name and SHA-256 digest before extracting an archive.
+
+## Get both files {#get-both-files}
+
+Open [Downloads](/downloads/) and save the archive and the SHA-256 link on the same row. Place both files in the same folder and keep their original names. Open a terminal there. The Bash and PowerShell installers already compare the downloaded archive with a digest stored in the script.
+
+## Windows {#windows}
+
+For x64 run the following. Substitute `windows-arm64.zip` for the other architecture.
+
+```powershell
+$package = 'windows-amd64.zip'
+$expected = (Get-Content -LiteralPath "$package.sha256" -Raw).Trim().Split(' ')[0]
+(Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -eq $expected
+```
+
+The last line must be **True**.
+
+## macOS {#macos}
+
+```shell
+shasum -a 256 -c darwin-arm64.zip.sha256
+```
+
+## Linux {#linux}
+
+```bash
+sha256sum -c linux-amd64.tar.gz.sha256
+```
+
+Look for **OK**. If verification fails, stop and download both files again from the same release. A matching digest verifies the archive against the supplied checksum. It does not establish operating system publisher trust. Follow any security warnings on your device.

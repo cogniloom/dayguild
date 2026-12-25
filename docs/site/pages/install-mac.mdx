@@ -1,0 +1,41 @@
+# Install on macOS
+
+Set up the Apple silicon preview in Terminal or open the extracted app in Finder.
+
+## Check your Mac {#check-your-mac}
+
+Open the Apple menu → About This Mac. Look for an Apple chip. In a native Terminal session, `uname -m` should print `arm64`. If you see x86_64 on an Apple silicon Mac, check whether Terminal is running under translation. There is no Intel Mac download.
+
+## Use Terminal {#use-terminal}
+
+In an empty directory, download the Bash installer. Inspect the script, then press Q to exit the viewer.
+
+```shell
+curl -fsS https://@SITE@/install.sh -o install.sh
+less install.sh
+```
+
+Run it as your own user. The installer uses the system archive tool and checks the package digest. You do not need administrator access.
+
+```shell
+bash install.sh
+"$HOME/.local/bin/@CLI@"
+```
+
+The launcher points into a versioned directory within `~/.local/share/@CLI@-connect/`. If the full path works but the short command does not, [add your local bin directory to PATH](/docs/configure/).
+
+## Use Finder instead {#use-finder-instead}
+
+1. Get the [Apple silicon ZIP](/downloads/). Double-click to extract it.
+2. Move the app and its adjacent helper files together into a permanent folder. Open **Dayguild Connect.app** in Finder.
+3. If macOS blocks launch, leave the protection enabled. The preview lacks Developer ID signing and notarization. Ask your administrator about approved alternatives or use a supported computer you control.
+
+For a manual installation, run the launcher from the directory containing the app bundle when a guide calls for the command line.
+
+```shell
+"./Dayguild Connect.app/Contents/MacOS/dayguild-worker" resume
+```
+
+## Next steps {#next-steps}
+
+Complete [the two sign-ins](/docs/pair/) on the first launch. Use the resume command only after pairing. For a persistent connection, [configure the LaunchAgent](/docs/autostart/).

@@ -1,0 +1,49 @@
+# Start Connect at login
+
+Enable, verify and disable startup with Windows Run, a Mac LaunchAgent or a systemd user service.
+
+## Before enabling startup {#before-enabling-startup}
+
+Finish [pairing](/docs/pair/) and place the full bundle in its permanent location. Startup saves an absolute path and resumes an existing pairing. Enable only one installation per user. Preview and public builds share the startup entry. Disable it before moving the folder or switching builds.
+
+```text
+@CLI@ autostart enable
+```
+
+With a manual download open the **Enable start at login** helper beside the program. Windows helpers end in .cmd, macOS in .command and Linux in .sh. Finish any active work, stop the foreground copy and sign out of your operating system. Sign in again. Open Dayguild in the browser and choose **Codex → Check connection** without launching another copy.
+
+## Windows {#windows}
+
+The Run entry starts a hidden supervisor when you log in. Check that the following value points to the current extracted program. Also check Startup apps in Windows Settings if it does not run.
+
+```powershell
+Get-ItemPropertyValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Dayguild Connect'
+```
+
+## macOS {#macos}
+
+Look for `~/Library/LaunchAgents/com.teraniq.dayguild.connect.plist`. After signing back in, check the LaunchAgent in Terminal. Keep the output private.
+
+```shell
+launchctl print "gui/$(id -u)/com.teraniq.dayguild.connect"
+```
+
+## Linux {#linux}
+
+This needs systemd running for your user. Find the unit in `~/.config/systemd/user/dayguild-connect.service`. Check for an active service after logging in.
+
+```bash
+systemctl --user status dayguild-connect.service
+```
+
+Without a user service manager, start `@CLI@ resume` in your session instead.
+
+## Stop automatic startup {#stop-automatic-startup}
+
+Use **Disable start at login** or run the following command as the same user. Stop a foreground instance separately with Ctrl+C.
+
+```text
+@CLI@ autostart disable
+```
+
+The supervisor can retry a crash after about 30 seconds. It cannot wake a sleeping machine or restore revoked authorization. If startup fails, disable it and run `@CLI@ resume` in a terminal to see the error. See [connection fixes](/docs/connection-errors/).

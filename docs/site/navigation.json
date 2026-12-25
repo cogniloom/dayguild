@@ -1,0 +1,24 @@
+{
+  "Getting started": {
+    "quickstart": "Quickstart", "start": "Set up a project", "install": "Installation", "install-windows": "Windows", "install-mac": "macOS", "install-linux": "Linux", "verify-download": "Verify a download", "pair": "Pair your computer"
+  },
+  "Dayguild Connect": {
+    "configure": "Configuration", "commands": "Command reference", "file-locations": "Files and profiles", "environment": "Environment variables", "autostart": "Start at login", "headless": "Headless setup", "docker-runner": "Docker", "project-files": "Project file access", "update": "Update and roll back", "uninstall": "Uninstall"
+  },
+  "Dawn and agents": {
+    "connect": "Connect Codex", "models": "Models and reasoning", "agents": "Profiles and handoffs", "review": "Review assignments", "conversations": "Conversations", "studio": "Dayguild Studio", "studio-commands": "Studio commands", "memory": "Rembero memory"
+  },
+  "Guild workflows": {
+    "projects": "Board and views", "members": "Members and security", "notifications": "Notifications", "mobile": "Mobile", "data": "Import and export"
+  },
+  "Self-hosting": {
+    "local-board": "Run a local board", "backup": "Backup and restore", "verify-restore": "Verify a restore", "hosted-guild": "Guild gateway", "services": "Accounts and services"
+  },
+  "API and MCP": {
+    "architecture": "Architecture", "jobs": "Assignments and leases", "http": "HTTP endpoints", "receipts": "Write receipts", "mcp": "MCP reference", "limits": "Limits and health checks"
+  },
+  "Migration guides": {"migrate": "Supported products"},
+  "Troubleshooting": {
+    "troubleshooting": "Find a problem", "install-errors": "Install and startup", "connection-errors": "Pairing and connection", "assignment-errors": "Stuck assignments", "access-errors": "Account access", "notification-errors": "Missing notifications", "recovery": "Local service recovery"
+  }
+}

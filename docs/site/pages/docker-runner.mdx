@@ -1,0 +1,43 @@
+# Run Connect in Docker
+
+Build a personal headless worker with persistent state on a machine only you control.
+
+## Prepare the host {#prepare-the-host}
+
+Use a private Docker host that only you administer. Container logs can show a pairing URL and local code. Do not use shared CI machines or a multi-user host. The public source build targets the live Dayguild app. A runner uses your own account. It is separate from the [local board](/docs/local-board/).
+
+## Build the worker {#build-the-worker}
+
+Clone [the source repository](https://github.com/cogniloom/dayguild) and open its root directory. Use a reviewed revision.
+
+```bash
+docker build --target worker -f cmd/dayguild-worker/Dockerfile -t dayguild-connect:local .
+```
+
+Start the first container in the foreground. The named volume preserves the pairing across restarts. Keep it private.
+
+```bash
+docker run --name dayguild-connect --init --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --pids-limit 128 --cpus 1 --memory 1g \
+  --tmpfs /tmp:rw,nosuid,nodev,size=128m,mode=1777 \
+  --mount type=volume,source=dayguild-connect-private,target=/state \
+  -e HOME=/state -e DAYGUILD_HEADLESS=1 dayguild-connect:local
+```
+
+## Authorize and restart {#authorize-and-restart}
+
+Open the printed URL in a trusted browser, check the eight digits and [finish both authorizations](/docs/pair/). Check the runner under Codex. Avoid restart loops while waiting to pair. When work is idle, stop the worker from a second terminal.
+
+```bash
+docker stop dayguild-connect
+```
+
+Restart the same container with its original volume. Keep the attached session open while you verify it is online.
+
+```bash
+docker start -a dayguild-connect
+```
+
+## Retire the container {#retire-the-container}
+
+While the worker can still connect, disconnect and unpair in Dayguild. Stop it and remove the named container in Docker. Removing a container leaves the named volume behind. Only remove `dayguild-connect-private` after confirming that its state and local proposals are no longer needed.

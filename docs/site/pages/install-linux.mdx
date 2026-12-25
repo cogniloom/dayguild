@@ -1,0 +1,49 @@
+# Install on Linux
+
+Install the x86-64 package, run it from a desktop or terminal, and check your first connection.
+
+## Check the machine {#check-the-machine}
+
+Run `uname -m` and look for `x86_64` or `amd64`. The Bash installer needs curl, tar and sha256sum or shasum. Run it from a regular account with a private home directory. For the graphical launcher, use a desktop session with xdg-open and Zenity.
+
+## Install the command {#install-the-command}
+
+Download the installer in an empty directory. Review the script before running it. The script selects the Linux package and verifies the archive against the pinned checksum.
+
+```bash
+curl -fsS https://@SITE@/install.sh -o install.sh
+less install.sh
+```
+
+```bash
+bash install.sh
+readlink "$HOME/.local/bin/@CLI@"
+```
+
+The link should point inside `~/.local/share/@CLI@-connect/release-…/Dayguild Connect/`. Launch the worker with its full path.
+
+```bash
+"$HOME/.local/bin/@CLI@"
+```
+
+## Use a manual download {#use-a-manual-download}
+
+Download **Linux x86-64** and its checksum from [Downloads](/downloads/). Open the download directory and verify the file. Extract into a fresh folder you own.
+
+```bash
+sha256sum -c linux-amd64.tar.gz.sha256
+```
+
+Continue only after an OK result.
+
+```bash
+tar -xzf linux-amd64.tar.gz
+cd "Dayguild Connect"
+./dayguild-worker
+```
+
+You can also open **Start Dayguild Connect** from a desktop file manager. Keep the bundled codex executable beside the worker. If there is no desktop session, use `./dayguild-worker --headless`.
+
+## Check the result {#check-the-result}
+
+After [pairing](/docs/pair/), leave the terminal open while you check Codex in Dayguild. Ctrl+C stops the foreground worker. To run it after signing in again, see [systemd user startup](/docs/autostart/).

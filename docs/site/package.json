@@ -1,0 +1,19 @@
+{
+  "name": "dayguild-docs",
+  "private": true,
+  "scripts": {
+    "prepare-docs": "python3 prepare.py",
+    "start": "npm run prepare-docs && docusaurus start",
+    "build": "npm run prepare-docs && docusaurus build && python3 finalize.py",
+    "publish-docs": "npm run build && python3 publish_site.py"
+  },
+  "dependencies": {
+    "@docusaurus/core": "3.10.2",
+    "@docusaurus/preset-classic": "3.10.2",
+    "@easyops-cn/docusaurus-search-local": "0.55.3",
+    "@mdx-js/react": "3.1.1",
+    "prism-react-renderer": "2.4.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

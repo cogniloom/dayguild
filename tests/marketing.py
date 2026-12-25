@@ -30,7 +30,7 @@ class Page(HTMLParser):
 
 root = Path(__file__).resolve().parents[1] / "marketing"
 urls = [node.text for node in ElementTree.parse(root / "sitemap.xml").findall(".//{*}loc")]
-assert len(urls) == len(set(urls)) == 85
+assert len(urls) == len(set(urls)) == 99
 profiles=json.loads((root.parent / 'comparisons/transfers.json').read_text())
 assert len(profiles)==23
 for profile in profiles:
@@ -47,7 +47,7 @@ for url in urls:
     assert "Hosted in the EU by an EU provider." in html
     assert "Made with love in Switzerland and Estonia." in html
     assert ".dev.teraniq.com" not in html, url
-    assert {"/privacy/", "/terms/", "/imprint/"}.issubset(page.links), url
+    assert all(path in page.links or 'https://dayguild.com' + path in page.links for path in ('/privacy/', '/terms/', '/imprint/')), url
     assert not re.search(r"@(CLI|STATE|APP|SITE|WINSTATE|WINAPP)@|dayguild-preview|Dayguild (Connect )?Preview|draft for review", html), url
     if url.endswith(("/privacy/", "/terms/", "/imprint/")):
         assert "mailto:hello@teraniq.com" in page.links and "17394227" in html

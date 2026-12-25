@@ -1,0 +1,43 @@
+# Install on Windows
+
+Choose x64 or ARM64, install for your Windows user and verify the command in PowerShell.
+
+## Check the system type {#check-the-system-type}
+
+Open **Settings → System → About**. Under Device specifications, look for System type. Choose x64 for a 64-bit Intel or AMD processor and ARM64 for an ARM-based processor. Use a local drive under your own Windows account. The preview is unsigned. If your organization blocks the publisher, keep its security policy in place and contact your administrator.
+
+## Install with PowerShell {#install-with-powershell}
+
+Open a regular PowerShell terminal in a new, empty folder. Download the installer and inspect it before running it.
+
+```powershell
+Invoke-WebRequest -UseBasicParsing -Uri https://@SITE@/install.ps1 -OutFile .\install.ps1
+Get-Content -LiteralPath .\install.ps1
+```
+
+Run the script. It detects your processor, downloads the matching archive and checks its SHA-256 digest.
+
+```powershell
+.\install.ps1
+```
+
+Open a new PowerShell window and run these two commands. The first should resolve to your user’s Programs folder. The second starts Connect.
+
+```powershell
+Get-Command @CLI@ | Select-Object -ExpandProperty Source
+@CLI@
+```
+
+The script installs under `%LOCALAPPDATA%\Programs\@WINAPP@\bin` and adds that directory to your user Path. The `-DownloadOnly` option saves a verified ZIP in the current folder without installing. To download specifically for an ARM device, use `.\install.ps1 -DownloadOnly -Architecture arm64`.
+
+## Install from the ZIP {#install-from-the-zip}
+
+1. On the [download page](/downloads/), choose Windows x64 or Windows ARM64. You can [verify the archive](/docs/verify-download/) before opening it.
+2. Choose **Extract All**. Put the whole extracted folder in a permanent location on a local drive. Keep the engine folder and helper scripts together.
+3. Open **Dayguild Connect.exe** inside the folder. Leave its window open while it works.
+
+Manual installs do not add a short command to Path. From the extracted folder use `& ".\Dayguild Connect.exe" resume` when you return.
+
+## Finish and verify {#finish-and-verify}
+
+Follow the [pairing guide](/docs/pair/). After authorization you should see the connection in Codex. For a missing command, blocked script, or launch error, see [installation fixes](/docs/install-errors/).

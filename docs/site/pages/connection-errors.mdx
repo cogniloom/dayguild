@@ -1,0 +1,25 @@
+# Fix pairing and offline runners
+
+Diagnose a missing link, expired code, disconnected account or a runner that stays offline.
+
+## No pairing link appeared {#no-pairing-link-appeared}
+
+Opening a paired copy resumes work silently. First check **Codex → Check connection**. If already paired to the right account, keep it. If this is a fresh setup, run `@CLI@ connect @APP@ --headless` to print the link. Open it on a trusted device while the terminal stays open.
+
+## Code expired or does not match {#code-expired-or-does-not-match}
+
+Cancel the pending request. Close old pairing tabs, check your signed-in account and Guild and start one new [pairing request](/docs/pair/). Dayguild links expire after ten minutes. Do not approve mismatching digits. An unexpected request should be declined.
+
+## “No current pairing” after a restart {#no-current-pairing-after-a-restart}
+
+Check which copy [your terminal finds](/docs/configure/). Use the original local user and the same release channel. A different user, fresh Docker volume or different build can have a separate private folder. If the old machine is gone, unpair it from Dayguild before starting a replacement.
+
+## Paired but disconnected {#paired-but-disconnected}
+
+Pairing identifies your computer. The OpenAI sign-in expires separately. Return to Codex, request a fresh ChatGPT sign-in and use the new device code at OpenAI. If unavailable, check your account’s device sign-in settings or organization policy. For a wrong account, select Disconnect while the worker is online, wait for the change and sign in again.
+
+## Online yesterday, offline today {#online-yesterday-offline-today}
+
+1. Wake the paired computer. Check network connectivity and the [startup entry](/docs/autostart/). If needed, stop the supervised worker and use `@CLI@ resume` in a terminal.
+2. Look for “Dayguild Connect is running.” Allow time for a retry after a network interruption. The worker uses outbound HTTPS long polling. A proxy that closes quiet connections too quickly can interrupt the wait.
+3. Check connection again in Dayguild. If the credential was revoked, start a new pairing. If only assignments are waiting, check [the job state](/docs/assignment-errors/) before retrying.

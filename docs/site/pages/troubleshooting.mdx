@@ -1,0 +1,33 @@
+# Troubleshoot common problems
+
+Find a fix for setup, sign-in, offline workers, missing tasks, alerts and outdated memory.
+
+## What went wrong? {#what-went-wrong}
+
+- [Connect will not install or open](/docs/install-errors/) · command missing, blocked download, checksum or engine error
+- [Computer offline or sign-in expired](/docs/connection-errors/) · pairing link, device code, account authorization or network
+- [Connect stopped after restart](/docs/autostart/) · inspect the startup entry for your operating system
+- [An agent is stuck](/docs/assignment-errors/) · queued, waiting for you, failed, blocked or uncertain
+- [Cannot sign in to Dayguild](/docs/access-errors/) · email, passkeys, invitations or the wrong Guild
+- [Alerts are missing](/docs/notification-errors/) · inbox, email, phone and browser permissions
+- [A copy still runs after removal](/docs/uninstall/) · remove the startup entry and check which launcher remains
+
+## An assignment is waiting {#an-assignment-is-waiting}
+
+Check the active Guild, the assignee and **Codex → Check connection**. Start Connect on the paired computer. Check that the device is online, the sign-in is current and background work is enabled. Check the account’s usage window. An uncertain result warrants reviewing the existing run before retrying.
+
+## An import looks incomplete {#an-import-looks-incomplete}
+
+Open the destination project, clear search and filters and check All work. Compare the number of skipped duplicates with the source. If a batch stopped, review operation history. Earlier confirmed batches stay saved. Preview the same file with duplicate skipping enabled and inspect the remainder.
+
+For a date error, set day-first or month-first in File settings. For unsupported dates, save them as YYYY-MM-DD. For empty titles, choose the correct title column. Target projects with required custom fields may reject flat imports.
+
+## Dawn used an older decision {#dawn-used-an-older-decision}
+
+Check the shared revision in Your guild. Use Replace snapshot to share a new revision. Ask a fresh question after replacing it. The standalone plugin has separate permissions.
+
+## More help {#more-help}
+
+Include your operating system, CPU architecture, browser, installation method, approximate time with time zone, what you tried and the exact error with private details removed. Exclude tokens, codes, full logs, private links and project data. For account help [contact support](/imprint/).
+
+For reproducible software issues, visit [GitHub issues](https://github.com/cogniloom/dayguild/issues). Use fabricated examples. For sensitive issues, use the repository’s [security policy](https://github.com/cogniloom/dayguild/security/policy) instead.

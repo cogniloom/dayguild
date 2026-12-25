@@ -1,0 +1,31 @@
+# Configure a multi-Guild server
+
+Plan a separate Accounts deployment, set server options and verify the installation before inviting members.
+
+## Prepare the services {#prepare-the-services}
+
+This guide is for operators building from source. To manage a Guild at Dayguild, start with [members and account security](/docs/members/). The public repository includes the gateway and an [Accounts protocol adapter](https://github.com/cogniloom/dayguild/tree/main/accounts). You supply the identity directory, sign-in and recovery pages, email delivery and any other external services.
+
+## Set the environment for the app {#set-the-environment-for-the-app}
+
+- **`DAYGUILD_ORIGIN`** · Canonical public HTTPS app origin, for example `https://app.example.org`. Enables the Guild gateway.
+
+- **`DAYGUILD_ACCOUNTS_ORIGIN`** · Separate HTTPS sign-in origin, for example `https://accounts.example.org`. Register the matching callbacks in your identity service.
+
+- **`DAYGUILD_MASTER_KEY_FILE`** · Mount a read-only file containing one random 32-byte key encoded as 64 hexadecimal characters. Store a separate protected backup and preserve it across restarts.
+
+- **`STRATA_DATA_DIR`** · Mount private persistent storage writable by the service account. The application image defaults to `/data`.
+
+- **`DAYGUILD_MAX_OPEN`** · Maximum concurrently open Guild stores. The default is 24. Check memory and file descriptor usage before increasing it.
+
+- **`DAYGUILD_BETA_PORTFOLIOS`, `DAYGUILD_BETA_PROJECTS`, `DAYGUILD_BETA_GUESTS`** · Defaults of 1 portfolio, 5 projects and 3 guests per Guild.
+
+## Configure the edge {#configure-the-edge}
+
+Use a TLS proxy that supports long polling. Set `DAYGUILD_TRUSTED_PROXY` only for the CIDR of a trusted proxy that replaces client address headers. Exclude credentials, bodies and OAuth query strings from logs. Use distinct origins, volumes, keys and runner profiles in each environment.
+
+Leave `REMBERO_ORIGIN` empty until the provider registers your issuer and exact callback. Hosted API workers and private push relays need their own credentials. See [server settings and optional services](https://github.com/cogniloom/dayguild/blob/main/docs/hosting.md).
+
+## Verify before rollout {#verify-before-rollout}
+
+Create two test identities in different Guilds. Check sign-in, project visibility, invitation acceptance, logout and worker revocation. Restart the app and confirm the same projects load. Test recovery on an isolated copy. Supply your own operator notices, support contact and retention policy before accepting user data.

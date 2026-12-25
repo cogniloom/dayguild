@@ -1,0 +1,27 @@
+# Work locally in Dayguild Studio
+
+Start a separate Codex terminal, select a trusted project and resume a previous conversation.
+
+## Open an interactive terminal {#open-an-interactive-terminal}
+
+Run the command below from an interactive terminal, or use **Open Dayguild Studio** inside the extracted download. Studio uses the bundled Codex App Server and a separate private profile. It does not process Dayguild assignments. Model calls and enabled integrations can send data to their own providers.
+
+```text
+@CLI@ studio
+```
+
+## Sign in and choose a project {#sign-in-and-choose-a-project}
+
+1. Enter `login`. Read the request, then type `confirm` followed by a space and the displayed confirmation code. On OpenAI’s device page use the separate device code. Keep both private.
+2. Enter `account` to check access, then `models`. Choose `model` followed by an available ID and `effort` followed by a supported level.
+3. For read-only access enter `project /absolute/path/to/repo` or `project C:\Projects\My App` on Windows. Confirm the directory. Use `project-write` only when intentionally granting edits to a trusted project.
+
+## Run and return {#run-and-return}
+
+Enter `new`, confirm and try `send Summarize the project layout`. Inspect each proposed action before confirming. `cancel` discards a staged action. `interrupt` asks to stop an active turn. `quit` ends the session.
+
+To return, open Studio, select the same project, enter `threads` and use `resume` followed by the thread ID. Enter `history` for recent turns and `status` for the current project and settings.
+
+## Inspect or sign out {#inspect-or-sign-out}
+
+Use `palette` to find methods, `mcp` for tool server status and `limits` to inspect account limits. To remove the Studio sign-in, type `logout` and confirm before quitting. See the [full Studio reference](https://github.com/cogniloom/dayguild/tree/main/internal/studio) and [profile removal instructions](/docs/uninstall/).

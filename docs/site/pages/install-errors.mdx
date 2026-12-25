@@ -1,0 +1,25 @@
+# Fix installation and startup errors
+
+Recover a missing command, a failed checksum, a blocked application or a missing Codex engine.
+
+## Command not found or not recognized {#command-not-found-or-not-recognized}
+
+If you extracted an archive, launch from the extracted directory using the [full executable name](/docs/commands/). Only the scripts install the short command. On Windows open a new PowerShell window after installation. On macOS or Linux try `"$HOME/.local/bin/@CLI@" resume`. If that works, [check PATH and command order](/docs/configure/).
+
+“Another command already exists” means the installer protected an existing file. Check its location and owner. Use a manual download in a separate folder if the other program is still needed. Do not remove an unknown command.
+
+## Checksum failed or incomplete bundle {#checksum-failed-or-incomplete-bundle}
+
+Stop. Keep the existing installation. Download the installer again in an empty directory, or download a new matching archive and checksum together. [Verify the digest](/docs/verify-download/). Check for a truncated download, a renamed file or a network sign-in page saved as an archive. If a fresh download still differs, report the filename and time to support before opening it.
+
+## Windows or macOS refuses to open it {#windows-or-macos-refuses-to-open-it}
+
+Verify the operating system and processor match the [download](/docs/install/). The Windows and Apple silicon previews are unsigned. Leave security protections enabled. If PowerShell scripts are restricted, use the ZIP only where permitted. If the application itself is blocked, ask your administrator about approved alternatives.
+
+## Codex is missing or damaged {#codex-is-missing-or-damaged}
+
+Close the app and extract the entire verified archive into a fresh local folder. On Windows check for `engine\bin\codex.exe`. On Linux keep `codex` beside `dayguild-worker`. On macOS keep the app bundle intact. Reopen from the new location and [update startup](/docs/autostart/) if needed.
+
+## Linux launcher does nothing {#linux-launcher-does-nothing}
+
+Open a terminal in the extracted folder. Run `./dayguild-worker resume` after pairing or `./dayguild-worker --headless` on first use. Check for an unsupported CPU, a drive that prevents execution, or a missing graphical session. Use a local user-owned folder where programs are allowed. [Pair from another browser](/docs/headless/) if there is no desktop.

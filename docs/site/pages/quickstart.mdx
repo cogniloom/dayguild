@@ -1,0 +1,91 @@
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+# Quickstart
+
+Connect your computer to Dayguild and run your first Codex task.
+
+<span id="start-here" />
+
+## Before you begin
+
+- [Create a Guild with Dawn](@APP@/guild/login?mode=signup) or accept a teammate’s invitation. [Set up a project](/docs/start/) before assigning work.
+- Use your own account with Codex access and a computer you control. The computer must be awake and online to run tasks.
+
+<span id="install-connect" />
+
+## 1. Install Dayguild Connect {#install}
+
+<Tabs groupId="operating-system">
+<TabItem value="windows" label="Windows">
+
+Use PowerShell on Windows x64 or ARM64. In an empty folder, download and inspect the installer.
+
+```powershell title="PowerShell"
+Invoke-WebRequest -UseBasicParsing https://@SITE@/install.ps1 -OutFile .\install.ps1
+Get-Content .\install.ps1
+```
+
+If your policy allows the reviewed script, run `.\install.ps1`. Reopen PowerShell and run `@CLI@`. For the ZIP or a blocked script, see [Install on Windows](/docs/install-windows/).
+
+</TabItem>
+<TabItem value="mac" label="macOS">
+
+On Apple silicon, open Terminal in an empty folder. Download and inspect the installer.
+
+```bash title="Terminal"
+curl -fsS https://@SITE@/install.sh -o install.sh
+less install.sh
+```
+
+Press **q** to leave the viewer. Run `bash install.sh`, then `"$HOME/.local/bin/@CLI@"`. For Finder and startup permissions, see [Install on macOS](/docs/install-mac/).
+
+</TabItem>
+<TabItem value="linux" label="Linux">
+
+On x86-64 Linux, download and inspect the installer in an empty directory.
+
+```bash title="Bash"
+curl -fsS https://@SITE@/install.sh -o install.sh
+less install.sh
+```
+
+Press **q** to leave the viewer. Run `bash install.sh` as your regular user, then `"$HOME/.local/bin/@CLI@"`. See [Linux setup](/docs/install-linux/) or [pair without a desktop](/docs/headless/).
+
+</TabItem>
+</Tabs>
+
+Windows and macOS bundles are unsigned previews. Keep system protections enabled. You can also [verify a manual download](/docs/verify-download/).
+
+## 2. Pair your computer {#pair}
+
+Keep Connect open. In the browser, check your account and Guild. Compare all eight digits with the local prompt. Only select **Authorize and connect** if you started the request and the codes match.
+
+![Dayguild pairing screen with the matching-code checkbox and Authorize and connect button](./figures/figure-pair.png)
+
+*The code in this example has expired. Use the one on your own computer.*
+
+In **Codex**, choose **Sign in with ChatGPT** and complete the separate device sign-in. Select **Check connection**. Look for **Online** and **Authorized**. [Troubleshoot pairing](/docs/connection-errors/) if either is missing.
+
+## 3. Assign a task {#assign}
+
+1. In **Codex → My Codex defaults**, pick an available model and reasoning effort. Enable **Allow background work on assignments**. Leave automatic closing off for this test and save.
+2. Create an open task called **Review the rollout**. Paste this example into its description.
+
+   > We’ll release the update to 5% of users on Thursday. Write a three-item checklist covering who owns the release, what we monitor and when we roll back. Flag missing information.
+
+3. Add **Dawn** as a new assignee and save. This starts a request against your own Codex allowance.
+
+## 4. Verify the result {#verify}
+
+Open **Dawn → Conversations & assignments**. Select the task, answer any question, then compare the result with your three requested checks. Approve only after review. The board assignment uses supplied context and cannot deploy the update.
+
+If no run appears, [check the assignment state](/docs/assignment-errors/). For the next task, [configure a specialist](/docs/agents/) or [share a reviewed decision from Rembero](/docs/memory/).
+
+## Next steps
+
+- <span id="settings" />[Configure Connect](/docs/configure/) and [start it at login](/docs/autostart/).
+- <span id="dawn" />[Give Dawn a role](/docs/agents/) and [set model defaults](/docs/models/).
+- <span id="migration" />[Import a project from another tool](/docs/migrate/).
+- <span id="servers" />[Run your own board](/docs/local-board/) or [configure a Guild server](/docs/hosted-guild/).
+- <span id="fix" />[Troubleshoot setup, assignments and access](/docs/troubleshooting/).
