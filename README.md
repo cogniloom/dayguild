@@ -21,7 +21,9 @@ The public beta includes one Guild, one portfolio, five projects and up to three
 
 Open a project and select **Import**. Choose the source product, review the column and status matches, and confirm the preview. Dayguild creates unassigned items in batches of up to 50. To move out, select **Export** on a filtered view. Read the [product guides](https://dayguild.com/docs/migrate/) for example files, supported fields and the formats that require a spreadsheet step.
 
-If you run a separate service, publish your own notices. The [software license](LICENSE) is independent of hosted-service terms.
+Read the hosted [privacy policy](https://dayguild.com/privacy/), [terms of service](https://dayguild.com/terms/) and [imprint](https://dayguild.com/imprint/). If you run a separate service, publish your own notices. The [software license](LICENSE) is independent of hosted-service terms.
+
+For Connect, see the [installation guides](https://dayguild.com/docs/install/), [system settings](https://dayguild.com/docs/configure/), [startup at login](https://dayguild.com/docs/autostart/), [troubleshooting](https://dayguild.com/docs/troubleshooting/) and [uninstall instructions](https://dayguild.com/docs/uninstall/).
 
 ## Run the project board locally
 

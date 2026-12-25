@@ -23,6 +23,7 @@ GUIDES = [
 <p>Filter by priority or status, then choose the columns you need. Save a separate view for a recurring review. Check the item count before using <strong>Export</strong>. The export covers the entire filtered view, including subsequent pages.</p>
 <p>If a card will not move, check workflow transitions, work-in-progress limits and project permissions. Ask the owner before changing a shared workflow.</p>"""),
     ('connect','Connect Codex','Pair a computer, choose your model and decide when assignments start.',"""
+<p>New to Connect? Start with the <a href="/docs/install/">installation guide</a>, then <a href="/docs/pair/">pair the computer</a>. Already connected? <a href="/docs/configure/">Check system settings</a> or <a href="/docs/uninstall/">remove the runner</a>.</p>
 <h2>Use your ChatGPT subscription</h2>
 <ol><li><a href="/downloads/">Download Dayguild Connect</a> for your operating system. Extract the full archive or use the installation script. The desktop builds are previews. Keep operating system protections enabled.</li>
 <li>Launch Connect and follow the pairing link. Sign in to your Dayguild account. Check the Guild and compare the digits in the browser with those on your computer. Only approve a pairing you started.</li>
@@ -42,7 +43,7 @@ GUIDES = [
 <li>Open a task. Add the source material and the acceptance criteria. Choose the agent as assignee and save.</li>
 <li>Open <strong>Dawn → Conversations &amp; assignments</strong> to follow progress. Answer questions in context. Review the result before approving it or giving another specialist a follow-up.</li></ol>
 <h2>Know what a board assignment can do</h2>
-<p>Background assignments work in read-only mode with the task and supplied project context. They can prepare plans, analyze pasted information and draft responses. They cannot inspect local files, patch your repository or deploy software. Verify facts and proposed actions yourself.</p>"""),
+<p>Background assignments work in read-only mode with the task and supplied project context. They can prepare plans, analyze pasted information and draft responses. By default they cannot inspect local files. A <a href="/docs/project-files/">local file grant</a> can provide selected snapshots for review. Board assignments cannot directly patch your repository or deploy software. Verify facts and proposed actions yourself.</p>"""),
     ('memory','Give Dawn project memory','Choose a Rembero note and control what your agents can reuse.',"""
 <h2>Connect your account</h2>
 <p>In <strong>Your guild</strong>, choose <strong>Connect Rembero</strong>. Review the Dayguild authorization screen. Dayguild supplies account identity details after authorization. If you already have a separate account, sign in at Rembero first and follow the linking prompts. Choosing <strong>Not now</strong> leaves the integration optional.</p>
@@ -60,7 +61,7 @@ GUIDES = [
 <h2>Secure your sign-in</h2>
 <p>Open <strong>Your guild → Account security</strong>. Use a unique password. Follow the prompts to register a passkey on a trusted device or set up an authenticator and verify its current code. Keep a working sign-in method when changing devices.</p>
 <h2>When access changes</h2>
-<p>Unpair retired computers under Codex. Review API tokens, integrations and downloaded files separately. Contact your service operator for account and data requests. Never include a password, authentication code or private export.</p>"""),
+<p>Unpair retired computers under Codex. Review API tokens, integrations and downloaded files separately. Use the contact details in the <a href="/privacy/">privacy policy</a> for account and data requests. Never include a password, authentication code or private export.</p>"""),
     ('notifications','Set up notifications','Choose in-app, email and device alerts for work that needs you.',"""
 <h2>Keep track of replies</h2>
 <p>Open <strong>Notifications</strong>, read an update and choose <strong>Mark as read</strong>. For email, select <strong>Email updates</strong> under Delivery and save preferences.</p>
@@ -69,7 +70,15 @@ GUIDES = [
 <li>Open Notifications on that device and choose <strong>Enable on this device</strong> if available. Allow notifications in the system prompt.</li>
 <li>Check notification permissions and Focus settings if alerts are quiet. Repeat on each device. Push shows a generic activity alert. Open Dayguild to view the details.</li></ol>
 <p>To stop alerts, disable delivery on the device and review its system permissions. Email preferences are separate.</p>"""),
-    ('troubleshooting','Troubleshoot common problems','Recover a waiting assignment, missing import or stale memory snapshot.',"""
+    ('troubleshooting','Troubleshoot common problems','Find a fix for setup, sign-in, offline workers, missing tasks, alerts and outdated memory.',"""
+<h2>What went wrong?</h2>
+<ul><li><a href="/docs/install-errors/">Connect will not install or open</a> · command missing, blocked download, checksum or engine error</li>
+<li><a href="/docs/connection-errors/">Computer offline or sign-in expired</a> · pairing link, device code, account authorization or network</li>
+<li><a href="/docs/autostart/">Connect stopped after restart</a> · inspect the startup entry for your operating system</li>
+<li><a href="/docs/assignment-errors/">An agent is stuck</a> · queued, waiting for you, failed, blocked or uncertain</li>
+<li><a href="/docs/access-errors/">Cannot sign in to Dayguild</a> · email, passkeys, invitations or the wrong Guild</li>
+<li><a href="/docs/notification-errors/">Alerts are missing</a> · inbox, email, phone and browser permissions</li>
+<li><a href="/docs/uninstall/">A copy still runs after removal</a> · remove the startup entry and check which launcher remains</li></ul>
 <h2>An assignment is waiting</h2>
 <p>Check the active Guild, the assignee and <strong>Codex → Check connection</strong>. Start Connect on the paired computer. Check that the device is online, the sign-in is current and background work is enabled. Check the account’s usage window. An uncertain result warrants reviewing the existing run before retrying.</p>
 <h2>An import looks incomplete</h2>
@@ -78,5 +87,6 @@ GUIDES = [
 <h2>Dawn used an older decision</h2>
 <p>Check the shared revision in Your guild. Use Replace snapshot to share a new revision. Ask a fresh question after replacing it. The standalone plugin has separate permissions.</p>
 <h2>More help</h2>
+<p>Include your operating system, CPU architecture, browser, installation method, approximate time with time zone, what you tried and the exact error with private details removed. Exclude tokens, codes, full logs, private links and project data. For account help <a href="/imprint/">contact support</a>.</p>
 <p>For reproducible software issues, visit <a href="https://github.com/cogniloom/dayguild/issues">GitHub issues</a>. Use fabricated examples. For sensitive issues, use the repository’s <a href="https://github.com/cogniloom/dayguild/security/policy">security policy</a> instead.</p>"""),
 ]

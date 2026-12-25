@@ -250,3 +250,6 @@ footer small,.made-in{color:#4d5b50}
 @media(min-width:761px) and (max-width:895px){#links,footer nav{gap:1em;font-size:12px}.session{font-size:12px}.logo{font-size:22px}}
 
 footer nav{flex-wrap:wrap}
+footer .legal-links{order:3;display:flex;flex-wrap:wrap;width:100%;gap:10px 24px;font-size:14px;color:#42574b}
+@media(min-width:761px){footer .legal-links{justify-content:flex-end}}
+.install-help{display:flex;flex-wrap:wrap;gap:12px 24px;margin-block:26px;font-size:17px;font-weight:600}.install-help a{text-decoration:underline;text-underline-offset:4px}

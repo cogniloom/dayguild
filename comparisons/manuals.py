@@ -1,6 +1,7 @@
 """One source of truth for switch guides, starter files and app field presets."""
 import csv
 import json
+from html import unescape
 from html import escape as h
 from pathlib import Path
 import re
@@ -37,6 +38,46 @@ if __name__ == '__main__':
 
 def generate(public, app, render, logos):
     from guides import GUIDES
+    from handbook import ARTICLES, SECTIONS
+    from legal import PRIVACY, TERMS, IMPRINT
+
+    directory = {slug: (title, lead, body) for slug, title, lead, body in GUIDES + ARTICLES}
+    slugs = [slug for _, _, group in SECTIONS for slug in group]
+    if sorted(slugs) != sorted(directory) or len(slugs) != len(GUIDES + ARTICLES):
+        raise ValueError('Each article must appear in exactly one handbook section')
+    preview = 'dev.teraniq.com' in app
+    replacements = {
+        '@APP@': app,
+        '@SITE@': 'dayguild.dev.teraniq.com' if preview else 'dayguild.com',
+        '@CLI@': 'dayguild-preview' if preview else 'dayguild',
+        '@WINAPP@': 'Dayguild Connect Preview' if preview else 'Dayguild Connect',
+        '@WINSTATE@': 'Dayguild Preview' if preview else 'Dayguild.com',
+        '@STATE@': 'dayguild' if preview else 'dayguild.com',
+    }
+
+    def expand(body):
+        for token, value in replacements.items():
+            body = body.replace(token, value)
+        return body
+
+    def contents(body):
+        headings = []
+        def anchor(match):
+            existing, text = match.groups()
+            label = unescape(re.sub('<[^>]*>', '', text))
+            fragment = existing or re.sub('[^a-z0-9]+', '-', label.lower()).strip('-')
+            if not fragment or fragment in headings:
+                raise ValueError('Invalid heading in ' + label)
+            headings.append(fragment)
+            return f'<h2 id="{fragment}">{text}</h2>'
+        pattern = r'<h2(?: id="([a-z0-9-]+)")?>(.*?)</h2>'
+        body = re.sub(pattern, anchor, body)
+        entries = re.findall(pattern, body)
+        if len(entries) < 3:
+            return body
+        items = ''.join(f'<li><a href="#{key}">{text}</a></li>' for key, text in entries)
+        return f'<details class="contents"><summary>On this page</summary><ul>{items}</ul></details>' + body
+
     formats()
     urls = []
     def page(url,title,summary,body,section=''):
@@ -49,11 +90,22 @@ def generate(public, app, render, logos):
         path.append((title,url))
         trail = ' <span> / </span> '.join(f'<a href="{link}">{h(text)}</a>' for text,link in path[:-1])
         hero = f'<div class="doc-head"><div class="trail">{trail}</div><h1>{h(title)}</h1><p>{h(summary)}</p></div>'
-        if section in ('article','product'):
-            links=[(heading,'/docs/'+slug+'/') for slug,heading,_,_ in GUIDES]+[('Migration guides','/docs/migrate/')]
-            aside=''.join(f'<a href="{link}"'+(' aria-current="page"' if link==url else '')+f'>{h(text)}</a>' for text,link in links)
-            body=f'<div class="doc-layout"><aside>{aside}</aside><article>{body}</article></div>'
-        render(url,title+' · Dayguild',summary,hero,body.replace('@APP@',app),manual=path)
+        if section in ('article','product','legal'):
+            if section == 'legal':
+                label = 'Dayguild'
+                links = [('Privacy policy','/privacy/'), ('Terms of service','/terms/'), ('Imprint','/imprint/'), ('Documentation','/docs/')]
+            elif section == 'product':
+                label = 'Moving your work'
+                links = [('All migration guides','/docs/migrate/'), ('Import limits','/docs/migrate/#limits'),
+                         ('Export instructions','#export'), ('Troubleshooting','/docs/troubleshooting/'), ('All docs','/docs/')]
+            else:
+                _, label, siblings = next(group for group in SECTIONS if url.split('/')[2] in group[2])
+                links = [(directory[key][0], '/docs/'+key+'/') for key in siblings]
+                links.append(('All docs','/docs/'))
+            aside = ''.join(f'<a href="{link}"'+(' aria-current="page"' if link==url else '')+f'>{h(text)}</a>' for text,link in links)
+            body = (f'<div class="doc-layout"><aside aria-label="{h(label)}"><strong>{h(label)}</strong>{aside}</aside>'
+                    f'<article>{contents(body)}</article></div>')
+        render(url,title+' · Dayguild',summary,hero,expand(body),manual=path)
 
     def filter_box(label):
         return f'<label class="doc-find"><span>{label}</span><input type="search" data-find placeholder="Search by topic or product" autocomplete="off"></label><p data-count role="status"></p>'
@@ -93,16 +145,27 @@ def generate(public, app, render, logos):
 """
         page(url,'Move from '+p['name']+' to Dayguild',f"Import {p['name']} tasks with {accept}, review workflow mapping and take your work back out with a {kind} export.",body,'product')
 
-    topics=''
-    for i,(slug,title,summary,body) in enumerate(GUIDES,1):
-        url='/docs/'+slug+'/'
-        topics+=f'<a data-topic href="{url}"><span>0{i}</span><div><h3>{h(title)}</h3><p>{h(summary)}</p></div><b>→</b></a>'
-        page(url,title,summary,body,'article')
-    links=f'<div class="product-list">{products}</div>'
-    page('/docs/','Dayguild docs','Set up your first project, give Dawn an assignment or bring your work over from another tool.',f"""
+    groups = []
+    for key, label, entries in SECTIONS:
+        cards = []
+        for i, slug in enumerate(entries, 1):
+            title, summary, body = directory[slug]
+            url = '/docs/'+slug+'/'
+            words = unescape(re.sub(r'<[^>]+>', ' ', body)).lower()
+            terms = ' '.join(sorted(set(re.findall(r'[\w.-]+', re.sub(r'@[a-z]+@', '', words)))))
+            cards.append(f'<a data-topic data-words="{h(terms)}" href="{url}"><span>{i:02}</span>'
+                         f'<div><h3>{h(title)}</h3><p>{h(summary)}</p></div><b aria-hidden="true">→</b></a>')
+            page(url, title, summary, body, 'article')
+        groups.append(f'<section data-group id="{key}"><h2>{h(label)}</h2><div class="guide-list">{"".join(cards)}</div></section>')
+    links = f'<div class="product-list">{products}</div>'
+    shortcuts = [('Install Connect','install'), ('Configure','configure'), ('Uninstall','uninstall'),
+                 ('Troubleshoot','troubleshooting'), ('Migrate','migrate'), ('Self-host','local-board')]
+    jumps = ''.join(f'<a href="/docs/{key}/">{label} →</a>' for label,key in shortcuts)
+    page('/docs/','Dayguild docs','Set up your first project, install Dayguild Connect and put Dawn to work. Find answers by topic, error message or product.',f"""
 {filter_box("Find a guide")}
-<section data-group><h2>Using Dayguild</h2><div class="guide-list">{topics}</div></section>
-<section data-group><div class="doc-line"><h2>Migration guides</h2><a href="/docs/migrate/">All instructions →</a></div>{links}</section>""")
+<div class="quick-docs" data-shortcuts>{jumps}</div>
+{"".join(groups)}
+<section data-group id="migration"><div class="doc-line"><h2>Migration guides</h2><a href="/docs/migrate/">All instructions →</a></div>{links}</section>""")
     page('/docs/migrate/','Move your work to Dayguild','Pick your current tool for export instructions, field mappings and a sample file. Each guide also covers exporting from Dayguild.',f"""
 {filter_box("Find your product")}<section data-group>{links}</section>
 <article id="limits"><h2>Before importing</h2>
@@ -115,4 +178,7 @@ def generate(public, app, render, logos):
 <p>Flat task records can include titles, descriptions, status, priority, dates, item type and tags. Assignees, attachments, comments, custom fields, hierarchy, histories, links between tasks, and access settings do not migrate. Keep the original until you verify the results.</p>
 <h2>Leaving Dayguild</h2>
 <p>Open Export on a view. Choose the CSV of visible columns, JSON records or a product-specific file. The last option includes supported task fields even if a column is hidden in the view. Field permissions still apply. Files are downloaded locally. Import them into the other service yourself where supported. Some products require a spreadsheet or script. There is no live synchronization.</p></article>""")
+    page('/privacy/','Privacy policy','How Dayguild handles account, project and agent data, and how to exercise your rights.',PRIVACY,'legal')
+    page('/terms/','Terms of service','The rules for using Dayguild’s hosted public beta, working with agents and managing your account.',TERMS,'legal')
+    page('/imprint/','Imprint','Who operates Dayguild, how to reach us and where to find our company registration.',IMPRINT,'legal')
     return urls

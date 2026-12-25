@@ -71,9 +71,9 @@ def render(url,title,desc,hero,body,name=None,manual=None):
     scripts='<script src="/compare.js?v=5" defer></script>'
     if manual:
         mode='manual'
-        css='manual.css?v=1'
+        css='manual.css?v=2'
         nav=header.replace('href="/docs/"','href="/docs/" aria-current="page"') if url.startswith('/docs/') else header
-        scripts='<script src="/manual.js?v=1" defer></script>'
+        scripts='<script src="/manual.js?v=2" defer></script>'
     dest=PUBLIC/url.strip('/')
     dest.mkdir(parents=True,exist_ok=True)
     (dest/'index.html').write_text(f'''<!doctype html>
@@ -91,7 +91,7 @@ def render(url,title,desc,hero,body,name=None,manual=None):
 <meta property="og:type" content="website">
 <meta name="theme-color" content="#fff0ce">
 <link rel="icon" href="/assets/dayguild-mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/site.css?v=8">
+<link rel="stylesheet" href="/site.css?v=9">
 <link rel="stylesheet" href="/{css}">
 <script type="application/ld+json">{json.dumps(ld).replace('<','&lt;')}</script>
 <script src="/site.js?v=5" defer></script>{scripts}
@@ -287,6 +287,7 @@ def downloads():
 <p class="fine">Connect 2 includes Studio and Codex CLI 0.179.0. Windows and macOS builds are unsigned previews. Keep your system protections enabled. You can download before signing in.</p>
 <details><summary>Which version should I choose?</summary><p>On Windows, open Settings → System → About → System type. Choose x64 for Intel or AMD, or ARM64 for an ARM processor. On a Mac, check About This Mac for an Apple chip. Linux requires x86-64.</p></details>
 </section>
+<div class="install-help"><a href="/docs/install/">Installation guides</a><a href="/docs/configure/">Configure Connect</a><a href="/docs/uninstall/">Uninstall Connect</a><a href="/docs/troubleshooting/">Troubleshooting</a></div>
 <section id="cli"><h2>Install from the terminal</h2><p>Copy your command into a regular terminal on your computer. Each installer verifies the package’s SHA-256 checksum and installs for your account. Run <code>dayguild</code> to pair when you’re ready.</p>
 {cli}
 <p class="fine">Windows adds the command to your user PATH. The Bash installer uses <code>~/.local/bin</code> and prints the full command if needed. If a security policy blocks a script, review it with your administrator.</p>

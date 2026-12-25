@@ -108,13 +108,16 @@ def build(target):
                 windows_script(folder/(action.title()+" start at login.cmd"), "autostart "+action)
                 continue
             script(folder/(action.title()+" start at login"+(".command" if mac else ".sh")), "exec "+runner+" autostart "+action)
+        docs_url = ("https://dayguild.com" if origin == "https://app.dayguild.com" else "https://dayguild.dev.teraniq.com") + "/docs/"
         (folder/"Read me.txt").write_text(
             f"Dayguild Connect for {origin}\n\nExtract the whole archive into a private, permanent folder. "
             + ("If upgrading from the previous domain, quit the old worker and link this device again. Your previous profile stays separate. " if origin == "https://app.dayguild.com" else "")
             + ("In Windows Explorer choose Extract All, then open Dayguild Connect.exe from the extracted folder. Keep the engine folder beside it. This preview is unsigned. Keep Windows security checks enabled. Use only a computer you control." if windows else
                "Open Dayguild Connect.app in Finder. This preview is not Developer ID signed or notarized. Do not bypass macOS security controls." if mac else
                "Open Start Dayguild Connect in a graphical session with xdg-open and Zenity, or run ./dayguild-worker --headless from a terminal.")
-            + "\n\nSign in to your own Dayguild workspace. Compare the eight digits and approve only your own device. Follow the separate OpenAI device login in Dayguild. Your Codex session and worker credential stay in your private home folder. Keep the computer awake for assignments.\n\nOpen Dayguild Studio in a terminal to manage local Codex sessions, permissions, extensions, projects and advanced features. Studio uses another private profile. Run login once there.\n\nAutomatic startup is optional. Open Enable start at login or Disable start at login to change it. To revoke access, disconnect then unpair in Dayguild. To stop the current app, quit dayguild-worker using the system process manager.\n")
+            + "\n\nSign in to your own Dayguild workspace. Compare the eight digits and approve only your own device. Follow the separate OpenAI device login in Dayguild. Your Codex session and worker credential stay in your private home folder. Keep the computer awake for assignments.\n\nOpen Dayguild Studio in a terminal to manage local Codex sessions, permissions, extensions, projects and advanced features. Studio uses another private profile. Run login once there.\n\nAutomatic startup is optional. Open Enable start at login or Disable start at login to change it. To revoke access, disconnect then unpair in Dayguild. Stop any foreground copies separately.\n"
+            + f"\nInstallation guide  {docs_url}install/\nSystem settings  {docs_url}configure/\nTroubleshooting  {docs_url}troubleshooting/\n"
+            + f"\nBefore removing Connect, disable start at login. Keep your private profile if you intend to reinstall.\nUninstall instructions  {docs_url}uninstall/\n")
         output = tmp/name
         if mac or windows:
             with zipfile.ZipFile(output,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=1) as z:

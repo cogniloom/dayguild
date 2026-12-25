@@ -112,7 +112,7 @@ export function ssoEntry(root:HTMLElement) {
         <h2>Welcome to Dayguild</h2><p class="login-subtitle">${connectPending()?'Sign in to compare your Dayguild Connect code. If you did not open the app, close this page.':'Sign in to your Dayguild account or create one to get started.'}</p>
         <div class="login-form"><a class="btn primary" href="/guild/login?mode=login">Sign in ${icon('arrow')}</a>
         <a class="btn" href="/guild/login?mode=signup">Sign up</a></div>
-        </div><small class="login-privacy"><a href="/site">Explore Dayguild ↗</a> · <a href="https://dayguild.com/docs/">Docs</a></small></section></main>`;
+        </div><small class="login-privacy"><a href="/site">Explore Dayguild ↗</a> · <a href="https://dayguild.com/docs/">Docs</a> · <a href="https://dayguild.com/privacy/">Privacy</a> · <a href="https://dayguild.com/terms/">Terms</a> · <a href="https://dayguild.com/imprint/">Imprint</a></small></section></main>`;
 }
 
 const link = (label:string, href:string) => `<a class="btn" href="${esc(href)}">${esc(label)}</a>`;
