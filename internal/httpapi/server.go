@@ -312,6 +312,16 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			if e != nil {
 				problem(w, e)
 			} else {
+				if observer, ok := w.(interface{ ObserveBaseID(string) }); ok {
+					switch result := v.(type) {
+					case *core.Record:
+						observer.ObserveBaseID(result.BaseID)
+					case *core.Base:
+						if result.Kind == "project" {
+							observer.ObserveBaseID(result.ID)
+						}
+					}
+				}
 				write(w, 200, v)
 			}
 			return

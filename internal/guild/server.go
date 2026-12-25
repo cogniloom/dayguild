@@ -55,6 +55,7 @@ type limit struct {
 	used int
 }
 type Server struct {
+	insights *insights
 	wake     wakeHub
 	waits    chan struct{}
 	links    linkStore
@@ -118,6 +119,16 @@ func New(c Config) (*Server, error) {
 			"CREATE INDEX IF NOT EXISTS member_lookup ON members(account)",
 			"CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY,guild TEXT REFERENCES guilds(id), email TEXT NOT NULL, expires INTEGER NOT NULL, UNIQUE(guild,email))",
 			"CREATE TABLE IF NOT EXISTS hosting (guild TEXT,account TEXT,token TEXT, checked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(guild,account))",
+			`CREATE TABLE IF NOT EXISTS ideas (
+                id TEXT PRIMARY KEY, product TEXT NOT NULL CHECK(product IN ('dayguild','rembero')),
+                author TEXT NOT NULL REFERENCES accounts(id), title TEXT NOT NULL, detail TEXT NOT NULL,
+                created INTEGER NOT NULL, UNIQUE(product,title COLLATE NOCASE))`,
+			"CREATE INDEX IF NOT EXISTS idea_author ON ideas(author,created)",
+			"CREATE INDEX IF NOT EXISTS idea_product ON ideas(product,created)",
+			`CREATE TABLE IF NOT EXISTS idea_votes (
+                idea TEXT NOT NULL REFERENCES ideas(id) ON DELETE CASCADE,
+                voter TEXT NOT NULL REFERENCES accounts(id), PRIMARY KEY(idea,voter))`,
+			"CREATE INDEX IF NOT EXISTS idea_voter ON idea_votes(voter,idea)",
 		} {
 			if e := tx.Exec(q); e != nil {
 				return e
@@ -137,6 +148,12 @@ func New(c Config) (*Server, error) {
 		return nil, e
 	}
 	s.static = static.Handler()
+	if path := os.Getenv("DAYGUILD_INSIGHTS_SOCKET"); path != "" {
+		if e := s.startInsights(path); e != nil {
+			s.Close()
+			return nil, e
+		}
+	}
 	s.auth = &OAuth{Origin: c.Origin, Accounts: c.Accounts, Ledger: c.Ledger, Connected: func(sub string) error {
 		return s.exec("INSERT INTO memory_choice(account,choice) SELECT id,'connected' FROM accounts WHERE sub=? ON CONFLICT(account) DO UPDATE SET choice='connected'", sub)
 	}, Client: c.Client, Login: s.login, Current: s.current}
@@ -158,6 +175,10 @@ func New(c Config) (*Server, error) {
 }
 func (s *Server) Close() {
 	s.cancel()
+	if s.insights != nil {
+		s.insights.http.Close()
+		s.insights.wg.Wait()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, i := range s.open {
@@ -505,6 +526,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.static.ServeHTTP(w, r)
 		return
 	}
+	var event *usageEvent
+	if s.insights != nil {
+		if action := usageAction(path); action != "" {
+			event = &usageEvent{ResponseWriter: w, usage: usage{action: action, status: 200}}
+			w = event
+			defer s.recordUsage(event, time.Now())
+		}
+	}
 	if path == "/guild/login" || path == "/guild/join" || path == "/guild/callback" {
 		if !s.limit("login/"+host, 30) {
 			fail(w, busy())
@@ -560,6 +589,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, e)
 			return
 		}
+		if event != nil {
+			event.user = p.ID
+			event.guild = i.svc.TenantID
+		}
 		if !s.limit("bearer/"+parts[1]+"/"+p.ID, 90) {
 			fail(w, busy())
 			return
@@ -571,12 +604,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, unauthorized())
 		return
 	}
+	if board, ok := strings.CutPrefix(path, "/guild/ideas/"); ok {
+		s.ideas(w, r, board)
+		return
+	}
 	i, p, b, release, e := s.browser(r)
 	if e != nil {
 		fail(w, e)
 		return
 	}
 	defer release()
+	if event != nil {
+		event.user = p.ID
+		event.guild = i.svc.TenantID
+	}
 	if !s.limit("account/"+p.ID, 180) {
 		fail(w, busy())
 		return

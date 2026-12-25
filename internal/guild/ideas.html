@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Name}} feature requests · Dayguild</title>
+<link rel="icon" href="/assets/dayguild-mark.svg">
+<link rel="stylesheet" href="/ideas.css">
+</head>
+<body class="{{.Product}}">
+<header><div class="wrap">
+<a class="brand" href="/"><img src="/assets/dayguild-mark.svg" width="36" height="36" alt="">Dayguild</a>
+<nav aria-label="Feature boards"><a href="/guild/ideas/dayguild" {{if eq .Product "dayguild"}}aria-current="page"{{end}}>Dayguild</a><a href="/guild/ideas/rembero" {{if eq .Product "rembero"}}aria-current="page"{{end}}>Rembero</a></nav>
+<a href="/" class="home">Workspace ↗</a>
+</div></header>
+<main class="wrap">
+<h1>{{.Name}} feature requests</h1>
+<p class="intro">What would make {{.Name}} more useful to you? Suggest a change or vote for an idea.</p>
+{{if .CSRF}}
+<details class="composer" id="suggest" {{if .Message}}open{{end}}>
+<summary>Suggest a feature</summary>
+<form method="post" action="{{.Path}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="create">
+{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
+<label>Feature title<input name="title" value="{{.Title}}" required minlength="5" maxlength="100" placeholder="What should change?"></label>
+<label>What problem would this solve?<textarea name="detail" rows="4" required minlength="15" maxlength="1200" placeholder="Describe what you do today and what you want to do instead.">{{.Detail}}</textarea></label>
+<p>Keep names, private tasks, notes and credentials out of your post. Other members see the text and total votes. Your account details and individual votes stay private. Your first vote is included.</p>
+<label class="consent"><input type="checkbox" name="share" value="yes" required>Share this suggestion with all Dayguild accounts, across Guilds.</label>
+<button class="primary">Post to {{.Name}}</button>
+</form>
+</details>
+<div class="tools">
+<nav aria-label="Filter">
+<a href="{{.Path}}?filter=top&amp;q={{.Query}}" {{if eq .Filter "top"}}aria-current="page"{{end}}>Top</a>
+<a href="{{.Path}}?filter=new&amp;q={{.Query}}" {{if eq .Filter "new"}}aria-current="page"{{end}}>Newest</a>
+<a href="{{.Path}}?filter=voted&amp;q={{.Query}}" {{if eq .Filter "voted"}}aria-current="page"{{end}}>My votes</a>
+<a href="{{.Path}}?filter=mine&amp;q={{.Query}}" {{if eq .Filter "mine"}}aria-current="page"{{end}}>My ideas</a>
+</nav>
+<form method="get" role="search" action="{{.Path}}">
+<input type="hidden" name="filter" value="{{.Filter}}">
+<input type="search" name="q" value="{{.Query}}" maxlength="90" placeholder="Find an existing idea" aria-label="Find an existing idea"><button>Search</button>
+</form></div>
+<section aria-label="Suggestions">
+{{range .Items}}
+<article id="idea-{{.id}}">
+<form method="post" action="{{$.Path}}">
+<input type="hidden" name="id" value="{{.id}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="back" value="{{$.Back}}">
+<button class="vote" name="action" value="{{if .voted}}unvote{{else}}vote{{end}}" aria-pressed="{{if .voted}}true{{else}}false{{end}}" aria-label="{{if .voted}}Remove vote for{{else}}Vote for{{end}} {{.title}}">
+<svg viewBox="0 0 16 10" width="15" height="10" aria-hidden="true"><path d="M2 8L8 2L14 8" stroke="currentColor" fill="none" stroke-width="2"/></svg>
+<strong>{{.votes}}</strong>{{if .voted}}Voted{{else}}Vote{{end}}</button>
+</form>
+<div><h2>{{.title}}</h2><p class="detail">{{.detail}}</p>
+<div class="meta"><time>{{.posted}}</time>
+{{if .own}}<span>Your idea</span><details><summary>Withdraw</summary>
+<form method="post" action="{{$.Path}}"><input type="hidden" name="id" value="{{.id}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><p>Remove your suggestion and its votes from the board?</p><button name="action" value="withdraw">Withdraw permanently</button></form></details>
+{{else}}<a href="mailto:hello@teraniq.com?subject=Review%20{{$.Name}}%20suggestion%20{{.id}}">Report</a>{{end}}
+</div></div></article>
+{{else}}
+<div class="empty">{{if or .Query .Previous (eq .Filter "voted") (eq .Filter "mine")}}<h2>No matching ideas</h2><a href="{{.Path}}">Show all suggestions</a>{{else}}<h2>What would you add to {{.Name}}?</h2><p>Be the first to suggest a feature. Include a specific example so other people can decide whether to vote for it.</p>{{end}}</div>
+{{end}}
+</section>
+<nav class="pages" aria-label="More suggestions">{{if .Previous}}<a href="{{.Previous}}">← Previous</a>{{end}}{{if .Next}}<a href="{{.Next}}">Next →</a>{{end}}</nav>
+{{else}}
+<section class="signin">
+<h2>Join the discussion with Dayguild</h2>
+<p>One account lets you browse both boards, publish suggestions and vote once on each idea. You can remove a vote or withdraw your own suggestion at any time.</p>
+<a class="primary" href="/guild/login?mode=login&amp;ideas={{.Product}}">Sign in with Dayguild</a>
+<a href="/guild/login?mode=signup&amp;ideas={{.Product}}">Create a Dayguild account</a>
+</section>
+{{end}}
+<footer>Both boards use Dayguild accounts. Suggestions are shared across Guilds. No tasks or Rembero notes are shared automatically.</footer>
+</main></body></html>

@@ -43,6 +43,7 @@ type OAuth struct {
 type oauthRecord struct {
 	until                     time.Time
 	browser, verifier, invite string
+	ideaBoard                 string
 	// Set only for the reverse handoff, including a nested sign-in.
 	challenge, returnState string
 	identity               Identity
@@ -208,11 +209,13 @@ func (o *OAuth) Serve(w http.ResponseWriter, r *http.Request) bool {
 	switch r.URL.Path {
 	case "/guild/login":
 		mode := q.Get("mode")
-		if !oauthParams(q, "mode") || (mode != "login" && mode != "signup") {
+		board := q.Get("ideas")
+		valid := oauthParams(q, "mode") || (oauthParams(q, "mode", "ideas") && ideaProducts[board] != "")
+		if !valid || (mode != "login" && mode != "signup") {
 			oauthFail(w, 400)
 			break
 		}
-		o.begin(w, r, mode, oauthRecord{})
+		o.begin(w, r, mode, oauthRecord{ideaBoard: board})
 	case "/guild/join":
 		if !oauthParams(q, "token") || !oauthInvite.MatchString(q.Get("token")) {
 			oauthFail(w, 400)
@@ -312,6 +315,10 @@ func (o *OAuth) callback(w http.ResponseWriter, r *http.Request, q url.Values) {
 	}
 	if rec.challenge != "" {
 		o.approvalPage(w, oauthRecord{challenge: rec.challenge, returnState: rec.returnState})
+		return
+	}
+	if ideaProducts[rec.ideaBoard] != "" {
+		http.Redirect(w, r, "/guild/ideas/"+rec.ideaBoard, http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)

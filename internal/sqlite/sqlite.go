@@ -36,6 +36,17 @@ func Open(path string) (*DB, error) {
 // OpenKey refuses a non-SQLCipher library before the first database page
 // is accessed. Only legacy callers may open an unkeyed database.
 func OpenKey(path string, key []byte) (*DB, error) {
+	return openKey(path, key, false)
+}
+
+// OpenKeyReadOnly opens an existing encrypted database without migrating it.
+func OpenKeyReadOnly(path string, key []byte) (*DB, error) {
+	if key == nil {
+		return nil, errors.New("missing database key")
+	}
+	return openKey(path, key, true)
+}
+func openKey(path string, key []byte, readOnly bool) (*DB, error) {
 	if key != nil && len(key) != 32 {
 		return nil, errors.New("expected a 256-bit database key")
 	}
@@ -45,7 +56,11 @@ func OpenKey(path string, key []byte) (*DB, error) {
 	p := C.CString(path)
 	defer C.free(unsafe.Pointer(p))
 	d := &DB{}
-	if C.sqlite3_open_v2(p, &d.ptr, C.SQLITE_OPEN_READWRITE|C.SQLITE_OPEN_CREATE|C.SQLITE_OPEN_FULLMUTEX, nil) != C.SQLITE_OK {
+	flags := C.int(C.SQLITE_OPEN_READWRITE | C.SQLITE_OPEN_CREATE)
+	if readOnly {
+		flags = C.SQLITE_OPEN_READONLY
+	}
+	if C.sqlite3_open_v2(p, &d.ptr, flags|C.SQLITE_OPEN_FULLMUTEX, nil) != C.SQLITE_OK {
 		err := fmt.Errorf("open SQLite: %s", C.GoString(C.sqlite3_errmsg(d.ptr)))
 		C.sqlite3_close_v2(d.ptr)
 		return nil, err
@@ -63,6 +78,9 @@ func OpenKey(path string, key []byte) (*DB, error) {
 				return errors.New("could not open encrypted database")
 			}
 			d.protected = true
+		}
+		if readOnly {
+			return c.Exec("PRAGMA trusted_schema=OFF")
 		}
 		for _, q := range []string{"PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA foreign_keys=ON", "PRAGMA trusted_schema=OFF"} {
 			if _, e := c.Query(q); e != nil {
