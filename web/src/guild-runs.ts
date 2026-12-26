@@ -26,6 +26,14 @@ export function liveControls(job:Run){
     if(job.state!=='running')return '';
     if(job.pending)return `<p role="status">${job.pending==='answer'?'Answer':'Guidance'} queued. Waiting for the runner…</p>`;
     const q=job.question;
+    const one=q?.questions.length===1?q.questions[0]:undefined;
+    if(q&&one?.options?.length)return `<form class="g-question" data-op="answer" data-id="${esc(job.id)}" data-turn="${esc(job.turnRef)}" data-request="${esc(q.requestId)}">
+        <fieldset><legend>${esc(one.header)}</legend><h2>${esc(one.question)}</h2>
+        <div class="dg-options">${one.options.map(opt=>`<button type="submit" class="dg-choice" name="choice0" value="${esc(opt.label)}">
+            <span><strong>${esc(opt.label)}</strong>${opt.description?`<small>${esc(opt.description)}</small>`:''}</span>${icon('arrow')}</button>`).join('')}</div>
+        <small>Choose once to send your answer to the runner and model.</small>
+        <details><summary>Write a different answer or add a note</summary><label class="field">Your answer<textarea rows="2" name="answer0"></textarea></label>
+        <button class="btn primary" type="submit">Send answer</button></details></fieldset></form>`;
     if(q?.questions.length)return `<form class="g-question" data-op="answer" data-id="${esc(job.id)}" data-turn="${esc(job.turnRef)}" data-request="${esc(q.requestId)}">
         <h3>Waiting for your input</h3><small>Your answers go to the runner and model. Keep passwords and private keys out of replies.</small>
         ${q.questions.map((item,i)=>`<fieldset><legend>${esc(item.header)}</legend><p>${esc(item.question)}</p>
@@ -49,16 +57,18 @@ export function livePayload(job:Run|undefined,kind:string,data:FormData,requestI
     }
     const q=job.question;
     if(kind!=='answer'||!q||q.requestId!==requestId)throw new Error('The question changed. Review the current request.');
+    let customDecision=false;
     const answers=Object.fromEntries(q.questions.map((item,i)=>{
         const custom=String(data.get('answer'+i)||'').trim();
         const choice=String(data.get('choice'+i)||'');
         if(!custom&&!choice)throw new Error('Answer each question before sending.');
         if(item.options?.length&&!item.isOther&&!item.options.some(o=>o.label===(custom||choice)))
-            throw new Error('Choose a listed answer.');
+            if(custom&&q.questions.length===1)customDecision=true;
+            else throw new Error('Choose a listed answer.');
         if(new TextEncoder().encode(custom||choice).length>2048)throw new Error('Shorten each answer to 2,048 bytes or fewer.');
         return [item.id,[custom||choice]];
     }));
-    return {id:job.id,...(turnRef?{turnRef}:{}),kind,requestId,answers};
+    return {id:job.id,...(turnRef?{turnRef}:{}),kind:customDecision?'decision':kind,requestId,answers};
 }
 
 function management(g:Guild){
@@ -181,4 +191,17 @@ export function patchLive(root:HTMLElement,html:string){
         }
     }
     merge(root,template.content);
+}
+
+export function runLabel(job:Run) {
+    if(job.state==='running'&&job.question&&!job.pending)return 'Waiting for you';
+    if(job.state==='running'&&job.question&&job.pending)return 'Delivering your reply';
+    if(job.state==='running'&&job.working===false&&(job.kind==='task'||job.kind==='chat'))return 'Waiting for runner confirmation';
+    if(job.waitingForBackground)return 'Waiting for connection';
+    if(job.state==='handed_off'&&job.handoffName)return 'Handed off to '+job.handoffName;
+    if(job.state==='queued'&&job.queuePosition)return 'Queued · #'+job.queuePosition;
+    const labels:Record<string,string>={queued:'Queued',running:'Running',review:'Ready for review',blocked:'Blocked',
+        done:'Done',handed_off:'Handed off',failed:'Failed',
+        uncertain:'Outcome unknown',cancelled:'Cancelled',answered:'Answered',declined:'Hire declined'};
+    return labels[job.state]||job.state;
 }

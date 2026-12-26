@@ -20,6 +20,17 @@ import (
 // Chromium installed. DAYGUILD_SCREENSHOTS optionally preserves the captures.
 // Every viewport gets its own loopback server and disposable data directory.
 func TestBrowserConnect(t *testing.T) {
+	runBrowserFixture(t, "connect")
+}
+
+func TestBrowserDecisions(t *testing.T) { runBrowserFixture(t, "decisions") }
+
+func TestBrowserDecisionInbox(t *testing.T) { runBrowserFixture(t, "decision-inbox") }
+
+func TestBrowserSpecialistHiring(t *testing.T) { runBrowserFixture(t, "specialist-hiring") }
+
+func runBrowserFixture(t *testing.T, flow string) {
+	t.Helper()
 	module := os.Getenv("DAYGUILD_PLAYWRIGHT")
 	if module == "" {
 		t.Skip("opt in with DAYGUILD_PLAYWRIGHT")
@@ -72,7 +83,7 @@ func TestBrowserConnect(t *testing.T) {
 			defer listener.Close()
 			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, "node", "-e", browserConnectScript, module, origin, viewport, screenshots)
+			cmd := exec.CommandContext(ctx, "node", "-e", browserScript, module, origin, viewport, screenshots, flow)
 			out, e := cmd.CombinedOutput()
 			t.Logf("%s", out)
 			if e != nil {
@@ -82,8 +93,8 @@ func TestBrowserConnect(t *testing.T) {
 	}
 }
 
-const browserConnectScript = `
-const [mod,base,viewport,shots]=process.argv.slice(1)
+const browserScript = `
+const [mod,base,viewport,shots,flow]=process.argv.slice(1)
 const {chromium,request}=require(mod)
 const assert=require('node:assert/strict')
 const mobile=viewport==='mobile'
@@ -121,7 +132,367 @@ const mobile=viewport==='mobile'
    assert.equal(response.status(),200,path+' returned '+response.status())
    return response.json()
  }
+ const connectStudio=async()=>{
+   // Set up through the normal authenticated APIs. TestBrowserConnect exercises
+   // the individual pairing and setup screens.
+   const link=await post('link/start',{})
+   await page.locator('[data-nav=dawn]').first().waitFor({state:'attached'})
+   await page.evaluate(async id=>{
+     const {request}=await import('/assets/api.js')
+     await request('/guild/link/approve','POST',{id,consent:true})
+     for(const [step,answer] of ['Studio','Plan a product launch','Team brief','Atlas','Leo, Iris, Mira','Pilot plan','confirm'].entries()){
+       await request('/guild/setup','POST',{step,answer})
+     }
+     await request('/guild/memory-skip','POST',{})
+   },link.id)
+   const {token}=await post('link/poll',{id:link.id},link.secret)
+   const state=()=>page.evaluate(()=>fetch('/guild/me').then(r=>r.json()))
+   const claim=()=>post('worker/claim',{mode:'byos'},token)
+   const login=await claim()
+   assert.equal(login.kind,'login')
+   await post('worker/event',{id:login.id,lease:login.lease,type:'status',connected:true},token)
+   await page.evaluate(async()=>{await (await import('/assets/api.js')).request('/guild/config','POST',{background:true})})
+   const finish=({id,lease},outcome,text)=>post('worker/event',{id,lease,type:'result',outcome,text},token)
+   return {token,state,claim,finish}
+ }
+ const specialistHiring=async()=>{
+   const {state,claim,finish}=await connectStudio()
+   const bootstrap=()=>page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
+   const command=(name,data)=>page.evaluate(async({name,data})=>(await import('/assets/api.js')).command(name,data),{name,data})
+   await page.reload()
+   await page.goto(base+'/#specialists')
+   const settings=page.locator('form[data-op=hiring]')
+   const enabled=settings.locator('[name=enabled]')
+   assert.equal(await enabled.isChecked(),false)
+   await enabled.check()
+   const saved=page.waitForResponse(r=>r.url()===base+'/guild/hiring'&&r.request().method()==='POST')
+   await settings.getByRole('button',{name:'Save hiring settings'}).click()
+   assert.equal((await saved).status(),200)
+   await page.reload()
+   assert.equal(await enabled.isChecked(),true)
+   await settings.scrollIntoViewIfNeeded()
+   await snapshot('hiring-settings')
+
+   const before=await bootstrap()
+   const baseId=before.bases.find(b=>b.name==='Atlas').id
+   const record=await command('records.save',{baseId,title:'Audit keyboard navigation',kind:'task',status:'backlog',priority:'normal',assignees:['dawn']})
+   const dawn=await claim()
+   assert.equal(JSON.parse(dawn.prompt).agent,'Dawn')
+   const proposeSpecialist={name:'Nia',role:'Accessibility auditor',reason:'The current team lacks an accessibility auditor.'}
+   await finish(dawn,'block',JSON.stringify({proposeSpecialist}))
+   await page.goto(base+'/#decisions')
+   const panel=page.locator('.di-content')
+   const proposal=panel.locator('.di-hire')
+   await proposal.waitFor()
+   assert.match(await proposal.innerText(),/Nia/)
+   assert.match(await proposal.innerText(),/Accessibility auditor/)
+   assert.ok((await panel.innerText()).includes(proposeSpecialist.reason))
+   assert.equal(await panel.locator('textarea').count(),0)
+   assert.ok(await panel.locator('[data-hire=decline]').isVisible())
+   // Enabling proposals does not create an agent or transfer the work.
+   const resourceIds=boot=>boot.resources.map(r=>r.id).sort()
+   assert.deepEqual(resourceIds(await bootstrap()),resourceIds(before))
+   const readTask=async()=>(await command('records.get',{id:record.id})).record
+   const pending=await readTask()
+   assert.deepEqual(pending.assignees,['dawn'])
+   assert.equal(pending.version,record.version)
+   await snapshot('hiring-proposal')
+
+   await panel.getByRole('button',{name:'Approve & assign'}).click()
+   await panel.getByText('Approved and assigned',{exact:false}).first().waitFor()
+   await snapshot('hiring-approved')
+   const after=await bootstrap()
+   const added=after.resources.filter(r=>!before.resources.some(old=>old.id===r.id))
+   assert.equal(added.length,1)
+   const [agent]=added
+   assert.equal(agent.kind,'agent')
+   assert.equal(agent.name,proposeSpecialist.name)
+   assert.equal(agent.role,proposeSpecialist.role)
+   assert.deepEqual((await readTask()).assignees,[agent.id])
+   const next=await claim()
+   assert.equal(next.kind,'task')
+   const prompt=JSON.parse(next.prompt)
+   assert.equal(prompt.agent,agent.name)
+   assert.equal(prompt.role,agent.role)
+   assert.equal(prompt.task.key,record.key)
+   const jobs=(await state()).jobs.filter(j=>j.agentId===agent.id&&j.recordId===record.id)
+   assert.deepEqual(jobs.map(j=>j.id),[next.id])
+   await finish(next,'complete','Keyboard navigation audit is ready for review.')
+   assert.deepEqual(errors,[])
+ }
+ const decisionInbox=async()=>{
+   const {token,state,claim,finish}=await connectStudio()
+   const cards=[
+     ['Leo','Plan support coverage','Two people are available to help pilot users.','How should we handle support?','Use a shared inbox','Set up office hours'],
+     ['Iris','Write the welcome email','Invitations are ready for a final edit.','Which tone fits the welcome email?','Warm and personal','Short and direct'],
+     ['Mira','Design onboarding','New members need a quick introduction to Atlas.','What should new members see first?','A guided tour','A sample project'],
+     ['Dawn','Schedule the pilot','The build is ready and 24 people have signed up. The full support team is available from Monday.','When should we launch the pilot?',
+       'Launch this Friday — Collect feedback over the weekend.',
+       'Wait until Monday — Have the whole team on hand.',
+       'Start with a small group — Invite five people first.']
+   ]
+   // Each question originates from an actual assignment and a blocked worker turn.
+   const boot=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
+   const baseId=boot.bases.find(b=>b.name==='Atlas').id
+   for(const [name,title,context,question,...choices] of cards){
+     const agent=boot.resources.find(r=>r.name===name)
+     await page.evaluate(async data=>(await import('/assets/api.js')).command('records.save',data),
+       {baseId,title,kind:'task',status:'backlog',priority:'normal',assignees:[agent.id]})
+     const task=await claim()
+     assert.equal(JSON.parse(task.prompt).agent,name)
+     await finish(task,'block',['Tried: '+context,'Only you: Your sign-off is required by the pilot agreement.','Question: '+question,...choices.map((s,i)=>'ABC'[i]+'. '+s)].join('\n'))
+   }
+   await page.reload()
+   const nav=page.locator((mobile?'.global-tools':'.sidebar')+' [data-nav=decisions]')
+   await nav.locator('[data-decision-count],[data-decision-mobile]').filter({hasText:/^4$/}).waitFor()
+   await nav.click()
+   const inbox=page.locator('.di')
+   const panel=inbox.locator('.di-content')
+   const rows=inbox.locator('[data-item]')
+   const note=panel.getByRole('textbox',{name:'Note or custom reply'})
+   const pilot=cards[3][3]
+   await panel.getByRole('heading',{name:pilot}).waitFor()
+   assert.equal(await rows.count(),4)
+   assert.equal(await panel.locator('.di-context').innerText(),'Tried: '+cards[3][2]+' Only you: Your sign-off is required by the pilot agreement.')
+   assert.equal(await panel.locator('[data-choice]').count(),3)
+   await snapshot('decision-inbox')
+   const showList=async()=>{if(mobile)await panel.locator('[data-list]').click()}
+   await showList()
+   if(mobile)await snapshot('decision-list')
+   const search=inbox.getByRole('searchbox',{includeHidden:true})
+   await search.fill('Mira')
+   assert.equal(await rows.count(),1)
+   // Exclude Iris, which is between Mira and Leo in the unfiltered queue.
+   await search.fill('should')
+   assert.equal(await rows.count(),3)
+   await rows.filter({hasText:pilot}).click()
+   const hours='What time should office hours start?'
+   const submit=async(button,agent,expected,nextTitle,followupQuestion=false)=>{
+     const title=await panel.getByRole('heading').textContent()
+     const sent=page.waitForResponse(r=>r.url()===base+'/guild/decision'&&r.request().method()==='POST')
+     await button.click()
+     const response=await sent
+     assert.equal(response.status(),200)
+     assert.equal(response.request().postDataJSON().answer,expected)
+     const followup=await claim()
+     assert.equal(followup.id,(await response.json()).jobId)
+     const prompt=JSON.parse(followup.prompt)
+     assert.equal(prompt.agent,agent)
+     assert.equal(prompt.recordedDecisionsNewestFirst[0].answer,expected)
+     if(followupQuestion)await finish(followup,'block','Tried: We have two available shifts.\nOnly you: Your availability is private.\nQuestion: '+hours+'\nA. Noon\nB. Evening')
+     else await finish(followup,'complete','The plan has been updated.')
+     if(nextTitle){
+       await panel.getByRole('heading',{name:nextTitle,exact:true}).waitFor()
+       assert.equal(await inbox.locator('[data-tab=pending]').getAttribute('aria-pressed'),'true')
+       assert.equal(await rows.filter({hasText:nextTitle}).getAttribute('aria-current'),'true')
+       assert.equal(await note.inputValue(),'')
+       assert.equal(await panel.locator('.di-reply').count(),0)
+       return
+     }
+     await panel.locator('.di-reply p').waitFor()
+     assert.equal(await panel.locator('.di-reply p').textContent(),expected)
+     assert.equal(await panel.getByRole('heading').textContent(),title)
+     assert.equal(await panel.locator('form,[data-choice],[data-move]').count(),0)
+     assert.equal(await inbox.locator('[aria-current=true]').count(),0)
+   }
+   const extra='Please include a short feedback form.'
+   await note.fill(extra)
+   await panel.locator('[data-move="1"]').click()
+   assert.equal(await note.inputValue(),'')
+   await panel.locator('[data-move="-1"]').click()
+   assert.equal(await note.inputValue(),extra)
+   const answer=cards[3][5]+'\n\n'+extra
+   await submit(panel.getByRole('button',{name:/Wait until Monday/}),'Dawn',answer,cards[2][3])
+   // A stray second click on the newly rendered choice must never send it.
+   await panel.locator('[data-choice]').first().dispatchEvent('click',{detail:2})
+   await page.evaluate(()=>window.dispatchEvent(new Event('guild-refresh-activity')))
+   assert.equal((await state()).decisions.length,3)
+   assert.equal(await rows.count(),2)
+   assert.equal(await search.inputValue(),'should')
+   await snapshot('decision-next')
+   const custom='Show a blank canvas with a link to the tour.'
+   await note.fill(custom)
+   await submit(panel.getByRole('button',{name:'Send custom reply'}),'Mira',custom,cards[0][3])
+   assert.equal(await rows.count(),1)
+   assert.equal(await search.inputValue(),'should')
+   const current=await state()
+   assert.equal(current.decisions.length,2)
+   assert.equal(current.answeredDecisions.length,2)
+   for(const d of current.answeredDecisions){
+     const record=await page.evaluate(async id=>(await import('/assets/api.js')).command('records.get',{id}),d.recordId)
+     assert.deepEqual(record.record.assignees,[d.agentId])
+     assert.equal(d.followupState,'review')
+   }
+   await page.reload()
+   await panel.getByRole('heading',{name:cards[1][3]}).waitFor()
+   await showList()
+   await inbox.locator('[data-tab=answered]').click()
+   assert.equal(await rows.count(),2)
+   await rows.filter({hasText:pilot}).click()
+   assert.equal(await panel.locator('.di-reply p').textContent(),answer)
+   assert.match(await panel.locator('.di-after').innerText(),/Ready for review/)
+   assert.equal(await panel.locator('[data-choice]').count(),0)
+   await snapshot('decision-history')
+   await showList()
+   await inbox.locator('[data-tab=pending]').click()
+   await rows.filter({hasText:cards[1][3]}).click()
+   await submit(panel.getByRole('button',{name:cards[1][4]}),'Iris',cards[1][4],cards[0][3])
+   await submit(panel.getByRole('button',{name:cards[0][5]}),'Leo',cards[0][5],null,true)
+   const afterReply=await state()
+   assert.equal(afterReply.decisionFollowups.length,1)
+   assert.equal(afterReply.decisions.length,0)
+   await page.evaluate(()=>window.dispatchEvent(new Event('guild-refresh-activity')))
+   await panel.locator('.di-after').filter({hasText:'Blocked'}).waitFor()
+   assert.equal(await panel.getByRole('heading').textContent(),cards[0][3])
+   assert.equal(await inbox.locator('[data-count]').textContent(),'0')
+   assert.equal(await nav.locator('[data-decision-count],[data-decision-mobile]').isVisible(),false)
+   assert.equal(await rows.count(),0)
+   await snapshot('decision-last-receipt')
+   await page.evaluate(async()=>{await (await import('/assets/api.js')).request('/guild/chat','POST',{text:'Help with the event plans'})})
+   const turn=await claim()
+   const ids={id:turn.id,lease:turn.lease,threadId:'fixture-thread',turnId:'fixture-turn'}
+   const progress=data=>post('worker/event',{...ids,type:'progress',interactive:true,...data},token)
+   await progress({question:{requestId:'event',questions:[
+     {id:'time',header:'Schedule',question:'When should we meet?',options:[{label:'Friday'},{label:'Saturday'}],isOther:true},
+     {id:'place',header:'Venue',question:'Where should we meet?'}]}})
+   await page.evaluate(()=>window.dispatchEvent(new Event('guild-refresh-activity')))
+   await rows.filter({hasText:'When should we meet?'}).waitFor({state:'attached'})
+   assert.equal(await panel.getByRole('heading').textContent(),cards[0][3])
+   assert.equal(await panel.locator('form').count(),0)
+   await showList()
+   await rows.filter({hasText:'When should we meet?'}).click()
+   await panel.getByRole('heading',{name:'When should we meet?'}).waitFor()
+   await panel.locator('.di-part').nth(1).getByText('Venue',{exact:true}).waitFor()
+   const sendAnswers=panel.getByRole('button',{name:'Send answers'})
+   await panel.getByRole('button',{name:'Friday'}).click()
+   await sendAnswers.click()
+   await panel.locator('[role=alert]').getByText(/Answer each/).waitFor()
+   await panel.locator('[data-note="0"]').fill('During lunch')
+   await panel.locator('[data-note="1"]').fill('The festival tent')
+   const sentLive=page.waitForResponse(r=>r.url()===base+'/guild/live')
+   await sendAnswers.click()
+   assert.equal((await sentLive).status(),200)
+   await panel.locator('.di-reply p').waitFor()
+   assert.match(await panel.locator('.di-reply p').textContent(),/During lunch\n2. The festival tent/)
+   const delivered=await post('worker/live',{id:turn.id,lease:turn.lease},token)
+   assert.equal(delivered.kind,'answer')
+   assert.deepEqual(delivered.answers,{time:['Friday\n\nDuring lunch'],place:['The festival tent']})
+   assert.equal((await state()).answeredDecisions[0].followupState,'awaiting_runner')
+   await progress({ack:delivered.id})
+   await finish(turn,'complete','Friday it is.')
+   await page.reload()
+   await inbox.locator('[data-tab=answered]').click()
+   await rows.filter({hasText:'When should we meet?'}).click()
+   assert.equal(await rows.count(),5)
+   assert.match(await panel.locator('.di-reply p').textContent(),/During lunch\n2. The festival tent/)
+   await snapshot('decision-live-reply')
+   const legacy=await page.evaluate(async baseId=>(await import('/assets/api.js')).command('records.save',{
+       baseId,kind:'decision',priority:'normal',status:'review',title:'Choose a format',
+       description:'Stay within the existing budget.\nA. A small meetup\nB. A video call'
+   }),baseId)
+   // The existing inbox should notice a new record without a page reload.
+   await showList()
+   await inbox.locator('[data-tab=pending]').click()
+   await rows.filter({hasText:'Choose a format'}).click()
+   await panel.getByRole('heading',{name:'Choose a format'}).waitFor()
+   await panel.getByText(/saved on the shared task/).waitFor()
+   await note.fill('Keep it short.')
+   await panel.getByRole('button',{name:'A video call'}).click()
+   await panel.locator('.di-reply p').waitFor()
+   assert.match(await panel.locator('.di-reply p').textContent(),/A video call\nKeep it short./)
+   const imported=await claim()
+   const prompt=JSON.parse(imported.prompt)
+   assert.equal(prompt.agent,'Dawn')
+   assert.equal(prompt.task.key,legacy.key)
+   assert.match(prompt.task.description,/A video call\nKeep it short./)
+   await finish(imported,'complete','Format chosen')
+   await showList()
+   await inbox.locator('[data-tab=answered]').click()
+   await rows.filter({hasText:'Choose a format'}).click()
+   assert.match(await panel.locator('.di-reply p').textContent(),/A video call\nKeep it short./)
+   await showList()
+   await inbox.locator('[data-tab=followups]').click()
+   assert.equal(await rows.count(),1)
+   assert.equal(await panel.locator('form').count(),0)
+   await rows.filter({hasText:hours}).click()
+   await panel.getByRole('heading',{name:hours}).waitFor()
+   await snapshot('decision-followup')
+   await page.goto(base+'/#decisions/'+afterReply.decisionFollowups[0].id)
+   await inbox.locator('[data-tab=followups][aria-pressed=true]').waitFor({state:'attached'})
+   await panel.getByRole('heading',{name:hours}).waitFor()
+   await page.goto(base+'/#decisions/stale')
+   await inbox.locator('[data-tab=pending][aria-pressed=true]').waitFor({state:'attached'})
+   assert.equal(await panel.locator('form').count(),0)
+   assert.equal(await rows.count(),0)
+   assert.deepEqual(errors,[])
+ }
  try{
+   if(flow!=='connect')await page.goto(base+'/guild/login')
+   if(flow==='specialist-hiring')return await specialistHiring()
+   if(flow==='decision-inbox')return await decisionInbox()
+   if(flow==='decisions'){
+     const {token}=await connectStudio()
+     const bootstrap=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
+     const project=bootstrap.bases.find(b=>b.kind==='project')
+     // A legacy decision is answered in place, through one atomic record write.
+     const decision=await page.evaluate(async baseId=>{
+        const {command}=await import('/assets/api.js')
+        await command('records.save',{baseId,kind:'decision',priority:'high',status:'review',
+          title:'Do you approve the proposed handoff?',description:'Verification remains open.\nA. Approve handoff to Dawn\nB. Keep in review'})
+        return command('records.save',{baseId,kind:'decision',priority:'high',status:'review',
+          title:'Allow a separate test site?',description:'Check the missing-name fix without changing the live site. Stop before any charge.\n\nA. Allow free test setup\nB. Wait\n\nReply with P-001 and A or B in this chat, or write your own answer here.'})
+     },project.id)
+     await page.reload()
+     const questions=page.getByRole('region',{name:'Questions for you'})
+     const wait=questions.getByRole('button',{name:'Wait',exact:true})
+     await wait.waitFor()
+     assert.equal(await questions.getByText('Do you approve the proposed handoff?').count(),0)
+     assert.ok((await wait.boundingBox()).y<page.viewportSize().height)
+     await snapshot('decision')
+     assert.doesNotMatch(await questions.innerText(),/this chat|A or B/)
+     const savedDecision=page.waitForResponse(r=>r.url().endsWith('/commands/requests.execute')&&r.request().postDataJSON().operation==='records.save')
+     await wait.click()
+     assert.equal((await savedDecision).status(),200)
+     const answered=await page.evaluate(async id=>{
+        const {command}=await import('/assets/api.js')
+        return command('records.get',{id})
+     },decision.id)
+     assert.equal(answered.record.version,decision.version+1)
+     assert.deepEqual(answered.record.assignees,['dawn'])
+     assert.equal(answered.comments.length,0)
+     assert.match(answered.record.description,/Decision recorded\nWait/)
+     assert.doesNotMatch(answered.record.description,/this chat|A or B/)
+     const state=await page.evaluate(()=>fetch('/guild/me').then(r=>r.json()))
+     assert.equal(state.jobs.filter(j=>j.recordId===decision.id&&j.agentId==='dawn').length,1)
+     const task=await post('worker/claim',{mode:'byos'},token)
+     assert.equal(task.kind,'task')
+     assert.match(task.prompt,/Decision recorded/)
+     assert.match(task.instructions,/request_user_input/)
+     await page.goto(base+'/#record/'+decision.id)
+     await page.locator('dialog .dg-response').getByText('Wait',{exact:true}).waitFor()
+     assert.equal(await page.locator('.dg-choice').count(),0)
+     await page.locator('dialog').evaluate(el=>Promise.all(el.getAnimations().map(anim=>anim.finished)))
+     await snapshot('answered')
+     // A previous manual reply with Dawn assigned stays visible. Opening it
+     // never answers again or creates another assignment.
+     const previous=await page.evaluate(async record=>{
+        const {command}=await import('/assets/api.js')
+        const old=await command('records.save',{...record,id:'',key:'',version:0,title:'Use a separate site?'})
+        await command('comments.create',{recordId:old.id,body:'Keep setup on hold for now.'})
+        return command('records.save',{...old,assignees:['dawn']})
+     },decision)
+     await page.locator('dialog [data-close]').click()
+     await page.goto(base+'/#record/'+previous.id)
+     const past=page.locator('dialog .dg-response')
+     await past.getByText('Keep setup on hold for now.',{exact:true}).waitFor()
+     assert.match(await past.innerText(),/Assigned to Dawn/)
+     assert.doesNotMatch(await page.locator('dialog').innerText(),/this chat|A or B/)
+     assert.equal(await past.locator('button').count(),0)
+     await page.locator('dialog').evaluate(el=>Promise.all(el.getAnimations().map(anim=>anim.finished)))
+     await snapshot('previous-reply')
+     assert.deepEqual(errors,[])
+     return
+   }
    const link=await post('link/start',{})
    await page.goto(base+'/#connect='+link.id)
    const login=page.getByRole('link',{name:'Sign in',exact:true})
@@ -233,12 +604,13 @@ const mobile=viewport==='mobile'
        assert.equal(instruction.text,'Start with Thursday')
        await progress({ack:instruction.id,text:'Waiting for your answer',activity:{...activity,status:'waitingForInput'},question:{requestId:'date',questions:[{id:'week',header:'Launch week',question:'Which date works for the team?',options:[{label:'This Thursday',description:'Prepare the draft today'},{label:'Next Thursday',description:'Include a second review'}]}]}})
        const answer=run.locator('[data-op=answer]')
-       await answer.locator('input').first().check()
+       await answer.locator('button[name=choice0]').first().waitFor()
+       assert.equal(await answer.locator('input[type=radio]').count(),0)
        await page.locator('[data-live-dawn] [data-expression=question]').waitFor()
        await answer.evaluate(el=>el.closest('[data-run]').scrollIntoView({block:'start'}))
        await snapshot('user-input')
        await figure(mobile?'answer-mobile':'answer',answer)
-       const choice=await live(()=>answer.locator('button').click())
+       const choice=await live(()=>answer.getByRole('button',{name:/This Thursday/}).click())
        assert.equal(choice.requestId,'date')
        assert.deepEqual(choice.answers.week,['This Thursday'])
        await progress({ack:choice.id})

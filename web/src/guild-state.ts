@@ -10,6 +10,8 @@ export interface MemoryNote {project:string;topic:string;revision:number;body:st
 export interface MemoryPreview extends MemoryNote {guildId:string;previewId:string}
 export interface Run {
     id:string; kind:string; state:string; agentId:string; recordId:string; input:string; text:string; at:string;
+    working?:boolean; followup?:boolean; handoffName?:string; waitingForBackground?:boolean;
+    updatedAt?:string; queuePosition?:number;
     conversationId?:string; turnRef?:string; interactive?:boolean; pending?:string;
     activity?:{
         status:string;message?:string;plan?:{step:string;status:string}[];diff?:string;
@@ -18,7 +20,19 @@ export interface Run {
     };
     question?:{requestId:string;questions:{id:string;header:string;question:string;isOther:boolean;options?:{label:string;description:string}[]}[]};
 }
+export interface Decision {
+    id:string;version:number;recordId:string;recordVersion:number;key:string;title:string;
+    projectId:string;projectName:string;agentId:string;agentName:string;at:string;
+    question:string;context:string;choices:string[];detail?:string;answer?:string;answeredAt?:string;
+    hire?:{name:string;role:string;reason:string};
+    followup?:boolean; followupId?:string;followupState?:string;
+}
 export interface Guild {
+    hiringEnabled?:boolean;
+    hiringVersion?:number;
+    decisions?:Decision[];
+    decisionFollowups?:Decision[];
+    answeredDecisions?:Decision[];
     accounts?:string;
     memoryChoice?:''|'skipped'|'connected';
     memoryNote?:MemoryNote|null;

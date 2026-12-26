@@ -217,6 +217,14 @@ func TestInteractiveInterruptBeforeReply(t *testing.T) {
 	if err == nil || !finished || !ack || e.Activity.Status != "interrupted" {
 		t.Fatalf("interrupt: %+v %v", e, err)
 	}
+	e.Type, e.Error = "error", err.Error()
+	if !e.ConfirmedInterrupt() {
+		t.Fatal("terminal receipt did not confirm interruption")
+	}
+	e.Error = errTimeout.Error()
+	if e.ConfirmedInterrupt() {
+		t.Fatal("a timed out worker is not a confirmed interruption")
+	}
 }
 
 func TestInteractiveApprovalsRejected(t *testing.T) {

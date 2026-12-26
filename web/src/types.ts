@@ -301,6 +301,7 @@ export interface Token extends Meta {
 export interface UIContext {
     boot: Boot;
     refresh: (full?: boolean) => Promise<void>;
+    refreshNavigation?: () => Promise<void>;
     openRecord: (id?: string) => Promise<void>;
     baseId: string;
     records: ComputedRecord[];

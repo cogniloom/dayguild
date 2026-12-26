@@ -425,56 +425,60 @@ func (t *Tx) project(kind string, raw json.RawMessage) json.RawMessage {
 // WriteAs validates the complete transaction (including automation side effects)
 // before durability. Validation uses the complete graph, never a truncated plan.
 func (s *Store) WriteAs(p Principal, fn func(*Tx) error) error {
-	return s.Write(p, func(t *Tx) error {
-		iam := t.accessPolicy()
-		t.policy = &iam
-		t.writer = &p
-		before := &Tx{store: t.store, changes: map[string]json.RawMessage{}, policy: &iam}
-		if e := fn(t); e != nil {
+	return s.Write(p, func(t *Tx) error { return t.writeAs(p, fn) })
+}
+
+// writeAs validates the shared changes before a caller appends a private
+// receipt to the same transaction. An error must abort the whole write.
+func (t *Tx) writeAs(p Principal, fn func(*Tx) error) error {
+	iam := t.accessPolicy()
+	t.policy = &iam
+	t.writer = &p
+	before := &Tx{store: t.store, changes: map[string]json.RawMessage{}, policy: &iam}
+	if e := fn(t); e != nil {
+		return e
+	}
+	after := &Tx{store: t.store, changes: t.changes, policy: &iam}
+	for key, raw := range t.changes {
+		kind, id := splitKey(key)
+		old := t.store.docs[kind][id]
+		if old != nil && !before.canEntity(p, kind, old, true) {
+			return Forbidden()
+		}
+		if raw != nil && !after.canEntity(p, kind, raw, true) {
+			return Forbidden()
+		}
+		if e := before.authorizeFieldChanges(p, after, kind, old, raw); e != nil {
 			return e
 		}
-		after := &Tx{store: t.store, changes: t.changes, policy: &iam}
-		for key, raw := range t.changes {
-			kind, id := splitKey(key)
-			old := t.store.docs[kind][id]
-			if old != nil && !before.canEntity(p, kind, old, true) {
+		if kind == "base" && !before.allowed(p, "bases.write", "", "") {
+			var a, b Base
+			_ = json.Unmarshal(old, &a)
+			_ = json.Unmarshal(raw, &b)
+			if old != nil && a.ParentID != b.ParentID {
 				return Forbidden()
 			}
-			if raw != nil && !after.canEntity(p, kind, raw, true) {
-				return Forbidden()
-			}
-			if e := before.authorizeFieldChanges(p, after, kind, old, raw); e != nil {
-				return e
-			}
-			if kind == "base" && !before.allowed(p, "bases.write", "", "") {
-				var a, b Base
-				_ = json.Unmarshal(old, &a)
-				_ = json.Unmarshal(raw, &b)
-				if old != nil && a.ParentID != b.ParentID {
+		}
+		if kind == "record" && raw != nil {
+			var r Record
+			_ = json.Unmarshal(raw, &r)
+			if r.ParentID != "" && !after.canRecord(p, r.ParentID, false) {
+				var prev Record
+				_ = json.Unmarshal(old, &prev)
+				if prev.ParentID != r.ParentID {
 					return Forbidden()
 				}
 			}
-			if kind == "record" && raw != nil {
-				var r Record
-				_ = json.Unmarshal(raw, &r)
-				if r.ParentID != "" && !after.canRecord(p, r.ParentID, false) {
-					var prev Record
-					_ = json.Unmarshal(old, &prev)
-					if prev.ParentID != r.ParentID {
-						return Forbidden()
-					}
-				}
-				b, _ := get[Base](after.unrestricted(), "base", r.BaseID)
-				if b != nil {
-					for _, f := range b.Fields {
-						if f.Type == "relation" {
-							for _, ref := range stringsFrom(r.Fields[f.ID]) {
-								if !after.canRecord(p, ref, false) {
-									var prev Record
-									_ = json.Unmarshal(old, &prev)
-									if !has(stringsFrom(prev.Fields[f.ID]), ref) {
-										return Forbidden()
-									}
+			b, _ := get[Base](after.unrestricted(), "base", r.BaseID)
+			if b != nil {
+				for _, f := range b.Fields {
+					if f.Type == "relation" {
+						for _, ref := range stringsFrom(r.Fields[f.ID]) {
+							if !after.canRecord(p, ref, false) {
+								var prev Record
+								_ = json.Unmarshal(old, &prev)
+								if !has(stringsFrom(prev.Fields[f.ID]), ref) {
+									return Forbidden()
 								}
 							}
 						}
@@ -482,8 +486,8 @@ func (s *Store) WriteAs(p Principal, fn func(*Tx) error) error {
 				}
 			}
 		}
-		return nil
-	})
+	}
+	return nil
 }
 func (s *Service) Permission(p Principal, action, base, record string) bool {
 	ok := false

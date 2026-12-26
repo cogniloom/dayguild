@@ -4,12 +4,14 @@ export const $ = <T extends Element = HTMLElement>(selector: string, root: Paren
 export const esc = (value: unknown): string => String(value ?? '').replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]!));
 const paths: Record<string, string> = {
     dawn: '<path d="M14.4 3.9C9.8 1.8 4 5 3.5 10c-.3 3.5-2.2 4.5-1.6 6.6.4 1.4 1.5 2.2 3.1 2.4m14.1-9c.4 3.3 2 4.6 1.5 6.6-.3 1.2-1.2 2-2.4 2.4M5 11c0 6 2 10 6.5 10s6.8-4 6.4-10c-2.5 0-5.3-1.4-6.1-3.5C10.7 9.5 8.3 11 5 11Z"/><path d="M9 13.6v.6m5-.6v.6m-4.1 2.7q1.6 1.4 3.2 0"/><path fill="currentColor" stroke="none" d="M19 .6c.6 3.3 1.4 4.2 4.7 4.9C20.4 6.1 19.6 7 19 10.3c-.7-3.3-1.5-4.2-4.8-4.8C17.5 4.8 18.3 3.9 19 .6Z"/>',
+    decisions: '<path d="M12 2v3m0 4v3m0 4v6M4 5h14l2 2-2 2H4zM20 12H6l-2 2 2 2h14z"/>',
     bell: '<path d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3v-4M10 20q2 3 4 0"/>',
     layers: '<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/>',
     grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
     folder: '<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/>',
     box: '<path d="m12 3 9 5v9l-9 5-9-5V8l9-5Zm0 10v9M3 8l9 5 9-5M8 5l9 5"/>',
     check: '<path d="m5 12 4 4L19 6"/>', circle: '<circle cx="12" cy="12" r="8"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.4"/>',
     checkCircle: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
     board: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18M5 7h2m4 3h2m4-3h2"/>',
     table: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>',

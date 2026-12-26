@@ -248,6 +248,14 @@ func (t *liveTurn) ask(id json.RawMessage, questions []PromptQuestion) bool {
 
 var errControl = errors.New("Invalid or expired Codex input")
 
+// Keep the event text used by existing Connect binaries. A lost connection,
+// timeout or generic "interrupted" progress update is not a terminal receipt.
+var errTurnStopped = errors.New("Codex turn interrupted or failed. Check usage and retry explicitly")
+
+func (e Event) ConfirmedInterrupt() bool {
+	return e.Type == "error" && e.Error == errTurnStopped.Error() && e.Activity != nil && e.Activity.Status == "interrupted"
+}
+
 func (t *liveTurn) answerRequest(ctx context.Context, s *server, c Control) error {
 	if t.question == nil || t.question.RequestID != c.RequestID || len(c.Answers) != len(t.question.Questions) {
 		return errControl
@@ -444,7 +452,7 @@ func (s *server) stream(ctx context.Context, j Job, send emit, e *Event, finishe
 				t.activity.Status = "interrupted"
 			}
 			if n.Turn.Status != "completed" {
-				return "", errors.New("Codex turn interrupted or failed. Check usage and retry explicitly")
+				return "", errTurnStopped
 			}
 			t.activity.Status = "completed"
 			return t.answer, nil
