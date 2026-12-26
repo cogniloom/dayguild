@@ -21,6 +21,8 @@ func (t *Tx) pauseGuildJobs() error {
 		message := "Project paused during this run. Check progress before retrying."
 		if j.Pending != nil {
 			message += " Delivery of your last input is unconfirmed."
+			j.saveUnconfirmedAnswer()
+			j.Pending = nil
 		}
 		if err := j.finish(t, "uncertain", message); err != nil {
 			return err

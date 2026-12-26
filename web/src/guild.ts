@@ -1,4 +1,6 @@
-import { activity, chatTools, liveControls, livePayload, patchLive, runnerTools, usageWindows } from './guild-runs.js';
+import { mountDecisionInbox, decisionCount, updateDecisionBadges, rememberRecords, forgetDecision } from './decision-inbox.js';
+import { mountDecisions, pendingDecisions } from './decisions.js';
+import { activity, runLabel, chatTools, liveControls, livePayload, patchLive, runnerTools, usageWindows } from './guild-runs.js';
 import { jobExpression, livePortrait, portrait } from './dawn.js';
 import { approveConnect, clearConnect, connectPending, connectReview, connectSetup, downloads, hasWindows, windowsSetup } from './guild-connect.js';
 import { nativeAvailable, nativeEnabled, nativeRequest } from './guild-native.js';
@@ -57,6 +59,7 @@ function stagedNote(g:Guild) {
 }
 
 export const guildPages = {
+    decisions:{name:'Decisions',icon:'decisions',description:'Answer agent questions and keep work moving.'},
     dawn:{name:'Dawn',icon:'dawn',description:'Your Guild guide'},
     guild:{name:'Your guild',icon:'users',description:'Members, invitations, account security and optional memory.'},
     codex:{name:'Codex',icon:'bolt',description:'Connect a runner and choose how assignments start.'},
@@ -91,6 +94,8 @@ async function readGuild(signal?:AbortSignal):Promise<Guild|undefined> {
     value.assistant.models ??= [];
     value.notifications ??= [];
     value.jobs ??= [];
+    value.decisions=[...(value.decisions||[]),...(value.decisionFollowups||[])];
+    delete value.decisionFollowups;
     value.guilds ??= [];
     value.members ??= [];
     value.profiles ??= [];
@@ -174,17 +179,19 @@ function setup(g:Guild) {
 function jobCard(g:Guild, ctx:UIContext, job:Guild['jobs'][number]) {
     const agent = ctx.boot.resources.find(r=>r.id===job.agentId);
     const active = ['queued','running'].includes(job.state);
-    const retry = ['failed','blocked','cancelled','uncertain'].includes(job.state);
+    const decision=g.decisions?.find(d=>d.id===job.id);
+    const retry = !decision&&['failed','blocked','cancelled','uncertain'].includes(job.state);
     const thread=g.threads?.find(t=>t.id===job.conversationId);
-    return `<article class="g-card" data-run="${esc(job.id)}">
+    return `<article class="g-card" data-run="${esc(job.id)}" tabindex="-1">
         <div class="g-line">${job.agentId==='dawn'||job.kind==='chat'?portrait(jobExpression(job)):''}<strong>${esc(job.kind==='chat'?'Dawn':agent?.name||job.kind)}</strong>
         ${thread?`<span class="g-tag">${esc(thread.name||'Untitled chat')}${thread.active?' · Current':''}</span>`:''}
-        <span class="g-tag">${job.state==='running'&&job.question&&!job.pending?'Waiting for you':esc(job.state)}</span><small>${when(job.at)}</small></div>
+        <span class="g-tag">${esc(runLabel(job))}</span><small>${when(job.updatedAt||job.at)}</small></div>
         ${job.input?`<p class="g-input">${esc(job.input)}</p>`:''}
-        ${liveControls(job)}
+        ${job.followup&&job.question?"":liveControls(job)}
         ${job.text&&!(job.question&&job.state==='running')?`<div class="g-text">${esc(job.text)}</div>`:''}
         ${activity(job)}
         <div class="g-line">${job.recordId?link('Open task','#record/'+encodeURIComponent(job.recordId)):''}
+        ${decision||job.question&&!job.pending?link(decision?.followup||job.followup?'View follow-up':'Answer in Decisions','#decisions/'+encodeURIComponent(job.id)):''}
         ${active?action(job.interactive&&job.state==='running'?'Interrupt run':'Cancel','cancel',job.id):''}
         ${job.state==='review'?action('Approve','approve',job.id):''}</div>
         ${retry&&['chat','task'].includes(job.kind)?`<details><summary>Run settings & retry</summary>
@@ -204,6 +211,8 @@ function runs(g:Guild,ctx:UIContext,dawnPage:boolean){
 function dawn(g:Guild,ctx:UIContext) {
     const ready = g.assistant.connected && g.assistant.online;
     return `<div class="g-stack">
+        <a class="decision-call" href="#decisions" data-decision-call ${decisionCount(g)?'':'hidden'}>
+            ${icon('decisions')}<strong>Decisions</strong><span data-decision-total>${decisionCount(g)}</span><span>Review questions</span>${icon('arrow')}</a>
         ${g.owner&&!g.setup.done?(ctx.boot.bases.length?
             '<article class="g-card"><h2>Welcome to your guild</h2><p>You already have a workspace. Continue with your existing projects or add a new base in the sidebar.</p><a class="btn" href="#portfolio">View projects</a></article>':setup(g)):''}
         ${g.setup.done&&g.memoryChoice===''?memoryPanel(g,true):''}
@@ -217,7 +226,7 @@ function dawn(g:Guild,ctx:UIContext) {
         </article>
         <h2>Conversations & assignments</h2>
         <div class="g-stack" data-runs>${runs(g,ctx,true)}</div>
-        </div><aside class="g-stack"><article class="g-card"><h3>${esc(g.name)}</h3>
+        </div><aside class="g-stack"><div data-decisions></div><article class="g-card"><h3>${esc(g.name)}</h3>
         <p>${ready?'Runner connected':g.assistant.paired?'Waiting for connection':'No runner paired'} · ${g.assistant.background?'Background work on':'Background work off'}</p>
         ${link('Your guild','#guild')}${link('Agent profiles','#specialists')}${link('Notifications','#notifications')}</article></aside>`;
 }
@@ -410,10 +419,17 @@ function codex(g:Guild,ctx:UIContext) {
         <div class="g-stack" data-runs>${runs(g,ctx,false)}</div></aside>`;
 }
 function profiles(g:Guild,ctx:UIContext) {
-    const resources = [{id:'dawn',name:'Dawn'},...ctx.boot.resources.filter(r=>r.kind==='agent'&&!r.archived&&r.id!=='dawn')];
-    return `<div class="g-stack">${resources.map(r=>{
+    const agents=ctx.boot.resources.filter(r=>r.kind==='agent'&&!r.archived);
+    const resources=[agents.find(r=>r.id==='dawn')||{id:'dawn',name:'Dawn',role:''},...agents.filter(r=>r.id!=='dawn')];
+    const hiring=g.owner?`<article class="g-card"><h2>Virtual hiring</h2>
+        <form data-op="hiring">
+        ${check('enabled','Allow Dawn to propose virtual agents',g.hiringEnabled===true)}
+        <p>When a task needs a role your guild lacks, Dawn can propose a specialist in <a href="#decisions">Decisions</a>. Each hire needs your approval before Dayguild creates a shared agent and assigns the task.</p>
+        ${submit('Save hiring settings')}</form></article>`:'';
+    return `<div class="g-stack">${hiring}${resources.map(r=>{
         const profile = g.profiles.find(p=>p.resourceId===r.id);
         return `<article class="g-card"><div class="g-line">${r.id==='dawn'?portrait('welcome'):''}<h2>${esc(r.name)}</h2><span class="g-tag">${profile?'Configured':'Defaults'}</span></div>
+        ${r.role?`<p>${esc(r.role)}</p>`:''}
         <form data-op="profile" data-id="${esc(r.id)}">
         ${field('Instructions',`<textarea rows="4" name="instructions">${esc(profile?.instructions)}</textarea>`)}
         ${modelFields(g,profile)}${submit('Save profile')}</form></article>`;
@@ -426,7 +442,7 @@ function notifications(g:Guild) {
     const available = !!g.pushKey && 'PushManager' in window && 'Notification' in window && 'serviceWorker' in navigator;
     return `<div class="g-stack">${g.notifications.some(n=>!n.read)?action('Mark all as read','read'):''}
         ${g.notifications.map(n=>`<article class="g-card"><div class="g-line"><strong>${esc(n.title)}</strong><small>${when(n.at)}</small></div>
-        <p class="g-text">${esc(n.body)}</p>${n.read?'':action('Mark as read','read',n.id)}</article>`).join('')||'<p>No notifications yet.</p>'}
+        <p class="g-text">${esc(n.body)}</p>${['Decision needed','Codex has a question'].includes(n.title)?link('Open Decisions','#decisions'):''}${n.read?'':action('Mark as read','read',n.id)}</article>`).join('')||'<p>No notifications yet.</p>'}
         </div><aside class="g-card"><h3>Delivery</h3><form data-op="preferences">
         ${check('emailEnabled','Email updates',g.emailEnabled)}${submit('Save preferences')}</form>
         <h3>Push notifications</h3><p>Only a generic activity alert appears on your lock screen. Use your browser’s install menu or Add to Home Screen on iPhone.</p>
@@ -460,6 +476,7 @@ let version = 0;
 let busy = false;
 let resumePolling:((immediate?:boolean)=>void)|undefined;
 function updateBadge(g:Guild) {
+    updateDecisionBadges(g);
     const count = g.notifications.filter(n=>!n.read).length;
     const badge = document.querySelector<HTMLElement>('[data-unread]');
     if (badge) {
@@ -485,6 +502,9 @@ export function refreshProjectVisibility(paused:ReadonlySet<string>) {
 export function watchGuild() {
     if (!guild) return;
     updateBadge(guild);
+    window.addEventListener('legacy-decision-saved',e=>{
+        if(guild)forgetDecision(guild,(e as CustomEvent<string>).detail);
+    });
     let timer:number;
     async function poll() {
         const ticket = version;
@@ -492,13 +512,18 @@ export function watchGuild() {
             if (document.hidden || busy || !guild) return;
             const next = await readGuild();
             if (!next || ticket!==version) return;
+            const warning=document.querySelector<HTMLElement>('[data-stale-runs]');
+            if(warning)warning.hidden=true;
             updateBadge(next);
             updatePairing(next);
             if (JSON.stringify(guild)!==JSON.stringify(next)) {
                 guild = next;
                 refreshCurrent?.();
             }
-        } catch { /* Transient errors are retried on the next poll. */ }
+        } catch {
+            const warning=document.querySelector<HTMLElement>('[data-stale-runs]');
+            if(warning&&ticket===version)warning.hidden=false;
+        }
         finally {
             const pending = guild?.jobs.some(j=>['running','queued'].includes(j.state)) || guild?.assistant.device ||
                 (location.hash==='#codex'&&guild?.assistant.paired&&!guild.assistant.online);
@@ -506,9 +531,14 @@ export function watchGuild() {
         }
     }
     resumePolling=(immediate=false)=>{clearTimeout(timer);timer=window.setTimeout(poll,immediate?0:guild?.jobs.some(j=>j.state==='running'||j.state==='queued')?1200:5000);};
+    window.addEventListener('guild-refresh-activity',()=>{
+        if(!guild||busy||document.hidden)return;
+        version++;
+        clearTimeout(timer);
+        timer=window.setTimeout(poll,100);
+    });
     document.addEventListener('visibilitychange',()=>{
-        const memoryReturn=['','#guild','#dawn'].includes(location.hash);
-        if (!document.hidden && guild && ((location.hash==='#codex' && guild.assistant.device) || memoryReturn) && !busy) {
+        if (!document.hidden && guild && !busy) {
             version++;
             clearTimeout(timer);
             void poll();
@@ -541,6 +571,19 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
             signal.addEventListener('abort',()=>clearTimeout(expiry),{once:true});
         }
     }
+    const decisions=(page==='dawn'||page==='decisions')&&ctx.boot.bases.some(b=>!b.paused&&b.types?.includes('decision'))?await pendingDecisions(signal,page==='decisions').catch(error=>{
+        if(!signal.aborted)toast(errorMessage(error),'error');
+        return [];
+    }):[];
+    if(signal.aborted)return;
+    if(page==='dawn'||page==='decisions')rememberRecords(current,ctx,decisions);
+    if(page==='decisions'){
+        updateBadge(current);
+        const refresh=mountDecisionInbox(root,ctx,current,decisions,signal);
+        refreshCurrent=()=>{if(guild&&!signal.aborted)refresh(guild);};
+        signal.addEventListener('abort',()=>{refreshCurrent=undefined;},{once:true});
+        return;
+    }
     let shown = current;
     function draw(g:Guild) {
         shown = g;
@@ -549,6 +592,8 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
             page==='dawn'?dawn(g,ctx):
             page==='codex'?codex(g,ctx):profiles(g,ctx));
         root.innerHTML = `<section class="guild-ui">${body}</section>`;
+        const box=root.querySelector<HTMLElement>('[data-decisions]');
+        if(box)mountDecisions(box,ctx,decisions);
         root.querySelectorAll<HTMLElement>('.g-model').forEach(el=>updateModel(g,el));
         const container = root.querySelector<HTMLElement>('[data-push]');
         if (container && g.pushEnabled) {
@@ -608,12 +653,19 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
         if(el) updateModel(shown,el);
     },{signal});
 
-    async function execute(op:string,id:string,form?:HTMLFormElement) {
+    async function execute(op:string,id:string,form?:HTMLFormElement,submitter?:HTMLElement|null) {
         if(busy) return;
         busy=true;
         version++;
         const g=shown;
         const data = form?new FormData(form):new FormData();
+        const draftAnswer=data.get('answer0');
+        if(op==='answer'&&submitter instanceof HTMLButtonElement&&submitter.name==='choice0'){
+            const note=String(data.get('answer0')||'').trim();
+            if(note)data.set('answer0',submitter.value+'\n\n'+note);
+            else data.delete('answer0');
+            data.set('choice0',submitter.value);
+        }
         const get = (name:string)=>String(data.get(name)??'').trim();
         const preference = {model:get('model'),effort:get('effort')};
         const post = (path:string,body:object)=>request<{token?:string}>('/guild/'+path,'POST',body);
@@ -703,6 +755,10 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                     await post(op,{text:get('text'),...preference});
                     break;
                 }
+                case 'hiring':
+                    if(!g.owner||!form)return;
+                    await post(op,{enabled:data.has('enabled'),version:g.hiringVersion||0});
+                    break;
                 case 'profile':await post(op,{resourceId:id,instructions:get('instructions'),...preference});break;
                 case 'config':await post(op,{...preference,background:data.has('background'),autoClose:data.has('autoClose')});break;
                 case 'invite':await post(op,{email:get('email')});break;
@@ -726,7 +782,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
             committed=true;
             if(op==='approve-link'&&!signal.aborted)root.innerHTML='<div class="loading-state" role="status">Computer confirmed. Checking ChatGPT sign-in…</div>';
             if(form){
-                const unchanged=!Array.from(new FormData(form)).some(([name,value])=>value!==data.get(name));
+                const unchanged=!Array.from(new FormData(form)).some(([name,value])=>value!==(name==='answer0'?draftAnswer:data.get(name)));
                 if(!incremental||unchanged){
                     form.removeAttribute('data-dirty');
                     if(op==='chat'||op==='steer'||op==='answer')form.reset();
@@ -774,7 +830,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
         if(!form.dataset.op)return;
         event.preventDefault();
         if(form.closest('[data-ended]'))return;
-        void execute(form.dataset.op,form.dataset.id||'',form);
+        void execute(form.dataset.op,form.dataset.id||'',form,event.submitter);
     },{signal});
     root.addEventListener('click',event=>{
         const discard=event.target as Element;
@@ -782,4 +838,12 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
         const target=(event.target as Element).closest<HTMLElement>('[data-guild-action]');
         if(target)void execute(target.dataset.guildAction!,target.dataset.id||'');
     },{signal});
+    if(page==='dawn' && typeof location!=='undefined'){
+        const run=/^#dawn\/run\/([a-z0-9_-]+)$/i.exec(location.hash)?.[1];
+        if(run){
+            const target=root.querySelector<HTMLElement>(`[data-run="${run}"]`);
+            target?.focus({preventScroll:true});
+            target?.scrollIntoView({block:'start'});
+        }
+    }
 }

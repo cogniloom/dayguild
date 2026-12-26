@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -150,14 +151,97 @@ func (j *GuildJob) threadResult(t *Tx, a *GuildPrivate) error {
 	return j.finish(t, "done", "Conversation updated.")
 }
 
+func (j *GuildJob) saveUnconfirmedAnswer() {
+	if j.Pending != nil && (j.Pending.Kind == "answer" || j.Pending.Kind == "decision") {
+		if prompt, answer := j.liveResponse(); prompt != nil && answer != "" {
+			j.recordLiveReply(prompt, answer, j.ID)
+			j.LiveReplies[len(j.LiveReplies)-1].Unconfirmed = true
+		}
+	}
+}
+
 func (j *GuildJob) clearLive() {
+	if j.Pending != nil && j.Pending.Kind == "answer" {
+		j.saveUnconfirmedAnswer()
+	}
+	// If a worker disappears before confirming the interruption, retain the
+	// member's reply with the unsuccessful run. Never start a second turn.
+	if j.State != "answered" && j.Pending != nil && j.Pending.Kind == "decision" {
+		prompt, answer := j.liveResponse()
+		j.recordLiveReply(prompt, answer, j.ID)
+	}
 	j.Pending = nil
 	j.Question = nil
 	j.Interactive = false
 	j.LastAck = ""
 	j.TurnRef = ""
 }
+
+// Keep a multi-question reply together, in the order the member saw it.
+func (j *GuildJob) liveResponse() (*GuildDecisionPrompt, string) {
+	if j.Question == nil || j.Pending == nil || j.Question.RequestID != j.Pending.RequestID {
+		return nil, ""
+	}
+	prompt := &GuildDecisionPrompt{Choices: []string{}}
+	var questions, answers, context []string
+	for i, q := range j.Question.Questions {
+		prefix := ""
+		if len(j.Question.Questions) > 1 {
+			prefix = strconv.Itoa(i+1) + ". "
+		} else {
+			for _, o := range q.Options {
+				prompt.Choices = append(prompt.Choices, o.Label)
+			}
+		}
+		questions = append(questions, prefix+q.Question)
+		if j.Kind == "task" && q.Header != "" {
+			context = append(context, prefix+q.Header)
+		}
+		answers = append(answers, prefix+strings.Join(j.Pending.Answers[q.ID], ", "))
+	}
+	prompt.Question = strings.Join(questions, "\n")
+	prompt.Context = strings.Join(context, "\n")
+	return prompt, strings.Join(answers, "\n")
+}
+
+// Fixed choices are validated independently by Connect. Never send an
+// invented label or silently select one on behalf of the member. Resume with
+// their actual response only after the worker confirms the old turn ended.
+func (j *GuildJob) finishLiveDecision(t *Tx, v codex.Event) error {
+	prompt, answer := j.liveResponse()
+	a := t.personal(j.Owner)
+	if !v.ConfirmedInterrupt() || j.LastAck != j.Pending.ID || prompt == nil || a.MemoryGeneration != j.MemoryGeneration {
+		return j.finish(t, "uncertain", "Your reply was saved. Check the original run before retrying.")
+	}
+	if j.Kind == "task" {
+		_, err := t.answerDecision(j, prompt, answer)
+		return err
+	}
+	a.rememberThread(j, "")
+	if err := t.put(guildPrivate, a); err != nil {
+		return err
+	}
+	next := newGuildJob(j.Owner, "chat")
+	next.DecisionFrom = j.ID
+	next.Input, next.Model, next.Effort = j.Input, j.Model, j.Effort
+	next.MemoryGeneration, next.ConversationID = j.MemoryGeneration, j.ConversationID
+	next.Text = prompt.Question + "\nMember reply\n" + answer
+	if err := t.put(guildRun, next); err != nil {
+		return err
+	}
+	j.recordLiveReply(prompt, answer, next.ID)
+	j.Pending = nil
+	return j.finish(t, "answered", next.Text)
+}
+
 func (j *GuildJob) updateLive(t *Tx, v codex.Event) error {
+	if j.reconsidering() {
+		return j.updateReconsideration(t, v)
+	}
+	decision := j.Pending != nil && j.Pending.Kind == "decision"
+	if decision && (v.Type == "error" || v.Type == "result") {
+		return j.finishLiveDecision(t, v)
+	}
 	if v.Activity == nil && v.Question == nil && v.Ack == "" {
 		return nil
 	}
@@ -170,35 +254,82 @@ func (j *GuildJob) updateLive(t *Tx, v codex.Event) error {
 		}
 		j.Activity = v.Activity
 	}
+	// A repeated acknowledgement without a new prompt must not clear a
+	// subsequent question or its pending answer.
+	if v.Ack != "" && j.LastAck == v.Ack && v.Question == nil {
+		return nil
+	}
 	if v.Ack != "" && j.LastAck != v.Ack {
 		if j.Pending == nil || j.Pending.ID != v.Ack {
 			return Conflict()
 		}
-		j.Pending = nil
+		if j.Pending.Kind == "answer" {
+			prompt, answer := j.liveResponse()
+			if prompt == nil || answer == "" {
+				return Conflict()
+			}
+			j.recordLiveReply(prompt, answer, j.ID)
+			reply := &j.LiveReplies[len(j.LiveReplies)-1]
+			reply.LiveTurn, reply.LiveRequest = j.TurnRef, j.Pending.RequestID
+			j.Question = nil
+		}
+		if !decision {
+			j.Pending = nil
+		}
 		j.LastAck = v.Ack
+	}
+	// Connect may report the prompt as resolved during interruption. Keep
+	// the original request binding until the terminal event arrives.
+	if decision && j.LastAck == j.Pending.ID {
+		return nil
 	}
 	if v.Question != nil {
 		q := v.Question
 		if len(q.RequestID) == 0 || len(q.RequestID) > 160 || len(q.Questions) < 1 || len(q.Questions) > 4 || len(mustJSON(q)) > 32768 {
 			return Bad("Invalid question.")
 		}
+		// Old waiting snapshots can arrive with or after an acknowledgement.
+		// Only suppress the exact request on this turn. Never reuse its answer.
+		for _, reply := range j.LiveReplies {
+			if reply.LiveTurn == j.TurnRef && reply.LiveRequest == q.RequestID {
+				return nil
+			}
+		}
+		seen := map[string]bool{}
 		for _, item := range q.Questions {
-			if item.IsSecret || !threadPattern.MatchString(item.ID) || len(item.Options) > 32 {
+			if item.IsSecret || seen[item.ID] || !threadPattern.MatchString(item.ID) || len(item.Options) > 32 {
 				return Bad("Unsupported question.")
+			}
+			seen[item.ID] = true
+		}
+		if j.Kind == "task" && j.RequireReason {
+			v.Question = memberQuestions(q)
+			if v.Question == nil {
+				if v.Type != "progress" || !v.Interactive || j.TurnID == "" || j.Pending != nil {
+					return Conflict()
+				}
+				j.Pending = &codex.Control{ID: ID(), Kind: "reconsider", RequestID: q.RequestID, Text: string(mustJSON(q.Questions))}
+				j.Activity, j.Question, j.Interactive = nil, nil, false
+				j.Text = "Checking available alternatives."
+				return nil
 			}
 		}
 		if j.Question == nil || j.Question.RequestID != q.RequestID {
-			body := "Open Dayguild to answer."
+			body := "Open Decisions to reply."
 			if j.Pending != nil {
-				body = "A new question arrived before your input was applied. Open Dayguild to review it."
+				body = "A new question arrived before your input was applied. Open Decisions to review it."
+				j.saveUnconfirmedAnswer()
 			}
 			j.Pending = nil
-			if err := j.notice(t, "Codex has a question", body, q.RequestID); err != nil {
-				return err
+			if !t.isDecisionFollowup(j) {
+				if err := j.notice(t, "Codex has a question", body, q.RequestID); err != nil {
+					return err
+				}
 			}
 		}
 	}
-	if j.Question != nil && v.Question == nil && j.Pending != nil && j.Pending.Kind == "answer" {
+	if j.Question != nil && v.Question == nil && j.Pending != nil && (j.Pending.Kind == "answer" || decision) {
+		j.saveUnconfirmedAnswer()
 		j.Pending = nil
 	}
 	j.Question = v.Question
@@ -225,20 +356,32 @@ func (s *Service) GuildLive(p Principal, c codex.Control) error {
 			if j.Question != nil || !text(c.Text, 8192) || c.RequestID != "" || len(c.Answers) > 0 {
 				return Bad("Enter an instruction for the current turn.")
 			}
-		case "answer":
+		case "answer", "decision":
 			if j.Question == nil || j.Question.RequestID != c.RequestID || c.Text != "" || len(c.Answers) != len(j.Question.Questions) || len(mustJSON(c.Answers)) > 32768 {
 				return Conflict()
 			}
+			fixed := false
 			for _, q := range j.Question.Questions {
 				values := c.Answers[q.ID]
-				if len(values) < 1 || len(values) > 8 {
+				if len(values) < 1 || len(values) > 8 || c.Kind == "decision" && len(values) != 1 {
 					return Bad("Answer each question.")
 				}
 				for _, v := range values {
-					if !text(v, 2048) || !q.IsOther && len(q.Options) > 0 && !slices.ContainsFunc(q.Options, func(o codex.Choice) bool { return o.Label == v }) {
+					if !text(v, 2048) {
 						return Bad("Choose a valid answer.")
 					}
+					if !q.IsOther && len(q.Options) > 0 && !slices.ContainsFunc(q.Options, func(o codex.Choice) bool { return o.Label == v }) {
+						if c.Kind != "decision" {
+							return Bad("Choose a valid answer.")
+						}
+						fixed = true
+					}
 				}
+			}
+			if !fixed {
+				c.Kind = "answer"
+			} else if t.personal(j.Owner).MemoryGeneration != j.MemoryGeneration {
+				return Conflict()
 			}
 		default:
 			return Bad("Unsupported turn action.")
@@ -265,6 +408,14 @@ func (s *Service) GuildPoll(id, token, job, lease string) (*codex.Control, error
 			return err
 		}
 		c = j.Pending
+		if c != nil && (c.Kind == "decision" || j.reconsidering()) {
+			if j.LastAck == c.ID {
+				c = nil
+			} else {
+				// There is no native answer until the full reply can be used.
+				c = &codex.Control{ID: c.ID, Kind: "interrupt", TurnRef: j.TurnRef}
+			}
+		}
 		return nil
 	})
 	return c, err

@@ -62,9 +62,23 @@ Under **Resources**, create the specialist as an agent. Open **Agent profiles**,
 3. In **Dawn → Conversations & assignments** find the task. Confirm that a run was created for the member who made the assignment. Saving the same assignee again does not create another assignment event.
 4. For a handoff, specify the specialist and the decision they own. Verify the resulting assignee and task comment. A repeated target, an unauthorized resource or a cycle can block the handoff.
 
+Agents can hand work to eligible agents without asking you to approve the transfer. Dawn is the preferred coordinator for cross-project work. The original member's permissions still apply. A handoff cannot grant access, authorize spending or approve a release.
+
 **Acceptance** · Open the task and compare the result to the original criteria. Choose **Approve** only after review. A text result does not change repository files or deploy a release.
 
+### Review a proposed specialist
+
+Virtual hiring is off by default for each owner in each Guild. Dawn can propose a missing role for your background assignments, including tasks handed to Dawn by another specialist.
+
+1. As Guild owner, open **Agent profiles → Virtual hiring**. Select **Allow Dawn to propose virtual agents** and choose **Save hiring settings**.
+2. In **Decisions**, check the proposed name, role, task and reason. Choose **Decline** to leave the task paused with Dawn, or **Approve & assign** to create one shared virtual agent and assign the task to it. Each hire requires your approval and grants no additional access.
+3. After approval, verify the new agent in **Agent profiles** and the assignee on the task. Work can start when your runner is connected and background work is enabled.
+
+To invalidate pending proposals, clear the checkbox and save the hiring settings.
+
 ## Answer a running request
+
+Background questions in **Decisions** explain what the agent tried and why it needs you. Agents may make one additional attempt to resolve a request internally within the existing turn limit. If that fails, the task history shows the blocker. Older handoff requests stay on the original task without an automatic answer or replay.
 
 For a compatible live run, open **Guide this run** to send a clarification. While a question is pending, answer that question first. The same run may be viewed on a phone while the worker remains on the paired computer.
 

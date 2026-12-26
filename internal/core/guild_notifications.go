@@ -17,7 +17,7 @@ func (j *GuildJob) notice(t *Tx, title, body, request string) error {
 		return nil
 	}
 	return t.put(guildNotification, &guildInbox{
-		Recipient: j.Owner, JobID: j.ID, RequestID: request,
+		Recipient: j.Owner, JobID: j.ID, RequestID: request, JobVersion: j.Version, TurnRef: j.TurnRef,
 		GuildNotice: GuildNotice{ProjectID: j.projectID(t), Title: title, Body: body, At: Now()},
 	})
 }
@@ -44,6 +44,38 @@ func (n *guildInbox) visible(t *Tx, p Principal) bool {
 		}
 	}
 	return true
+}
+
+// Keep old activity receipts in storage without treating routine work as a
+// new interruption. Explicit assignments to people still use New assignment.
+func (n *guildInbox) routineActivity() bool {
+	return n.Title == "Agent assignment" || n.Title == "Dayguild · handed_off" || n.Title == "Dayguild · blocked"
+}
+
+// Delivery can run well after the member has answered or the task changed.
+// Only send for the same actionable question. Old generic notices have no
+// binding, so leave those in the app rather than send a speculative alert.
+func (n *guildInbox) deliverable(t *Tx, now int64) bool {
+	if n.Title != "Decision needed" && n.Title != "Codex has a question" {
+		return !n.routineActivity()
+	}
+	j, err := get[GuildJob](t, guildRun, n.JobID)
+	if err != nil || j.Owner != n.Recipient || t.isDecisionFollowup(j) {
+		return false
+	}
+	p, err := j.actor(t)
+	if err != nil {
+		return false
+	}
+	if n.RequestID != "" {
+		return j.State == "running" && j.Until > now && j.Deadline > now && j.Interactive &&
+			j.TurnRef == n.TurnRef && j.Pending == nil && j.Question != nil && j.Question.RequestID == n.RequestID
+	}
+	if j.Version != n.JobVersion || t.pendingDecision(p, j) == nil {
+		return false
+	}
+	last := decisionCandidates(all[GuildJob](t, guildRun))[decisionAssignment{j.RecordID, j.AgentID}]
+	return last != nil && last.ID == j.ID
 }
 
 func (s *Service) GuildRename(p Principal, name string) error {
@@ -135,7 +167,7 @@ func (s *Service) NextNotice() (*NoticeDelivery, error) {
 				continue
 			}
 			a := t.personal(n.Recipient)
-			if e != nil || !activeUser(u) || !a.EmailEnabled && len(a.Push) == 0 || n.Delivery >= 5 {
+			if e != nil || !activeUser(u) || !a.EmailEnabled && len(a.Push) == 0 || n.Delivery >= 5 || !n.deliverable(t, now) {
 				n.Delivery = -1
 				if e := t.put(guildNotification, n); e != nil {
 					return e

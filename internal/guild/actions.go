@@ -27,6 +27,47 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 			return busy()
 		}
 		e = i.svc.GuildLive(p, c)
+	case "hiring":
+		var x struct {
+			Enabled *bool
+			Version *int64
+		}
+		if e = decodeBody(w, r, &x); e != nil {
+			return e
+		}
+		if x.Enabled == nil || x.Version == nil {
+			return core.Bad("Provide the hiring preference and its current version.")
+		}
+		e = i.svc.GuildHiring(p, *x.Enabled, *x.Version)
+	case "hire":
+		var x core.GuildHireAction
+		if e = decodeBody(w, r, &x); e != nil {
+			return e
+		}
+		if !s.limit("decision/"+p.ID, 60) {
+			return busy()
+		}
+		j, err := i.svc.GuildHire(p, x)
+		if err != nil {
+			return err
+		}
+		result["jobId"], result["state"] = j.ID, j.State
+		if j.HandoffID != "" {
+			result["resourceId"] = j.HandoffID
+		}
+	case "decision":
+		var x core.GuildDecisionAnswer
+		if e = decodeBody(w, r, &x); e != nil {
+			return e
+		}
+		if !s.limit("decision/"+p.ID, 60) {
+			return busy()
+		}
+		next, err := i.svc.GuildAnswerDecision(p, x)
+		if err != nil {
+			return err
+		}
+		result["jobId"], result["state"], result["waitingForBackground"] = next.ID, next.State, next.WaitingForBackground
 	case "thread":
 		var x core.GuildAction
 		if e = decodeBody(w, r, &x); e != nil {

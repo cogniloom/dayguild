@@ -15,7 +15,7 @@ export function jobExpression(j:Job):Expression {
         case 'running':return j.question&&!j.pending?'question':'working';
         case 'review':return 'review';
         case 'uncertain':case 'failed':return 'concern';
-        case 'blocked':return /[?？]$/.test(j.text.trim())?'question':'concern';
+        case 'blocked':return j.kind==='task'?'welcome':'concern';
         case 'done':
             if (j.kind==='chat') return /[?？]$/.test(j.text.trim())?'question':'welcome';
             return 'celebrate';
@@ -35,8 +35,12 @@ export function presence(g:Guild):[Expression,string] {
         ?['welcome','Your request is next in line.']
         :['concern','I’ve saved your request. Open Dayguild Connect when you’re ready.'];
     const last=own[0];
+    if(last?.kind==='task'&&last.state==='blocked'){
+        if(g.decisions?.some(d=>d.id===last.id))return ['question','I have a question in Decisions.'];
+        return ['welcome','The latest assignment is paused. Its status is in the task history.'];
+    }
     if(last && ['failed','uncertain','blocked'].includes(last.state))
-        return jobExpression(last)==='question'?['question','I have a question before I continue.']:['concern','I hit a snag. Let’s check the last update together.'];
+        return ['concern','I hit a snag. Let’s check the last update together.'];
     if(last?.state==='done' && jobExpression(last)==='question')return ['question','I’ve got a question for you below.'];
     if(last?.state==='done' && last.kind==='task')return ['celebrate','That one’s done. What’s next?'];
     if(g.assistant.device)return ['review','Finish signing in at OpenAI so we can get started.'];

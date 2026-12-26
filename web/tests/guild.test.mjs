@@ -130,7 +130,15 @@ test('guild startup distinguishes legacy, SSO, onboarding and guest runner acces
         }
         assert.match(await render('dawn'),/Set up with Dawn/);
         assert.match(await render('guild'),/Send invitation/);
+        ctx.boot.resources=[{id:'reviewer',kind:'agent',name:'Rey',role:'QA & testing '+danger}];
+        const profiles=await render('specialists');
+        assert.match(profiles,/QA &amp; testing &lt;img/);
+        assert.match(profiles,/Allow Dawn to propose virtual agents/);
+        assert.doesNotMatch(profiles,/name="enabled" checked/);
+        value.hiringEnabled=true;
+        assert.match(await render('specialists'),/name="enabled" checked/);
         value.owner=false;
+        assert.doesNotMatch(await render('specialists'),/data-op="hiring"|Save hiring settings/);
         assert.doesNotMatch(await render('dawn'),/Set up with Dawn/);
         assert.match(await render('dawn'),/Run settings &amp; retry|Run settings & retry/);
         assert.doesNotMatch(await render('guild'),/Send invitation|Rename guild|Remove/);
@@ -254,6 +262,12 @@ test('Dawn reacts to her own work, questions, offline status and review requests
     g.assistant.online=false;
     assert.equal(expression(),'concern');
     g.assistant.online=true;
+    job.id='routing';job.state='blocked';job.text='Do you approve the proposed handoff?';
+    assert.equal(expression(),'welcome');
+    assert.equal(jobExpression(job),'welcome');
+    job.text='Which venue?';g.decisions=[{id:job.id}];
+    assert.equal(expression(),'question');
+    g.decisions=[];
     job.state='review';
     assert.equal(expression(),'review');
     job.state='done';

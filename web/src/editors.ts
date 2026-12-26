@@ -1,3 +1,4 @@
+import { openDecision } from './decisions.js';
 import { guild } from './guild.js';
 import { command } from './api.js';
 import { applyFieldControls, protectedEdit } from './field-access.js';
@@ -111,10 +112,11 @@ function collectCustom(form: HTMLFormElement, base: Base, relations: Record<stri
             out[f.id] = v;
     }
 } return out; }
-export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Partial<WorkRecord> = {}): Promise<void> {
+export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Partial<WorkRecord> = {}, detailsOnly = false): Promise<void> {
     let detail: Detail | undefined;
     if (id)
         detail = await command<Detail>('records.get', { id });
+    if (guild && detail && !detailsOnly && !guild.decisions?.some(d=>d.recordId===id) && openDecision(ctx,detail,()=>void openRecordEditor(ctx,id,defaults,true).catch(e=>toast(errorMessage(e),'error')))) return;
     const base = ctx.boot.bases.find(b => b.id === (detail?.record.baseId || defaults.baseId || ctx.baseId));
     if (!base) {
         toast('Choose or create a base before adding work.', 'info');
@@ -148,6 +150,14 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
             summary.textContent = 'Project visibility changed. Reopen the picker to see available items.';
     });
     applyFieldControls(form, detail?.record.fieldAccess);
+    const decision=guild?.decisions?.find(item=>item.recordId===r.id);
+    if(detail&&decision){
+        const panel=document.createElement('section');
+        panel.className='record-agent-activity';
+        panel.innerHTML=`<strong>${esc(decision.agentName)} needs your input</strong><p>${esc(decision.question)}</p>
+            <a class="btn small" href="#decisions/${encodeURIComponent(decision.id)}" target="_blank" rel="noopener">Answer in Decisions ↗</a>`;
+        d.body.prepend(panel);
+    }
     const markDirty = () => form.dispatchEvent(new Event('input', { bubbles: true }));
     $('[data-parent-pick]', d.el).addEventListener('click', async () => { const picked = await pickRecords(ctx, r.parentId ? [r.parentId] : [], { single: true, baseId: base.id, exclude: r.id, title: 'Choose a parent item' }); if (picked !== null) {
         $<HTMLInputElement>('[name=parentId]', d.el).value = picked[0]?.id || '';

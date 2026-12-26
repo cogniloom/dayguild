@@ -83,7 +83,7 @@ func TestGuildPauseRunningLease(t *testing.T) {
 	claim := claimPauseTask(t, s)
 	id, lease := claim["id"].(string), claim["lease"].(string)
 	progress := codex.Event{ID: id, Lease: lease, Type: "progress", TurnID: "turn", Interactive: true,
-		Question: &codex.Question{RequestID: "date", Questions: []codex.PromptQuestion{{ID: "day", Question: "Which date?"}}}}
+		Question: &codex.Question{RequestID: "date", Questions: []codex.PromptQuestion{{ID: "day", Question: datesReason + "Which date?"}}}}
 	if err := s.GuildEvent(admin.ID, "worker", progress); err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +140,17 @@ func TestGuildPauseAllowsOtherAssignments(t *testing.T) {
 	parent := rec(t, s, active, "Milestone", 0)
 	task := call(t, s, "records.save", Record{BaseID: active.ID, ParentID: parent.ID, Title: "Active task", Kind: "task", Status: "backlog", Priority: "normal", Assignees: []string{"reviewer"}, Fields: map[string]any{"links": []string{r.ID}}}).(*Record)
 	call(t, s, "dependencies.save", Dependency{From: r.ID, To: parent.ID})
+	// Routine assignments stay quiet. Seed project notices to exercise scope.
+	if err := s.Store.Write(admin, func(tx *Tx) error {
+		for _, id := range []string{r.BaseID, active.ID} {
+			if e := tx.notice(admin.ID, id, "New assignment", "Check the assignment."); e != nil {
+				return e
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	setGuildPause(t, s, r.BaseID, true)
 	view, err := s.GuildView(admin)
 	if err != nil {

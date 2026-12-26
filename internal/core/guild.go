@@ -90,6 +90,10 @@ func (s *Service) SetGuildMemory(p Principal, note *GuildMemory) error {
 }
 
 type GuildPrivate struct {
+	// Independent of runner heartbeats and reconnects. A settings change
+	// invalidates proposals from every prior generation, even after re-enabling.
+	HiringEnabled    bool  `json:",omitempty"`
+	HiringVersion    int64 `json:",omitempty"`
 	Conversations    []guildConversation
 	MemoryNote       *GuildMemory
 	MemoryGeneration string
@@ -112,10 +116,13 @@ type GuildNotice struct {
 }
 type guildInbox struct {
 	GuildNotice
-	JobID, RequestID string
-	Recipient        string
-	Delivery         int
-	Next             int64
+	Recipient  string
+	Delivery   int
+	Next       int64
+	JobID      string `json:",omitempty"`
+	JobVersion int64  `json:",omitempty"`
+	TurnRef    string `json:",omitempty"`
+	RequestID  string `json:",omitempty"`
 }
 type GuildMember struct {
 	ID    string `json:"id"`
@@ -257,8 +264,8 @@ func (t *Tx) notice(id, projectID, title, body string) error {
 	return t.put(guildNotification, n)
 }
 
-// Only final committed assignment edges can start a job. The original actor
-// remains the payer. A handoff keeps the original actor and its limits.
+// A worker can resume unstarted assignments that were waiting for background access.
+// A handoff keeps the original actor and its limits.
 func (t *Tx) guildCommit() error {
 	tx := t.unrestricted()
 	var bases, users bool
@@ -318,16 +325,39 @@ func (t *Tx) guildCommit() error {
 				oldIDs[a] = true
 			}
 		}
-		var trail []string
+		var handoff *GuildJob
 		for _, j := range all[GuildJob](tx, guildRun) {
 			if j.RecordID != id {
 				continue
 			}
-			if j.State == "handed_off" && j.SourceVersion == r.Version-1 {
-				trail = j.Trail
+			if j.State == "handed_off" && j.SourceVersion == r.Version-1 && j.Owner == t.actor.ID && j.HandoffID != "" {
+				handoff = j
 			}
-			if j.live() && (closed || !hasString(r.Assignees, j.AgentID)) {
-				if e := j.finish(tx, "cancelled", "Task was closed or reassigned."); e != nil {
+			// An unstarted assignment may follow edits by the original member.
+			// Never replace a live turn's snapshot or approve a stale result.
+			if (j.live() || j.waitingForConnection()) && (closed || !hasString(r.Assignees, j.AgentID)) {
+				j.WaitingForBackground = false
+				msg := "Task was closed or reassigned."
+				if j.State == "review" {
+					msg += "\n" + j.Text
+				}
+				if e := j.finish(tx, "cancelled", msg); e != nil {
+					return e
+				}
+			} else if j.DecisionFrom != "" && (j.State == "queued" || j.waitingForConnection()) && j.SourceVersion != r.Version {
+				// A reply is scoped to the issue the member reviewed. Do
+				// not attach it or launch an implicit retry after an edit.
+				j.WaitingForBackground = false
+				if e := j.finish(tx, "blocked", "This task changed after your answer. Review it before retrying."); e != nil {
+					return e
+				}
+			} else if j.State == "review" && j.SourceVersion != r.Version {
+				if e := j.finish(tx, "blocked", "Task changed since this result. Review it before retrying.\n"+j.Text); e != nil {
+					return e
+				}
+			} else if (j.State == "queued" || j.waitingForConnection()) && j.Turns == 0 && j.Owner == t.actor.ID && j.SourceVersion != r.Version {
+				j.refreshAssignment(r)
+				if e := tx.put(guildRun, j); e != nil {
 					return e
 				}
 			}
@@ -358,26 +388,26 @@ func (t *Tx) guildCommit() error {
 				continue
 			}
 			person := tx.personal(u.ID)
-			job := newGuildJob(u.ID, "task")
-			job.AgentID = id
-			job.RecordID = r.ID
-			job.SourceVersion = r.Version
-			job.Trail = append(append([]string{}, trail...), id)
-			job.Input = r.Key + " · " + r.Title
+			job := assignmentJob(u.ID, r, id)
+			var trail []string
+			if handoff != nil && handoff.HandoffID == id {
+				job.HandoffFrom = handoff.ID
+				trail = handoff.Trail
+				job.Trail = append(append([]string{}, trail...), id)
+			}
 			job.TokenID = t.actor.TokenID
 			job.TokenScope = t.actor.TokenScope
 			if !person.Config.Background || !person.Config.Paired || !person.Config.Connected {
 				job.State = "blocked"
-				job.Text = "Connect your own worker and enable background work, then retry."
+				job.WaitingForBackground = true
+				job.Text = waitingForBackground
 			}
 			if len(job.Trail) > 6 || hasString(trail, id) {
 				job.State = "blocked"
-				job.Text = "Dawn needs a decision on a handoff cycle."
+				job.WaitingForBackground = false
+				job.Text = "The handoff stopped to prevent a cycle."
 			}
 			if e = tx.put(guildRun, job); e != nil {
-				return e
-			}
-			if e = tx.notice(u.ID, r.BaseID, "Agent assignment", a.Name+" · "+job.State); e != nil {
 				return e
 			}
 		}
@@ -530,7 +560,8 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 			d.Question = ""
 		}
 		a := t.personal(p.ID)
-		a.Config.Online = a.Seen > time.Now().Unix()-45
+		now := time.Now().Unix()
+		a.Config.Online = a.Seen > now-45
 		if a.DeviceUntil < time.Now().Unix() {
 			a.Config.Device = nil
 		}
@@ -540,9 +571,101 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 				members = append(members, GuildMember{u.ID, u.Name, u.Email, u.Role})
 			}
 		}
+		type publicJob struct {
+			ProjectID            string          `json:"projectId,omitempty"`
+			Working              bool            `json:"working"`
+			Model                string          `json:"model,omitempty"`
+			Effort               string          `json:"effort,omitempty"`
+			HandoffName          string          `json:"handoffName,omitempty"`
+			WaitingForBackground bool            `json:"waitingForBackground,omitempty"`
+			UpdatedAt            string          `json:"updatedAt"`
+			QueuePosition        int             `json:"queuePosition,omitempty"`
+			Activity             *codex.Activity `json:"activity,omitempty"`
+			Question             *codex.Question `json:"question,omitempty"`
+			TurnRef              string          `json:"turnRef,omitempty"`
+			Interactive          bool            `json:"interactive,omitempty"`
+			Pending              string          `json:"pending,omitempty"`
+			Followup             bool            `json:"followup,omitempty"`
+			ConversationID       string          `json:"conversationId,omitempty"`
+			ID                   string          `json:"id"`
+			Kind                 string          `json:"kind"`
+			State                string          `json:"state"`
+			AgentID              string          `json:"agentId"`
+			RecordID             string          `json:"recordId"`
+			Input                string          `json:"input"`
+			Text                 string          `json:"text"`
+			At                   string          `json:"at"`
+		}
+		// Filter for this member before computing counts and queue positions.
+		// Chat receipts and live work must survive bursts of task activity.
+		counts := map[string]map[string]int{"chat": {}, "task": {}}
+		var visible, queue []*GuildJob
+		allJobs := all[GuildJob](t, guildRun)
+		for _, j := range allJobs {
+			if j.Owner != p.ID || j.RecordID != "" && (!t.canRecord(p, j.RecordID, false) || t.hasFieldRestrictions(p)) {
+				continue
+			}
+			if byState := counts[j.Kind]; byState != nil {
+				byState[j.State]++
+			}
+			visible = append(visible, j)
+			if j.State == "queued" {
+				queue = append(queue, j)
+			}
+		}
+		sort.Slice(queue, func(i, j int) bool { return guildQueueLess(queue[i], queue[j]) })
+		positions := make(map[string]int, len(queue))
+		for index, j := range queue {
+			positions[j.ID] = index + 1
+		}
+		sort.Slice(visible, func(i, j int) bool {
+			if visible[i].At == visible[j].At {
+				return visible[i].ID > visible[j].ID
+			}
+			return visible[i].At > visible[j].At
+		})
+		remaining := map[string]int{"chat": 50, "task": 100, "other": 12}
+		jobs := []publicJob{}
+		for _, j := range visible {
+			bucket := j.Kind
+			if bucket != "chat" && bucket != "task" {
+				bucket = "other"
+			}
+			if !j.live() && remaining[bucket] <= 0 {
+				continue
+			}
+			remaining[bucket]--
+			handoff := ""
+			if j.HandoffID != "" && t.canEntity(p, "resource", t.raw("resource", j.HandoffID), false) {
+				if r, err := get[Resource](t, "resource", j.HandoffID); err == nil {
+					handoff = r.Name
+				}
+			}
+			pending := ""
+			if j.Pending != nil && !j.reconsidering() {
+				pending = j.Pending.Kind
+				if pending == "decision" {
+					pending = "answer"
+				}
+			}
+			jobs = append(jobs, publicJob{
+				ProjectID: j.projectID(t),
+				Working:   j.activelyWorking(now),
+				Model:     j.Model, Effort: j.Effort, HandoffName: handoff, WaitingForBackground: j.waitingForConnection(), UpdatedAt: j.UpdatedAt, QueuePosition: positions[j.ID],
+				Followup: j.Question != nil && t.isDecisionFollowup(j), TurnRef: j.TurnRef, Activity: j.Activity, Question: j.Question, Interactive: j.Interactive, Pending: pending, ConversationID: j.ConversationID, ID: j.ID, Kind: j.Kind, State: j.State, AgentID: j.AgentID, RecordID: j.RecordID, Input: j.Input, Text: j.Text, At: j.At})
+		}
+		cards, answered := t.decisionInbox(p, allJobs, visible)
+		pending, followups := []GuildDecision{}, []GuildDecision{}
+		for _, card := range cards {
+			if card.Followup {
+				followups = append(followups, card)
+			} else {
+				pending = append(pending, card)
+			}
+		}
 		notices := []GuildNotice{}
 		for _, n := range all[guildInbox](t, guildNotification) {
-			if n.Recipient == p.ID && n.visible(t, p) {
+			if n.Recipient == p.ID && !n.routineActivity() && n.visible(t, p) {
 				notices = append(notices, n.GuildNotice)
 			}
 		}
@@ -550,38 +673,29 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 		if len(notices) > 100 {
 			notices = notices[:100]
 		}
-		type publicJob struct {
-			Activity       *codex.Activity `json:"activity,omitempty"`
-			Question       *codex.Question `json:"question,omitempty"`
-			TurnRef        string          `json:"turnRef,omitempty"`
-			Interactive    bool            `json:"interactive,omitempty"`
-			Pending        string          `json:"pending,omitempty"`
-			ConversationID string          `json:"conversationId,omitempty"`
-			ID             string          `json:"id"`
-			Kind           string          `json:"kind"`
-			State          string          `json:"state"`
-			AgentID        string          `json:"agentId"`
-			RecordID       string          `json:"recordId"`
-			ProjectID      string          `json:"projectId,omitempty"`
-			Input          string          `json:"input"`
-			Text           string          `json:"text"`
-			At             string          `json:"at"`
-		}
-		jobs := []publicJob{}
-		for _, j := range all[GuildJob](t, guildRun) {
-			if j.Owner == p.ID && (j.RecordID == "" || t.canRecord(p, j.RecordID, false) && !t.hasFieldRestrictions(p)) {
-				pending := ""
-				if j.Pending != nil {
-					pending = j.Pending.Kind
-				}
-				jobs = append(jobs, publicJob{ProjectID: j.projectID(t), TurnRef: j.TurnRef, Activity: j.Activity, Question: j.Question, Interactive: j.Interactive, Pending: pending, ConversationID: j.ConversationID, ID: j.ID, Kind: j.Kind, State: j.State, AgentID: j.AgentID, RecordID: j.RecordID, Input: j.Input, Text: j.Text, At: j.At})
+		// A generic link to Decisions is useful only while an unanswered
+		// request exists. Do not retain a stack of stale prompts in the
+		// notification badge. Keep all original notifications in storage.
+		open := len(pending) > 0
+		for _, job := range jobs {
+			if job.State == "running" && job.Question != nil && job.Interactive && job.Pending == "" && !job.Followup {
+				open = true
+				break
 			}
 		}
-		sort.Slice(jobs, func(i, j int) bool { return jobs[i].At > jobs[j].At })
-		if len(jobs) > 50 {
-			jobs = jobs[:50]
+		visibleNotices := notices[:0]
+		for _, n := range notices {
+			if n.Title == "Decision needed" || n.Title == "Codex has a question" {
+				if !open {
+					continue
+				}
+				open = false
+			}
+			visibleNotices = append(visibleNotices, n)
 		}
-		out = map[string]any{"threads": a.publicThreads(), "memoryNote": a.MemoryNote, "id": s.TenantID, "userId": p.ID, "owner": p.IsAdmin(), "name": d.Name, "members": members, "limits": s.Store.guild, "setup": d, "assistant": a.Config, "profiles": a.Profiles, "jobs": jobs, "notifications": notices, "emailEnabled": a.EmailEnabled, "pushEnabled": len(a.Push) > 0}
+		notices = visibleNotices
+		out = map[string]any{"decisions": pending, "decisionFollowups": followups, "answeredDecisions": answered, "jobCounts": counts, "threads": a.publicThreads(), "memoryNote": a.MemoryNote, "id": s.TenantID, "userId": p.ID, "owner": p.IsAdmin(), "name": d.Name, "members": members, "limits": s.Store.guild, "setup": d, "assistant": a.Config, "profiles": a.Profiles, "jobs": jobs, "notifications": notices, "emailEnabled": a.EmailEnabled, "pushEnabled": len(a.Push) > 0}
+		out["hiringEnabled"], out["hiringVersion"] = a.HiringEnabled, a.HiringVersion
 		return nil
 	})
 	return out, e

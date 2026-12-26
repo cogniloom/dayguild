@@ -35,10 +35,16 @@ test('active workspace selection skips pauses, and changes are independent of or
 test('a pause removes cached questions and notices while preserving active work and personal chats',()=>{
     const snapshot={
         jobs:[{id:'decision',projectId:'atlas',question:{requestId:'answer'}},{id:'active',projectId:'other'},{id:'chat'}],
+        decisions:[{id:'hire',projectId:'atlas',hire:{role:'Auditor'}},{id:'active',projectId:'other'}],
+        decisionFollowups:[{id:'followup',projectId:'atlas'}],
+        answeredDecisions:[{id:'receipt',projectId:'atlas'},{id:'chat'}],
         notifications:[{id:'reminder',projectId:'atlas'},{id:'personal'}]
     };
     const filtered=visibleGuildWork(snapshot,new Set(['atlas']));
     assert.deepEqual(filtered.jobs.map(j=>j.id),['active','chat']);
+    assert.deepEqual(filtered.decisions.map(d=>d.id),['active']);
+    assert.deepEqual(filtered.decisionFollowups,[]);
+    assert.deepEqual(filtered.answeredDecisions.map(d=>d.id),['chat']);
     assert.deepEqual(filtered.notifications.map(n=>n.id),['personal']);
     assert.equal(visibleGuildWork(snapshot,new Set()).jobs.length,3);
 });
