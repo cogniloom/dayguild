@@ -17,18 +17,20 @@ import (
 const SchemaVersion = "8"
 
 type Store struct {
-	guild      *GuildLimits
-	onWork     func(string)
-	readLimits readLimits
-	mu         sync.RWMutex
-	lock       *os.File
-	closed     bool
-	db         *sqlite.DB
-	docs       map[string]map[string]json.RawMessage
-	revision   int64
-	subs       map[chan int64]struct{}
+	guild           *GuildLimits
+	onWork          func(string)
+	readLimits      readLimits
+	mu              sync.RWMutex
+	lock            *os.File
+	closed          bool
+	db              *sqlite.DB
+	docs            map[string]map[string]json.RawMessage
+	revision        int64
+	projectRevision int64
+	subs            map[chan int64]struct{}
 }
 type Tx struct {
+	paused      map[string]bool // project state cached for this transaction
 	readContext context.Context
 	store       *Store
 	changes     map[string]json.RawMessage
@@ -128,6 +130,8 @@ func openStore(path string, key []byte) (*Store, error) {
 			return fmt.Errorf("database revision is missing")
 		}
 		s.revision, err = strconv.ParseInt(rows[0]["value"].(string), 10, 64)
+		// Invalidate older tab snapshots when reconnecting after a restart.
+		s.projectRevision = s.revision
 		if err != nil || s.revision < 0 {
 			return fmt.Errorf("database revision is invalid")
 		}
@@ -156,7 +160,16 @@ func (s *Store) Close() error {
 	return err
 }
 func (s *Store) Backup(path string) error { return s.db.Backup(path) }
-func (s *Store) Revision() int64          { s.mu.RLock(); defer s.mu.RUnlock(); return s.revision }
+
+// ProjectRevision lets an open editor distinguish a visibility change from
+// ordinary activity. Sending a revision avoids disclosing names or IDs.
+func (s *Store) ProjectRevision() int64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.projectRevision
+}
+
+func (s *Store) Revision() int64 { s.mu.RLock(); defer s.mu.RUnlock(); return s.revision }
 func (s *Store) Read(fn func(*Tx) error) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -180,6 +193,26 @@ func (s *Store) Write(p Principal, fn func(*Tx) error) error {
 	}
 	if tx.dryRun {
 		return nil
+	}
+	// Fence in-flight automation in the same commit, after authorizing the
+	// project change. These internal transitions are not user edits.
+	projectChanged := false
+	for key := range tx.changes {
+		kind, id := splitKey(key)
+		if kind != "base" {
+			continue
+		}
+		old, _ := decode[Base](s.docs[kind][id])
+		paused := projectPaused(tx, id)
+		if paused == (old != nil && old.Paused) {
+			continue
+		}
+		projectChanged = true
+		if paused && old != nil {
+			if e := tx.pauseAutomation(id); e != nil {
+				return e
+			}
+		}
 	}
 	if s.guild != nil && len(tx.changes) > 0 {
 		if e := tx.guildCommit(); e != nil {
@@ -251,6 +284,9 @@ func (s *Store) Write(p Principal, fn func(*Tx) error) error {
 		}
 	}
 	s.revision = next
+	if projectChanged {
+		s.projectRevision = next
+	}
 	// Notify only after commit. A signal contains no data, and never grants
 	// a lease. An offline client always finds its durable queue on reconnect.
 	if s.onWork != nil {
@@ -350,6 +386,9 @@ func (t *Tx) put(kind string, obj Entity) error {
 	b, e := json.Marshal(obj)
 	if e != nil {
 		return fmt.Errorf("encode %s: %w", kind, e)
+	}
+	if kind == "base" {
+		delete(t.paused, m.ID)
 	}
 	t.changes[kind+"/"+m.ID] = b
 	return nil

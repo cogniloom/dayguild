@@ -40,3 +40,12 @@ The additive response fields are defined in [guild-state.ts](web/src/guild-state
 | POST `/guild/worker/event` | Authenticated runner updates include `progress` with bounded `activity` and optional `question`, `features` for discovery, and `thread` for scoped conversation completion. The service validates ownership, current lease and source authorization. |
 
 Treat question labels, tool summaries, output and diffs as untrusted text. Do not copy raw reasoning, local credentials, secret questions or raw App Server messages into the web feed. The local Studio terminal has no network route from Dayguild.
+
+## Pausing projects
+
+Open a project and choose **Pause project**. Everyone in the workspace sees the same pause state. The project stays in the sidebar with a **Paused** label. Open it and choose **Resume project** to restore its items and decisions.
+
+- `workspace.get` and `bases.list` expose `paused` and a permission hint, `canPause`, for projects. Use the current project schema and version with `bases.save` and an explicit `paused` boolean. Omitting it preserves the prior state. Changing it requires write access to that project.
+- Pausing hides that project's records, archived work, saved views, linked activity and decisions. It preserves assignments, recorded answers and dependencies. Separate projects retain their own state.
+- Active records with an authorized suspended predecessor report `pausedPrerequisite: true`. Paused links do not consume capacity or block the current schedule. A suspended prerequisite may still be essential. Agents should use an independent alternative when safe or defer the affected work. New links to paused work are rejected. Cycle checks include all retained links.
+- Queued work waits. A paused project cannot accept new worker results. Check interrupted runs before explicitly retrying them after resume. Work that has already reached an external service may still have effects. Existing deadlines and permission checks still apply.

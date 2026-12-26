@@ -81,6 +81,8 @@ type Field struct {
 }
 type Base struct {
 	Meta
+	Paused      bool                `json:"paused"`
+	CanPause    *bool               `json:"canPause,omitempty"` // current principal only, never persisted
 	FieldAccess *FieldAccess        `json:"fieldAccess,omitempty"`
 	Name        string              `json:"name"`
 	Description string              `json:"description"`

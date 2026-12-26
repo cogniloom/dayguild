@@ -10,18 +10,19 @@ import (
 
 type Computed struct {
 	Record
-	Actions        []string       `json:"actions"`
-	RollupEstimate float64        `json:"rollupEstimate"`
-	ActualHours    float64        `json:"actualHours"`
-	Cost           float64        `json:"cost"`
-	ForecastCost   float64        `json:"forecastCost"`
-	Completion     float64        `json:"completion"`
-	ChildCount     int            `json:"childCount"`
-	Depth          int            `json:"depth"`
-	Blocked        bool           `json:"blocked"`
-	Overdue        bool           `json:"overdue"`
-	ComputedFields map[string]any `json:"computed"`
-	FieldErrors    []string       `json:"fieldErrors"`
+	Actions            []string       `json:"actions"`
+	RollupEstimate     float64        `json:"rollupEstimate"`
+	ActualHours        float64        `json:"actualHours"`
+	Cost               float64        `json:"cost"`
+	ForecastCost       float64        `json:"forecastCost"`
+	Completion         float64        `json:"completion"`
+	ChildCount         int            `json:"childCount"`
+	Depth              int            `json:"depth"`
+	Blocked            bool           `json:"blocked"`
+	PausedPrerequisite bool           `json:"pausedPrerequisite,omitempty"`
+	Overdue            bool           `json:"overdue"`
+	ComputedFields     map[string]any `json:"computed"`
+	FieldErrors        []string       `json:"fieldErrors"`
 }
 type Query struct {
 	BaseID          string   `json:"baseId"`
@@ -576,6 +577,13 @@ func queryMode(t *Tx, q Query, indexed bool) (QueryResult, error) {
 					changed = true
 				}
 			}
+		}
+	}
+	// Skip paused projects before seeding the indexed graph. Even a direct
+	// request with showArchived must not retrieve their records.
+	for id := range allowed {
+		if projectPaused(t, id) {
+			delete(allowed, id)
 		}
 	}
 	var allRecords map[string]*Computed

@@ -31,6 +31,9 @@ func (s *Service) agentConfigCommand(p Principal, op string, data json.RawMessag
 					return Forbidden()
 				}
 				for _, i := range sharedList(t.unrestricted(), a.BaseID, kind, "") {
+					if projectPaused(t, i.BaseID) {
+						continue
+					}
 					var cfg struct {
 						Name            string `json:"name"`
 						Enabled         bool   `json:"enabled"`

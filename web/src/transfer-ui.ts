@@ -39,6 +39,7 @@ export function showImport(base: Base, refresh: () => Promise<void>) {
     </div>`,
         {
             wide: true,
+            projectId: base.id,
             footer: '<button type="button" class="btn" data-cancel>Cancel</button><button type="button" data-import class="btn primary" disabled>Import tasks</button>',
         },
     );

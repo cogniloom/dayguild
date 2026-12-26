@@ -25,6 +25,9 @@ func validURL(s string) bool {
 	return e == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil
 }
 func validateBase(t *Tx, b *Base) error {
+	if b.Paused && b.Kind != "project" {
+		return Bad("Only projects can be paused.")
+	}
 	if !text(b.Name, 120) || !prefixPattern.MatchString(b.Prefix) || !colorPattern.MatchString(b.Color) {
 		return Bad("Provide a base name, a 2–8 character uppercase prefix, and a valid colour.")
 	}

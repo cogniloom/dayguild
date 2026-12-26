@@ -24,6 +24,9 @@ func validatePipeline(t *Tx, p *Pipeline) error {
 		if _, e := get[Base](t, "base", p.BaseID); e != nil {
 			return e
 		}
+		if projectPaused(t, p.BaseID) {
+			return projectPausedError()
+		}
 	}
 	if p.Repository != "" && (!validURL(p.Repository) || !strings.HasPrefix(p.Repository, "https://")) {
 		return Bad("Repositories must use HTTPS without embedded credentials.")
@@ -82,6 +85,9 @@ func queueRun(t *Tx, pipelineID, recordID, commit string) (*Run, error) {
 		if p.BaseID != "" && r.BaseID != p.BaseID {
 			return nil, Bad("Linked work must belong to the pipeline's base.")
 		}
+		if projectPaused(t, r.BaseID) {
+			return nil, projectPausedError()
+		}
 	}
 	if commit != "" && !commitPattern.MatchString(commit) {
 		return nil, Bad("Invalid commit SHA.")
@@ -126,7 +132,7 @@ func (s *Service) Claim(worker string) (*Claim, error) {
 		runs := all[Run](t, "run")
 		sort.Slice(runs, func(i, j int) bool { return runs[i].CreatedAt < runs[j].CreatedAt })
 		for _, r := range runs {
-			if r.Status != "queued" || r.CancelRequested {
+			if r.Status != "queued" || r.CancelRequested || projectPaused(t, r.Pipeline.BaseID) || recordPaused(t, r.RecordID) {
 				continue
 			}
 			secret := Secret()

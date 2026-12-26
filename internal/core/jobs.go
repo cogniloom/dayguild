@@ -66,6 +66,7 @@ type JobPage struct {
 }
 type storedJob struct {
 	Job
+	BaseID      string `json:"baseId,omitempty"`
 	Actor       string `json:"actor"`
 	UserVersion int64  `json:"userVersion"`
 	TokenID     string `json:"tokenId,omitempty"`
@@ -80,6 +81,72 @@ type storedJob struct {
 type jobClaim struct {
 	id, lease string
 	ctx       context.Context
+}
+
+// Filter before pagination, counting and LIMIT 1 so even a long paused queue
+// cannot starve the next active project. Scope is private job metadata.
+const activeJobProjects = ` AND COALESCE(json_extract(json,'$.baseId'),'') NOT IN
+ (SELECT id FROM entities WHERE kind='base' AND json_extract(json,'$.paused')=1)`
+
+func jobProject(t *Tx, operation string, args []byte) string {
+	var target struct{ ID, BaseID, RecordID string }
+	if json.Unmarshal(args, &target) != nil {
+		return ""
+	}
+	if operation == "records.archive" {
+		target.RecordID = target.ID
+	}
+	if target.RecordID != "" {
+		if r, err := get[Record](t.unrestricted(), "record", target.RecordID); err == nil {
+			return r.BaseID
+		}
+	}
+	return target.BaseID
+}
+
+func jobProjectsReady(c *sqlite.Conn) (bool, error) {
+	rows, err := c.Query(`SELECT 1 FROM metadata WHERE key='job_projects_v1'`)
+	return len(rows) != 0, err
+}
+
+// Older queue rows retained only the encrypted command. Recover their project
+// before any visibility or dispatch query, in bounded batches under the queue
+// lock. Persist only the scope, preserving versions, leases and history. The
+// marker and updates commit together, so a failed upgrade can safely restart.
+func (s *Service) backfillJobProjects(t *Tx, c *sqlite.Conn) error {
+	done, err := jobProjectsReady(c)
+	if err != nil || done {
+		return err
+	}
+	var after int64
+	for {
+		rows, err := c.Query(`SELECT seq,json FROM background_jobs
+			WHERE seq>? AND state IN ('queued','running','retry_wait','dead_letter')
+			AND json_extract(json,'$.baseId') IS NULL AND json_extract(json,'$.payload')<>''
+			ORDER BY seq LIMIT 32`, after)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return c.Exec(`INSERT INTO metadata(key,value) VALUES('job_projects_v1','1')`)
+		}
+		for _, row := range rows {
+			after = row["seq"].(int64)
+			j, err := decode[storedJob](json.RawMessage(row["json"].(string)))
+			if err != nil {
+				return err
+			}
+			args, err := s.jobArguments(j)
+			if err != nil {
+				continue // A corrupt job still takes the normal invalid-command path.
+			}
+			if base := jobProject(t, j.Operation, args); base != "" {
+				if err := c.Exec(`UPDATE background_jobs SET json=json_set(json,'$.baseId',?) WHERE seq=?`, base, after); err != nil {
+					return err
+				}
+			}
+		}
+	}
 }
 
 func jobState(v string) bool {
@@ -185,6 +252,21 @@ func (s *Service) JobCommand(p Principal, op string, data json.RawMessage) (any,
 	if op == "jobs.enqueue" {
 		return s.enqueueJob(p, data)
 	}
+	// Scope recovery is internal maintenance. Keep the actual job reads under
+	// ReadAs and the caller's actor predicate. Avoid a write lock after upgrade.
+	var ready bool
+	if e := s.Store.db.With(func(c *sqlite.Conn) error {
+		var err error
+		ready, err = jobProjectsReady(c)
+		return err
+	}); e != nil {
+		return nil, e
+	}
+	if !ready {
+		if e := s.jobWrite(p, s.backfillJobProjects); e != nil {
+			return nil, e
+		}
+	}
 	if op == "jobs.list" {
 		q, e := input[JobQuery](data)
 		if e != nil {
@@ -209,7 +291,7 @@ func (s *Service) JobCommand(p Principal, op string, data json.RawMessage) (any,
 		out := JobPage{Jobs: []Job{}, Counts: map[string]int64{}, Supported: append([]string(nil), JobOperations...)}
 		e = s.Store.ReadAs(p, func(t *Tx) error {
 			return t.store.db.With(func(c *sqlite.Conn) error {
-				query := `SELECT seq,json FROM background_jobs WHERE actor=?`
+				query := `SELECT seq,json FROM background_jobs WHERE actor=?` + activeJobProjects
 				args := []any{p.ID}
 				if q.State != "" {
 					query += ` AND state=?`
@@ -236,7 +318,7 @@ func (s *Service) JobCommand(p Principal, op string, data json.RawMessage) (any,
 					}
 					out.Jobs = append(out.Jobs, j.summary(false))
 				}
-				rows, e = c.Query(`SELECT state,COUNT(*) AS n FROM background_jobs WHERE actor=? GROUP BY state`, p.ID)
+				rows, e = c.Query(`SELECT state,COUNT(*) AS n FROM background_jobs WHERE actor=?`+activeJobProjects+` GROUP BY state`, p.ID)
 				if e != nil {
 					return e
 				}
@@ -263,7 +345,7 @@ func (s *Service) JobCommand(p Principal, op string, data json.RawMessage) (any,
 				if e != nil {
 					return e
 				}
-				if j.Actor != p.ID {
+				if j.Actor != p.ID || projectPaused(t, j.BaseID) {
 					return Missing()
 				}
 				out = j.summary(true)
@@ -289,6 +371,9 @@ func (s *Service) JobCommand(p Principal, op string, data json.RawMessage) (any,
 		}
 		if j.Actor != p.ID {
 			return Missing()
+		}
+		if op != "jobs.cancel" && projectPaused(t, j.BaseID) {
+			return projectPausedError()
 		}
 		if a.Version != j.Version {
 			return Conflict()
@@ -372,15 +457,27 @@ func (s *Service) enqueueJob(p Principal, data json.RawMessage) (any, error) {
 	fingerprint := digestString(a.Operation + "\x00" + string(args) + "\x00" + strconv.FormatInt(requested, 10) + "\x00" + strconv.Itoa(attempts))
 	key := digestString(a.RequestID)
 	var existing *storedJob
-	find := func(c *sqlite.Conn) error {
+	find := func(t *Tx, c *sqlite.Conn) error {
 		rows, e := c.Query(`SELECT json FROM background_jobs WHERE actor=? AND request_hash=?`, p.ID, key)
 		if e != nil || len(rows) == 0 {
 			return e
 		}
 		existing, e = decode[storedJob](json.RawMessage(rows[0]["json"].(string)))
-		return e
+		if e != nil {
+			return e
+		}
+		// A repeated submission can arrive before the first read or claim.
+		if existing.BaseID == "" && existing.Fingerprint == fingerprint {
+			existing.BaseID = jobProject(t, a.Operation, args)
+		}
+		if projectPaused(t, existing.BaseID) {
+			return projectPausedError()
+		}
+		return nil
 	}
-	e = s.Store.ReadAs(p, func(t *Tx) error { return t.store.db.With(find) })
+	e = s.Store.ReadAs(p, func(t *Tx) error {
+		return t.store.db.With(func(c *sqlite.Conn) error { return find(t, c) })
+	})
 	if e != nil {
 		return nil, e
 	}
@@ -409,7 +506,7 @@ func (s *Service) enqueueJob(p Principal, data json.RawMessage) (any, error) {
 	j.Payload = base64.RawStdEncoding.EncodeToString(ciphertext)
 	e = s.jobWrite(p, func(t *Tx, c *sqlite.Conn) error {
 		// A second caller could enqueue between preflight and this transaction.
-		if e := find(c); e != nil {
+		if e := find(t, c); e != nil {
 			return e
 		}
 		if existing != nil {
@@ -418,6 +515,10 @@ func (s *Service) enqueueJob(p Principal, data json.RawMessage) (any, error) {
 			}
 			j = existing
 			return nil
+		}
+		j.BaseID = jobProject(t, j.Operation, args)
+		if projectPaused(t, j.BaseID) {
+			return projectPausedError()
 		}
 		if e := checkJobCapacity(c, p.ID); e != nil {
 			return e
@@ -455,8 +556,11 @@ func (s *Service) claimJob(ctx context.Context) (*storedJob, error) {
 		if e := ctx.Err(); e != nil {
 			return e
 		}
+		if e := s.backfillJobProjects(t, c); e != nil {
+			return e
+		}
 		now := time.Now().Unix()
-		rows, e := c.Query(`SELECT json FROM background_jobs WHERE (state IN ('queued','retry_wait') AND due_at<=?) OR (state='running' AND lease_until<=?) ORDER BY due_at,seq LIMIT 1`, now, now)
+		rows, e := c.Query(`SELECT json FROM background_jobs WHERE ((state IN ('queued','retry_wait') AND due_at<=?) OR (state='running' AND lease_until<=?))`+activeJobProjects+` ORDER BY due_at,seq LIMIT 1`, now, now)
 		if e != nil || len(rows) == 0 {
 			return e
 		}
@@ -494,6 +598,9 @@ func (t *Tx) fenceJob(claim *jobClaim) (*storedJob, error) {
 	if j.State != "running" || j.LeaseUntil <= time.Now().Unix() || subtle.ConstantTimeCompare([]byte(j.Lease), []byte(claim.lease)) != 1 {
 		return nil, errors.New("job lease is no longer active")
 	}
+	if projectPaused(t, j.BaseID) {
+		return nil, projectPausedError()
+	}
 	return j, nil
 }
 func (t *Tx) completeJob(c *sqlite.Conn) error {
@@ -516,12 +623,15 @@ func (t *Tx) completeJob(c *sqlite.Conn) error {
 	j.transition("succeeded", "")
 	return saveJob(c, j, false)
 }
-func (s *Service) executeClaim(ctx context.Context, j *storedJob) error {
+func (s *Service) jobArguments(j *storedJob) ([]byte, error) {
 	raw, e := base64.RawStdEncoding.DecodeString(j.Payload)
 	if e != nil {
-		return Bad("Invalid encrypted job.")
+		return nil, e
 	}
-	args, e := s.jobCrypt(j, raw, false)
+	return s.jobCrypt(j, raw, false)
+}
+func (s *Service) executeClaim(ctx context.Context, j *storedJob) error {
+	args, e := s.jobArguments(j)
 	if e != nil {
 		return Bad("Invalid encrypted job.")
 	}
@@ -579,6 +689,13 @@ func (s *Service) failJob(j *storedJob, cause error) error {
 		}
 		current.Lease = ""
 		current.LeaseUntil = 0
+		// Pause and resume may both have occurred between execution and the
+		// failure transaction. A pause is never a terminal version conflict.
+		if errors.Is(cause, errProjectPaused) || projectPaused(t, current.BaseID) {
+			current.Attempts--
+			current.transition("queued", "project_paused")
+			return saveJob(c, current, false)
+		}
 		if errors.Is(cause, context.Canceled) {
 			current.Attempts--
 			current.Due = time.Now().Unix()

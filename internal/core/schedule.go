@@ -205,10 +205,11 @@ func Plan(start string, revision int64, records []*Record, resources []*Resource
 	if e != nil {
 		return result, e
 	}
-	// Archiving a base removes its records from active capacity planning.
+	// Suspend links to paused work in the schedule only. The stored graph
+	// remains intact for cycle checks and is restored on resume.
 	activeBases := map[string]bool{}
 	for _, b := range bases {
-		activeBases[b.ID] = !b.Archived
+		activeBases[b.ID] = !b.Archived && !b.Paused
 	}
 	activeRecords := make([]*Record, 0, len(records))
 	for _, r := range records {

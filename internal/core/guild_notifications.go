@@ -12,6 +12,40 @@ type NoticeDelivery struct {
 	Devices   []GuildPush
 }
 
+func (j *GuildJob) notice(t *Tx, title, body, request string) error {
+	if u, _ := get[User](t.unrestricted(), "user", j.Owner); !activeUser(u) {
+		return nil
+	}
+	return t.put(guildNotification, &guildInbox{
+		Recipient: j.Owner, JobID: j.ID, RequestID: request,
+		GuildNotice: GuildNotice{ProjectID: j.projectID(t), Title: title, Body: body, At: Now()},
+	})
+}
+
+func (n *guildInbox) visible(t *Tx, p Principal) bool {
+	if n.ProjectID != "" && (projectPaused(t, n.ProjectID) || !t.allowed(p, "bases.read", n.ProjectID, "")) {
+		return false
+	}
+	if n.JobID != "" {
+		j, err := get[GuildJob](t, guildRun, n.JobID)
+		if err != nil || j.Owner != p.ID || (j.RecordID != "" && !t.canRecord(p, j.RecordID, false)) {
+			return false
+		}
+		// Revoked and answered turns no longer need input after resume.
+		return n.RequestID == "" || j.State == "running" && j.Question != nil && j.Question.RequestID == n.RequestID
+	}
+	if n.ProjectID == "" {
+		// Older alerts carried no identifying scope. Set those aside while
+		// a project is paused rather than guessing which task they describe.
+		for id := range t.store.docs["base"] {
+			if projectPaused(t, id) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (s *Service) GuildRename(p Principal, name string) error {
 	if !p.IsAdmin() || !text(name, 120) {
 		return Forbidden()
@@ -46,7 +80,7 @@ func (s *Service) GuildPreference(p Principal, operation, id string, enabled boo
 	return s.Store.Write(p, func(t *Tx) error {
 		if operation == "read" {
 			for _, n := range all[guildInbox](t, guildNotification) {
-				if n.Recipient == p.ID && !n.Read && (id == "" || id == n.ID) {
+				if n.Recipient == p.ID && !n.Read && (id == "" || id == n.ID) && n.visible(t, p) {
 					n.Read = true
 					if e := t.put(guildNotification, n); e != nil {
 						return e
@@ -97,6 +131,9 @@ func (s *Service) NextNotice() (*NoticeDelivery, error) {
 			}
 			t.silent = true
 			u, e := get[User](t, "user", n.Recipient)
+			if e == nil && activeUser(u) && !n.visible(t, principal(u)) {
+				continue
+			}
 			a := t.personal(n.Recipient)
 			if e != nil || !activeUser(u) || !a.EmailEnabled && len(a.Push) == 0 || n.Delivery >= 5 {
 				n.Delivery = -1

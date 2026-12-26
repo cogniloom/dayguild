@@ -9,7 +9,7 @@ export interface Preference {model: string; effort: string}
 export interface MemoryNote {project:string;topic:string;revision:number;body:string}
 export interface MemoryPreview extends MemoryNote {guildId:string;previewId:string}
 export interface Run {
-    id:string; kind:string; state:string; agentId:string; recordId:string; input:string; text:string; at:string;
+    id:string; kind:string; state:string; agentId:string; recordId:string; projectId?:string; input:string; text:string; at:string;
     conversationId?:string; turnRef?:string; interactive?:boolean; pending?:string;
     activity?:{
         status:string;message?:string;plan?:{step:string;status:string}[];diff?:string;
@@ -37,8 +37,14 @@ export interface Guild {
     profiles:(Preference & {resourceId:string; instructions:string})[];
     threads?:{id:string;name:string;active:boolean;archived:boolean;goal?:string;updated:string}[];
     jobs:Run[];
-    notifications:{id:string; title:string; body:string; at:string; read:boolean}[];
+    notifications:{id:string; projectId?:string; title:string; body:string; at:string; read:boolean}[];
     pushKey:string; pushEnabled:boolean; emailEnabled:boolean;
+}
+
+export function visibleGuildWork(g:Guild, paused:ReadonlySet<string>):Guild {
+    if (!paused.size) return g;
+    const visible = (item:{projectId?:string}) => !item.projectId || !paused.has(item.projectId);
+    return {...g, jobs:g.jobs.filter(visible), notifications:g.notifications.filter(visible)};
 }
 
 export function resolveModel(models:Model[], ...choices:Preference[]) {

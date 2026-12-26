@@ -63,6 +63,12 @@ func runAccess(t *Tx, p Principal, i *SharedItem, d runData) error {
 	if t.validatePrincipal(p) != nil || !t.canEntity(p, SharedEntityKind, mustRunJSON(i), true) {
 		return Forbidden()
 	}
+	if id := pausedRunProject(t, i.BaseID, d.RoleID, d.Sources); id != "" {
+		if !t.allowed(p, "bases.read", id, "") {
+			return Forbidden()
+		}
+		return projectPausedError()
+	}
 	for _, src := range d.Sources {
 		raw := t.unrestricted().raw(src.Kind, src.ID)
 		if src.Kind == "sharedItem" {
@@ -246,6 +252,9 @@ func (s *Service) EnqueueAgentRun(t *Tx, p Principal, a AgentRunInput) (*SharedI
 	return i, nil
 }
 func (s *Service) prepareAgentRun(t *Tx, p Principal, a AgentRunInput) (*SharedItem, error) {
+	if projectPaused(t, a.BaseID) && t.allowed(p, "bases.read", a.BaseID, "") {
+		return nil, projectPausedError()
+	}
 	role, e := sharedGet(t, a.RoleID)
 	if e != nil {
 		return nil, e

@@ -502,6 +502,14 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	ch, unsubscribe := s.Service.Store.Subscribe()
 	defer unsubscribe()
+	var sent int64
+	projectState := func() {
+		if rev := s.Service.Store.ProjectRevision(); rev > sent {
+			fmt.Fprintf(w, "event: project-state\ndata: %d\n\n", rev)
+			sent = rev
+		}
+	}
+	projectState()
 	fmt.Fprintf(w, "event: revision\ndata: %d\n\n", s.Service.Store.Revision())
 	f.Flush()
 	ticker := time.NewTicker(20 * time.Second)
@@ -514,6 +522,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			if _, _, e := s.authenticate(r); e != nil {
 				return
 			}
+			projectState()
 			fmt.Fprintf(w, "event: revision\ndata: %d\n\n", rev)
 			f.Flush()
 		case <-ticker.C:

@@ -261,6 +261,11 @@ func (s *Service) ScheduleSkills(now time.Time) error {
 			if !t.canEntity(p, SharedEntityKind, raw, true) || !planningSourcesAllowed(t, p, current) {
 				return nil
 			}
+			// A paused source configured on the role should defer only this
+			// skill, without consuming its occurrence or blocking other skills.
+			if v.Execution.Enabled && pausedRunProject(t, skill.BaseID, v.Execution.RoleID, v.Sources) != "" {
+				return nil
+			}
 			key := skill.ID + "/" + due.UTC().Format(time.RFC3339)
 			for _, i := range sharedList(t, skill.BaseID, "occurrence", skill.ID) {
 				if i.Key == key {

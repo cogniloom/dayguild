@@ -2,7 +2,7 @@ import { guild } from './guild.js';
 import { command } from './api.js';
 import { applyFieldControls, protectedEdit } from './field-access.js';
 import type { UIContext, WorkRecord, ComputedRecord, Detail, Base, Field, SavedView, Filter, Resource, QueryResult, Schedule, Baseline, TimeEntry, Status } from './types.js';
-import { emptyMeta, isWriter, isAdmin, can, recordCan } from './types.js';
+import { activeBase, emptyMeta, isWriter, isAdmin, can, recordCan } from './types.js';
 import { $, esc, icon, button, option, options, field, input, formDialog, dialog, confirmDialog, value, values, toast, errorMessage, plainRecord, hours, money, dateLabel, dayDiff, avatar, initials } from './ui.js';
 import { columnNames, displayValue } from './views.js';
 const clone = <T>(v: T): T => structuredClone(v);
@@ -11,7 +11,7 @@ const bool = (f: HTMLFormElement, name: string): boolean => new FormData(f).has(
 const comma = (s: string): string[] => [...new Set(s.split(',').map(v => v.trim()).filter(Boolean))];
 const metaDefaults = { ...emptyMeta() };
 function checked(label: string, name: string, on: boolean, extra = ''): string { return `<label class="check-row"><input type="checkbox" name="${esc(name)}" ${on ? 'checked' : ''} ${extra}><span>${esc(label)}</span></label>`; }
-function baseSelect(ctx: UIContext, selected = '', required = false): string { return `<select name="baseId" ${required ? 'required' : ''}>${required ? '' : option('', 'Workspace-wide', selected)}${ctx.boot.bases.filter(b => !b.archived).map(b => option(b.id, b.name, selected)).join('')}</select>`; }
+function baseSelect(ctx: UIContext, selected = '', required = false): string { return `<select name="baseId" ${required ? 'required' : ''}>${required ? '' : option('', 'Workspace-wide', selected)}${ctx.boot.bases.filter(activeBase).map(b => option(b.id, b.name, selected)).join('')}</select>`; }
 function peopleChecks(ctx: UIContext, name: string, ids: string[]): string { return `<div class="check-grid people">${ctx.boot.resources.filter(r => !r.archived || ids.includes(r.id)).map(r => `<label class="check-row"><input type="checkbox" name="${name}" value="${r.id}" ${ids.includes(r.id) ? 'checked' : ''}>${avatar(r)}<span>${esc(r.name)}${r.archived ? ' (archived)' : ''}</span></label>`).join('') || '<p class="muted">Add resources before assigning work.</p>'}</div>`; }
 /** Search-backed picker: large workspaces never render every record in a select. */
 export async function pickRecords(ctx: UIContext, selected: string[] = [], opts: {
@@ -120,6 +120,7 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
         toast('Choose or create a base before adding work.', 'info');
         return;
     }
+    if (base.paused) { toast('This project is paused.', 'info'); return; }
     if (!detail && !can(ctx, 'records.write', base.id))
         return;
     const r: WorkRecord = detail ? plainRecord(detail.record) : { ...emptyMeta(), baseId: base.id, key: '', title: '', description: '', kind: base.types.includes('task') ? 'task' : base.types[0], status: base.statuses[0].id, priority: 'normal', parentId: '', assignees: [], estimate: 0, start: '', notBefore: '', due: '', deadline: '', progress: 0, fields: {}, tags: [], position: 0, archived: false, ...defaults };
@@ -138,6 +139,14 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
         await ctx.refresh(true);
     }, { panel: true, subtitle: `${base.name} · ${id ? (r.archived ? 'Archived work' : `Version ${r.version}`) : 'Changes are shared across every view'}`, submit: id ? 'Save changes' : 'Create work item' });
     const form = $<HTMLFormElement>('form', d.el);
+    d.el.dataset.projectId = base.id;
+    // An active project's unsaved form may contain labels from another project.
+    // Keep the draft and the original relationship values, hide stale previews.
+    d.el.addEventListener('project-visibility', e => {
+        if (!(e as CustomEvent).detail.newPause) return;
+        for (const summary of d.el.querySelectorAll<HTMLElement>('[data-relation-summary]:has(.tag)'))
+            summary.textContent = 'Project visibility changed. Reopen the picker to see available items.';
+    });
     applyFieldControls(form, detail?.record.fieldAccess);
     const markDirty = () => form.dispatchEvent(new Event('input', { bubbles: true }));
     $('[data-parent-pick]', d.el).addEventListener('click', async () => { const picked = await pickRecords(ctx, r.parentId ? [r.parentId] : [], { single: true, baseId: base.id, exclude: r.id, title: 'Choose a parent item' }); if (picked !== null) {
@@ -165,9 +174,33 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
         extra.className = 'record-extras';
         d.body.append(extra);
         let currentTab = 'activity';
+        const dependencies = (detail: Detail) => {
+            const notice = detail.record.pausedPrerequisite
+                ? `<div class="hint-box">${icon('pause')}<span>A prerequisite is in a paused project. Its link is suspended until that project resumes. Check whether this item can proceed independently.</span></div>`
+                : '';
+            const rows = detail.dependencies.map(dep => { const predecessor = dep.to === r.id; const linked = ctx.records.find(x => x.id === (predecessor ? dep.from : dep.to)); return `<div class="dependency-row">${icon('link')}<span><strong>${predecessor ? 'Blocked by' : 'Blocks'} ${esc(linked?.key || 'record')}</strong><small>${esc(linked?.title || (predecessor ? dep.from : dep.to))} · ${dep.lag} day lag</small></span>${allowed('records.write') ? `<button class="icon-btn" type="button" aria-label="Remove dependency" data-dependency-remove="${dep.id}">${icon('trash')}</button>` : ''}</div>`; }).join('');
+            return notice + rows || '<p class="muted">No dependencies. Add a predecessor to express the sequence of work.</p>';
+        };
         const drawExtra = () => { if (!detail)
-            return; extra.innerHTML = `<div class="detail-actions">${!r.archived ? `${allowed('comments.write') ? button('Add comment', 'extra-comment', 'file') : ''}${allowed('time.write') && !detail.record.childCount ? button('Log time', 'extra-time', 'clock') : ''}${allowed('records.write') ? button('Add dependency', 'extra-dependency', 'link') : ''}${can(ctx, 'records.write', base.id) ? button('Create child', 'extra-child', 'plus') : ''}` : ''}${button('Copy link', 'extra-copy', 'link')}${allowed('records.write') ? button(r.archived ? 'Restore' : 'Archive', 'extra-archive', 'archive', r.archived ? '' : 'ghost') : ''}</div><div class="detail-tabs"><button type="button" data-extra-tab="github" class="${currentTab === 'github' ? 'active' : ''}">GitHub</button><button type="button" data-extra-tab="activity" class="${currentTab === 'activity' ? 'active' : ''}">Activity (${detail.activity?.length || 0})</button><button type="button" data-extra-tab="comments" class="${currentTab === 'comments' ? 'active' : ''}">Comments (${detail.comments.length})</button><button type="button" data-extra-tab="dependencies" class="${currentTab === 'dependencies' ? 'active' : ''}">Dependencies (${detail.dependencies.length})</button><button type="button" data-extra-tab="time" class="${currentTab === 'time' ? 'active' : ''}">Time (${detail.timeEntries.length})</button></div><div data-extra-content>${currentTab === 'github' ? '<div data-record-github>Loading repository links…</div>' : currentTab === 'activity' ? `<div class="audit-list">${(detail.activity || []).map(a => `<div class="audit-entry">${icon('history')}<div><p><strong>${esc(a.actor)}</strong> · ${esc(a.action.replaceAll('.', ' '))}</p><small>${esc(dateLabel(a.at, { dateStyle: 'medium', timeStyle: 'short' }))}</small></div></div>`).join('') || '<p class="muted">No activity recorded.</p>'}</div>` : currentTab === 'comments' ? detail.comments.map(c => { const u = ctx.boot.users.find(u => u.id === c.authorId); return `<div class="comment"><div class="comment-avatar">${esc(initials(u?.name || 'User'))}</div><div class="comment-main"><header><strong>${esc(u?.name || 'User')}</strong><span>${esc(dateLabel(c.createdAt, { dateStyle: 'medium', timeStyle: 'short' }))}</span></header><p>${esc(c.body)}</p></div></div>`; }).join('') || '<p class="muted">No comments yet.</p>' : currentTab === 'dependencies' ? detail.dependencies.map(dep => { const predecessor = dep.to === r.id; const linked = ctx.records.find(x => x.id === (predecessor ? dep.from : dep.to)); return `<div class="dependency-row">${icon('link')}<span><strong>${predecessor ? 'Blocked by' : 'Blocks'} ${esc(linked?.key || 'record')}</strong><small>${esc(linked?.title || (predecessor ? dep.from : dep.to))} · ${dep.lag} day lag</small></span>${allowed('records.write') ? `<button class="icon-btn" type="button" aria-label="Remove dependency" data-dependency-remove="${dep.id}">${icon('trash')}</button>` : ''}</div>`; }).join('') || '<p class="muted">No dependencies. Add a predecessor to express the sequence of work.</p>' : detail.timeEntries.map(t => `<div class="time-row">${avatar(ctx.boot.resources.find(x => x.id === t.resourceId))}<span><strong>${hours(t.hours)} · ${esc(ctx.boot.resources.find(x => x.id === t.resourceId)?.name)}</strong><small>${esc(dateLabel(t.date))} · ${esc(t.note)}</small></span>${allowed('time.write') ? `<button class="icon-btn" type="button" data-time-edit="${t.id}" aria-label="Edit time entry">${icon('edit')}</button>` : ''}</div>`).join('') || '<p class="muted">No time logged yet.</p>'}</div>`; };
+            return; extra.innerHTML = `<div class="detail-actions">${!r.archived ? `${allowed('comments.write') ? button('Add comment', 'extra-comment', 'file') : ''}${allowed('time.write') && !detail.record.childCount ? button('Log time', 'extra-time', 'clock') : ''}${allowed('records.write') ? button('Add dependency', 'extra-dependency', 'link') : ''}${can(ctx, 'records.write', base.id) ? button('Create child', 'extra-child', 'plus') : ''}` : ''}${button('Copy link', 'extra-copy', 'link')}${allowed('records.write') ? button(r.archived ? 'Restore' : 'Archive', 'extra-archive', 'archive', r.archived ? '' : 'ghost') : ''}</div><div class="detail-tabs"><button type="button" data-extra-tab="github" class="${currentTab === 'github' ? 'active' : ''}">GitHub</button><button type="button" data-extra-tab="activity" class="${currentTab === 'activity' ? 'active' : ''}">Activity (${detail.activity?.length || 0})</button><button type="button" data-extra-tab="comments" class="${currentTab === 'comments' ? 'active' : ''}">Comments (${detail.comments.length})</button><button type="button" data-extra-tab="dependencies" class="${currentTab === 'dependencies' ? 'active' : ''}">Dependencies (${detail.dependencies.length})</button><button type="button" data-extra-tab="time" class="${currentTab === 'time' ? 'active' : ''}">Time (${detail.timeEntries.length})</button></div><div data-extra-content>${currentTab === 'github' ? '<div data-record-github>Loading repository links…</div>' : currentTab === 'activity' ? `<div class="audit-list">${(detail.activity || []).map(a => `<div class="audit-entry">${icon('history')}<div><p><strong>${esc(a.actor)}</strong> · ${esc(a.action.replaceAll('.', ' '))}</p><small>${esc(dateLabel(a.at, { dateStyle: 'medium', timeStyle: 'short' }))}</small></div></div>`).join('') || '<p class="muted">No activity recorded.</p>'}</div>` : currentTab === 'comments' ? detail.comments.map(c => { const u = ctx.boot.users.find(u => u.id === c.authorId); return `<div class="comment"><div class="comment-avatar">${esc(initials(u?.name || 'User'))}</div><div class="comment-main"><header><strong>${esc(u?.name || 'User')}</strong><span>${esc(dateLabel(c.createdAt, { dateStyle: 'medium', timeStyle: 'short' }))}</span></header><p>${esc(c.body)}</p></div></div>`; }).join('') || '<p class="muted">No comments yet.</p>' : currentTab === 'dependencies' ? dependencies(detail) : detail.timeEntries.map(t => `<div class="time-row">${avatar(ctx.boot.resources.find(x => x.id === t.resourceId))}<span><strong>${hours(t.hours)} · ${esc(ctx.boot.resources.find(x => x.id === t.resourceId)?.name)}</strong><small>${esc(dateLabel(t.date))} · ${esc(t.note)}</small></span>${allowed('time.write') ? `<button class="icon-btn" type="button" data-time-edit="${t.id}" aria-label="Edit time entry">${icon('edit')}</button>` : ''}</div>`).join('') || '<p class="muted">No time logged yet.</p>'}</div>`; };
         const reloadExtra = async () => { detail = await command<Detail>('records.get', { id: r.id }); drawExtra(); await ctx.refresh(); };
+        let linkRevision = 0;
+        d.el.addEventListener('project-visibility', async () => {
+            // Temporary suspension can change either end of a dependency.
+            // Refresh only the linked data so an unrelated draft survives.
+            const revision = ++linkRevision;
+            detail!.dependencies = [];
+            if (currentTab === 'dependencies') drawExtra();
+            try {
+                const next = await command<Detail>('records.get', { id: r.id });
+                if (!d.el.open || revision !== linkRevision) return;
+                detail!.dependencies = next.dependencies;
+                detail!.record.pausedPrerequisite = next.record.pausedPrerequisite;
+                if (currentTab !== 'github') drawExtra();
+            } catch (e) {
+                if (d.el.open && revision === linkRevision) toast(errorMessage(e), 'error');
+            }
+        });
         extra.addEventListener('click', async (e) => {
             const target = (e.target as Element).closest<HTMLElement>('button');
             if (!target)
@@ -188,7 +221,7 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
                     return;
                 }
                 if (target.dataset.timeEdit) {
-                    openTimeEditor(ctx, r.id, detail!.timeEntries.find(t => t.id === target.dataset.timeEdit), reloadExtra);
+                    openTimeEditor(ctx, r, detail!.timeEntries.find(t => t.id === target.dataset.timeEdit), reloadExtra);
                     return;
                 }
                 switch (target.dataset.action) {
@@ -196,7 +229,7 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
                         formDialog('Add a comment', field('Comment', `<textarea name="body" required maxlength="20000" rows="6" placeholder="Share context, a decision or an update…"></textarea>`), async (f) => { await command('comments.create', { recordId: r.id, body: value(f, 'body') }); currentTab = 'comments'; await reloadExtra(); }, { submit: 'Post comment' });
                         break;
                     case 'extra-time':
-                        openTimeEditor(ctx, r.id, undefined, reloadExtra);
+                        openTimeEditor(ctx, r, undefined, reloadExtra);
                         break;
                     case 'extra-dependency':
                         await openDependencyEditor(ctx, r, async () => { currentTab = 'dependencies'; await reloadExtra(); });
@@ -230,29 +263,31 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
     if (!readonly)
         $<HTMLInputElement>('[name=title]', d.el).focus();
 }
-export function openTimeEditor(ctx: UIContext, recordId: string, entry?: TimeEntry, done?: () => Promise<void>): void {
+export function openTimeEditor(ctx: UIContext, record: Pick<WorkRecord, 'id' | 'baseId'>, entry?: TimeEntry, done?: () => Promise<void>): void {
+    const { id: recordId, baseId: projectId } = record;
     const resources = ctx.boot.resources.filter(r => !r.archived || r.id === entry?.resourceId);
     const chosen = entry?.resourceId || resources.find(r => r.userId === ctx.boot.user.id)?.id || resources[0]?.id || '';
     formDialog(entry ? 'Edit logged time' : 'Log time', `<div class="form-grid">${field('Resource', `<select name="resourceId" required>${resources.map(r => option(r.id, r.name, chosen)).join('')}</select>`)}${field('Date', input('date', entry?.date || ctx.boot.today, 'date', 'required'))}${field('Hours', input('hours', entry?.hours || 1, 'number', 'required min="0.01" max="24" step="0.01"'))}</div>${field('Note', `<textarea name="note" maxlength="2000" rows="3">${esc(entry?.note || '')}</textarea>`)}`, async (form) => { await command('times.save', { ...(entry || emptyMeta()), recordId, resourceId: value(form, 'resourceId'), date: value(form, 'date'), hours: Number(value(form, 'hours')), note: value(form, 'note') }); toast('Time entry saved.'); if (done)
         await done();
     else
-        await ctx.refresh(); }, { submit: 'Save time entry' });
+        await ctx.refresh(); }, { projectId, submit: 'Save time entry' });
 }
 export async function openDependencyEditor(ctx: UIContext, r: WorkRecord, done?: () => Promise<void>): Promise<void> {
     const selected = await pickRecords(ctx, [], { single: true, exclude: r.id, title: 'Choose a predecessor' });
     if (!selected?.length)
         return;
     const from = selected[0];
-    formDialog('Add a dependency', `<div class="hint-box">${icon('link')}<span><strong>${esc(r.title)}</strong> can start after <strong>${esc(from.title)}</strong> finishes.</span></div>${field('Additional lag (calendar days)', input('lag', 0, 'number', 'min="0" max="3650" step="1"'), 'With zero lag, the successor starts on its next working day after the predecessor finishes. Summary links expand to their leaf tasks.')}`, async (f) => { await command('dependencies.save', { ...emptyMeta(), from: from.id, to: r.id, lag: Number(value(f, 'lag')) }); toast('Dependency added.'); if (done)
+    const d = formDialog('Add a dependency', `<div class="hint-box">${icon('link')}<span><strong>${esc(r.title)}</strong> can start after <strong>${esc(from.title)}</strong> finishes.</span></div>${field('Additional lag (calendar days)', input('lag', 0, 'number', 'min="0" max="3650" step="1"'), 'With zero lag, the successor starts on its next working day after the predecessor finishes. Summary links expand to their leaf tasks.')}`, async (f) => { await command('dependencies.save', { ...emptyMeta(), from: from.id, to: r.id, lag: Number(value(f, 'lag')) }); toast('Dependency added.'); if (done)
         await done();
     else
         await ctx.refresh(); }, { submit: 'Add dependency' });
+    d.el.dataset.projectId = from.baseId;
 }
 export function createBase(ctx: UIContext, kind = 'project'): void {
     if (!isWriter(ctx))
         return;
     const choices = [['project', 'folder', 'Project', 'Tasks, dependencies, timelines and delivery.'], ['product', 'box', 'Product', 'Ideas, customer evidence and prioritisation.'], ['portfolio', 'grid', 'Portfolio', 'Connect initiatives and track the whole picture.'], ['custom', 'layers', 'Custom base', 'Your own record types, fields and workflows.']];
-    const d = formDialog('Create a base', `<div class="choice-grid">${choices.map(([id, ico, title, desc]) => `<label class="choice"><input type="radio" name="kind" value="${id}" ${id === kind ? 'checked' : ''}><div><strong>${icon(ico)} ${title}</strong><small>${desc}</small></div></label>`).join('')}</div>${field('Name', input('name', '', 'text', 'required maxlength="120" placeholder="e.g. Customer platform"'))}<div class="form-grid">${field('Key prefix', input('prefix', '', 'text', 'required pattern="[A-Z][A-Z0-9]{1,7}" maxlength="8" placeholder="PLAT"'), '2–8 uppercase letters or numbers, starting with a letter.')}${field('Parent base', `<select name="parentId">${option('', 'Top level')}${ctx.boot.bases.filter(b => !b.archived).map(b => option(b.id, b.name)).join('')}</select>`)}</div><div class="hint-box">${icon('layers')}<span>Every view uses the same records. You can change the schema, workflow and views after creating the base.</span></div>`, async (f) => { const base = await command<Base>('bases.create', { kind: value(f, 'kind'), name: value(f, 'name'), prefix: value(f, 'prefix').toUpperCase(), parentId: value(f, 'parentId') }); await ctx.refresh(true); location.hash = 'base/' + base.id; toast('Base created with saved views.'); }, { submit: 'Create base' });
+    const d = formDialog('Create a base', `<div class="choice-grid">${choices.map(([id, ico, title, desc]) => `<label class="choice"><input type="radio" name="kind" value="${id}" ${id === kind ? 'checked' : ''}><div><strong>${icon(ico)} ${title}</strong><small>${desc}</small></div></label>`).join('')}</div>${field('Name', input('name', '', 'text', 'required maxlength="120" placeholder="e.g. Customer platform"'))}<div class="form-grid">${field('Key prefix', input('prefix', '', 'text', 'required pattern="[A-Z][A-Z0-9]{1,7}" maxlength="8" placeholder="PLAT"'), '2–8 uppercase letters or numbers, starting with a letter.')}${field('Parent base', `<select name="parentId">${option('', 'Top level')}${ctx.boot.bases.filter(activeBase).map(b => option(b.id, b.name)).join('')}</select>`)}</div><div class="hint-box">${icon('layers')}<span>Every view uses the same records. You can change the schema, workflow and views after creating the base.</span></div>`, async (f) => { const base = await command<Base>('bases.create', { kind: value(f, 'kind'), name: value(f, 'name'), prefix: value(f, 'prefix').toUpperCase(), parentId: value(f, 'parentId') }); await ctx.refresh(true); location.hash = 'base/' + base.id; toast('Base created with saved views.'); }, { submit: 'Create base' });
     const name = $<HTMLInputElement>('[name=name]', d.el), prefix = $<HTMLInputElement>('[name=prefix]', d.el);
     let auto = true;
     prefix.addEventListener('input', () => { auto = false; prefix.value = prefix.value.toUpperCase(); });
@@ -291,9 +326,11 @@ export function configureBase(ctx: UIContext, base: Base): void {
         return;
     let fields = clone(base.fields || []), statuses = clone(base.statuses), transitions = clone(base.transitions || {});
     const statusRows = () => statuses.map(s => `<div class="schema-status" data-status-id="${s.id}">${field('Name', input('status-name:' + s.id, s.name, 'text', 'required maxlength="60"'))}${field('ID', input('status-id:' + s.id, s.id, 'text', 'required pattern="[a-z][a-z0-9_]{0,47}" readonly'))}${field('Category', `<select name="status-category:${s.id}">${options(['todo', 'active', 'done'], s.category)}</select>`)}${field('WIP limit', input('status-wip:' + s.id, s.wip, 'number', 'min="0" max="100000" step="1"'))}${field('Colour', input('status-color:' + s.id, s.color, 'color'))}<button class="icon-btn remove-status" type="button" aria-label="Remove ${esc(s.name)} status" data-remove-status="${s.id}">${icon('trash')}</button></div>`).join('');
-    const d = formDialog('Configure ' + base.name, `<div class="form-grid">${field('Base name', input('name', base.name, 'text', 'required maxlength="120"'))}${field('Key prefix', input('prefix', base.prefix, 'text', 'required pattern="[A-Z][A-Z0-9]{1,7}" maxlength="8" readonly'), 'Stable once created.')}${field('Type', `<select name="kind">${options(['portfolio', 'project', 'product', 'custom'], base.kind)}</select>`)}${field('Parent', `<select name="parentId">${option('', 'Top level', base.parentId)}${ctx.boot.bases.filter(b => b.id !== base.id && !b.archived).map(b => option(b.id, b.name, base.parentId)).join('')}</select>`)}</div>${field('Description', `<textarea name="description" maxlength="10000" rows="3">${esc(base.description)}</textarea>`)}<div class="form-grid three">${field('Budget', input('budget', base.budget, 'number', 'min="0" step="0.01"'))}${field('Workspace currency', input('currency', base.currency, 'text', `required pattern="[A-Z]{3}" maxlength="3" ${ctx.boot.bases.length > 1 ? 'readonly' : ''}`), 'Resource rates and all base budgets use this currency; no FX conversion.')}${field('Base colour', input('color', base.color, 'color'))}</div>${field('Item types', input('types', base.types.join(', '), 'text', 'required'), 'Comma-separated stable IDs, e.g. task, epic, bug, milestone, risk, release.')}<h3 class="section-title">Workflow ${button('Add status', 'schema-add-status', 'plus', 'small')}</h3><div class="schema-rows" data-schema-statuses>${statusRows()}</div><div class="button-group">${button('Configure allowed transitions', 'schema-transitions', 'branch', 'small')}<span class="muted" data-transition-summary style="font-size:10px">${Object.keys(transitions).length ? 'Restricted workflow' : 'Any transition allowed'}</span></div><p class="view-note">WIP limit 0 means no limit. Categories control whether work is not started, active, or complete.</p><h3 class="section-title">Custom fields ${button('Add field', 'schema-add-field', 'plus', 'small')}</h3><div class="schema-rows" data-schema-fields></div>${checked('Archive this base (records are retained)', 'archived', base.archived)}`, async (form) => {
+    const d = formDialog('Configure ' + base.name, `<div class="form-grid">${field('Base name', input('name', base.name, 'text', 'required maxlength="120"'))}${field('Key prefix', input('prefix', base.prefix, 'text', 'required pattern="[A-Z][A-Z0-9]{1,7}" maxlength="8" readonly'), 'Stable once created.')}${field('Type', `<select name="kind">${options(['portfolio', 'project', 'product', 'custom'], base.kind)}</select>`)}${field('Parent', `<select name="parentId">${option('', 'Top level', base.parentId)}${ctx.boot.bases.filter(b => b.id !== base.id && (activeBase(b) || b.id === base.parentId)).map(b => option(b.id, b.name, base.parentId)).join('')}</select>`)}</div>${field('Description', `<textarea name="description" maxlength="10000" rows="3">${esc(base.description)}</textarea>`)}<div class="form-grid three">${field('Budget', input('budget', base.budget, 'number', 'min="0" step="0.01"'))}${field('Workspace currency', input('currency', base.currency, 'text', `required pattern="[A-Z]{3}" maxlength="3" ${ctx.boot.bases.length > 1 ? 'readonly' : ''}`), 'Resource rates and all base budgets use this currency; no FX conversion.')}${field('Base colour', input('color', base.color, 'color'))}</div>${field('Item types', input('types', base.types.join(', '), 'text', 'required'), 'Comma-separated stable IDs, e.g. task, epic, bug, milestone, risk, release.')}<h3 class="section-title">Workflow ${button('Add status', 'schema-add-status', 'plus', 'small')}</h3><div class="schema-rows" data-schema-statuses>${statusRows()}</div><div class="button-group">${button('Configure allowed transitions', 'schema-transitions', 'branch', 'small')}<span class="muted" data-transition-summary style="font-size:10px">${Object.keys(transitions).length ? 'Restricted workflow' : 'Any transition allowed'}</span></div><p class="view-note">WIP limit 0 means no limit. Categories control whether work is not started, active, or complete.</p><h3 class="section-title">Custom fields ${button('Add field', 'schema-add-field', 'plus', 'small')}</h3><div class="schema-rows" data-schema-fields></div>${checked('Archive this base (records are retained)', 'archived', base.archived)}`, async (form) => {
         captureStatuses();
         const next = { ...base, name: value(form, 'name'), kind: value(form, 'kind'), prefix: value(form, 'prefix'), parentId: value(form, 'parentId'), description: value(form, 'description'), budget: base.fieldAccess && !base.fieldAccess.writable.includes('budget') ? base.budget : Number(value(form, 'budget')), currency: value(form, 'currency'), color: value(form, 'color'), types: comma(value(form, 'types')), statuses, fields, transitions, archived: bool(form, 'archived') };
+        delete next.canPause;
+        delete next.fieldAccess;
         await command('bases.save', next);
         await ctx.refresh(true);
         toast('Base configuration saved.');
@@ -353,7 +390,7 @@ export function configureView(ctx: UIContext, view: SavedView | undefined, done?
         await ctx.refresh(true);
         done?.(saved);
         toast('View saved.');
-    }, { wide: true, submit: view ? 'Save view' : 'Create view' });
+    }, { wide: true, projectId: base.id, submit: view ? 'Save view' : 'Create view' });
     $('[name=type]', d.el).addEventListener('change', e => { $('[data-view-hint]', d.el).textContent = viewDescriptions[(e.target as HTMLSelectElement).value]; });
     d.el.addEventListener('click', e => { const target = (e.target as Element).closest<HTMLElement>('[data-column-up],[data-column-down]'); if (!target)
         return; const row = target.closest<HTMLElement>('.column-choice')!; if (target.hasAttribute('data-column-up') && row.previousElementSibling)
@@ -368,7 +405,7 @@ export function filterEditor(ctx: UIContext, current: Filter[], done: (filters: 
     let items = filters.map((f, i) => ({ key: String(i), ...f }));
     const ops: Record<string, string> = { eq: 'is', ne: 'is not', contains: 'contains', in: 'is one of', gt: 'greater than', gte: 'at least', lt: 'less than', lte: 'at most', empty: 'is empty', not_empty: 'is not empty' };
     const rows = () => items.map(f => `<div class="filter-editor-row" data-filter-row="${f.key}"><select name="filter-field:${f.key}" aria-label="Filter field">${Object.entries(names).map(([id, name]) => option(id, name, f.field)).join('')}</select><select name="filter-op:${f.key}" aria-label="Filter operator">${Object.entries(ops).map(([id, name]) => option(id, name, f.op)).join('')}</select><input name="filter-value:${f.key}" aria-label="Filter value" value="${esc(Array.isArray(f.value) ? f.value.join(', ') : f.value ?? '')}" placeholder="Value or comma-separated values"><button class="icon-btn" type="button" data-remove-filter="${f.key}" aria-label="Remove filter">${icon('x')}</button></div>`).join('');
-    const d = formDialog('Filter this view', `<p class="muted" style="font-size:12px">Show items that match <strong>all</strong> conditions. Numeric fields compare numbers; dates use YYYY-MM-DD. Status and type values use their stable IDs.</p>${base ? `<p class="view-note">Status IDs: ${base.statuses.map(s => `${esc(s.name)} = <code>${esc(s.id)}</code>`).join(' · ')}</p>` : ''}<div class="filter-editor" data-filters>${rows()}</div>${button('Add condition', 'filter-add', 'plus', 'small')}<div class="hint-box">${icon('filter')}<span>Filters affect the current view only. Use Save view in the toolbar to keep your changes for everyone.</span></div>`, async (f) => { capture(f); filters = items.map(({ field, op, value }) => ({ field, op, value })); done(filters); }, { wide: true, submit: 'Apply filters' });
+    const d = formDialog('Filter this view', `<p class="muted" style="font-size:12px">Show items that match <strong>all</strong> conditions. Numeric fields compare numbers; dates use YYYY-MM-DD. Status and type values use their stable IDs.</p>${base ? `<p class="view-note">Status IDs: ${base.statuses.map(s => `${esc(s.name)} = <code>${esc(s.id)}</code>`).join(' · ')}</p>` : ''}<div class="filter-editor" data-filters>${rows()}</div>${button('Add condition', 'filter-add', 'plus', 'small')}<div class="hint-box">${icon('filter')}<span>Filters affect the current view only. Use Save view in the toolbar to keep your changes for everyone.</span></div>`, async (f) => { capture(f); filters = items.map(({ field, op, value }) => ({ field, op, value })); done(filters); }, { wide: true, projectId: base?.id, submit: 'Apply filters' });
     const form = $<HTMLFormElement>('form', d.el);
     const capture = (form: HTMLFormElement) => { items = items.map(f => { const field = value(form, 'filter-field:' + f.key), op = value(form, 'filter-op:' + f.key), text = value(form, 'filter-value:' + f.key); const custom = base?.fields.find(f => 'fields.' + f.id === field); const numeric = ['estimate', 'actualHours', 'completion', 'cost', 'forecastCost'].includes(field) || custom?.type === 'number' || custom?.type === 'formula' || custom?.type === 'rollup'; let val: unknown = text; if (['blocked', 'overdue'].includes(field) || custom?.type === 'checkbox')
         val = text.toLowerCase() === 'true';

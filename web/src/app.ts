@@ -3,14 +3,14 @@ import { products } from './product-formats.js';
 import { exportFor } from './transfers.js';
 import { captureConnect, resumeConnect } from './guild-connect.js';
 import { nativeReady, nativeSignOut } from './guild-native.js';
-import { guild, guildMode, guildPages, detectGuild, mountGuild, ssoEntry, watchGuild } from './guild.js';
+import { guild, guildMode, guildPages, detectGuild, mountGuild, refreshProjectVisibility, ssoEntry, watchGuild } from './guild.js';
 import { renderQueryProfile } from './query-profile.js';
 import { workspaceEntry } from './workspaces.js';
 import { identityEntry } from './identity-entry.js';
 import { hiddenField } from './field-access.js';
 import { ApiError, command, login, logout, request, session } from './api.js';
 import type { Base, Boot, ComputedRecord, Detail, Query, QueryResult, SavedView, UIContext } from './types.js';
-import { emptyMeta, isWriter, can, recordCan } from './types.js';
+import { activeBase, canPauseProject, emptyMeta, isWriter, can, pauseChanged, projectPauseUpdate, recordCan } from './types.js';
 import { $, button, confirmDialog, dialog, errorMessage, esc, field, formDialog, hours, icon, iconButton, initials, localDate, num, option, plainRecord, progress, toast, value, viewIcon } from './ui.js';
 import { baselineEditor, configureBase, configureView, createBase, filterEditor, openRecordEditor, resourceEditor, scheduleEditor } from './editors.js';
 import { columnNames, rawValue, renderView } from './views.js';
@@ -30,8 +30,39 @@ const unsafeDraft = () => !!document.querySelector('dialog[data-dirty=true], [da
 const pendingEdits = () => editing() || unsafeDraft() || viewDirty;
 root.addEventListener('input', e => { const form=(e.target as Element).closest<HTMLFormElement>('[data-content] form'); if(form) form.dataset.dirty='true'; });
 root.addEventListener('change', e => { const form=(e.target as Element).closest<HTMLFormElement>('[data-content] form'); if(form) form.dataset.dirty='true'; });
-const loadBoot = async () => { const b = await request<Boot>('/api/v1/bootstrap'); b.bases ??= []; b.views ??= []; b.resources ??= []; b.users ??= []; boot = b; latestRevision = Math.max(latestRevision, b.revision); if (ctx)
-    ctx.boot = b; };
+let bootstrapRevision = 0;
+async function loadBoot(snapshot?: Boot): Promise<boolean> {
+    const b = snapshot || await request<Boot>('/api/v1/bootstrap');
+    b.bases ??= []; b.views ??= []; b.resources ??= []; b.users ??= [];
+    if (boot?.user.id === b.user.id && b.revision < bootstrapRevision) return false;
+    const changed = !!boot && pauseChanged(boot.bases, b.bases);
+    const previousBases = boot?.bases || [];
+    boot = b;
+    bootstrapRevision = b.revision;
+    latestRevision = Math.max(latestRevision, b.revision);
+    if (ctx) ctx.boot = b;
+    if (changed) {
+        const paused = new Set(b.bases.filter(project => project.paused).map(project => project.id));
+        const newPause = previousBases.some(project => !project.paused && paused.has(project.id));
+        for (const [id, r] of selected) if (paused.has(r.baseId)) selected.delete(id);
+        ctx.records = ctx.records.filter(r => !paused.has(r.baseId));
+        // A pause in another tab must also hide a record or decision already open
+        // here. Close its child dialogs, but leave unrelated editors alone.
+        let closeChildren = false;
+        for (const d of document.querySelectorAll<HTMLDialogElement>('#dialogs dialog[open]')) {
+            const selectedProject = d.querySelector<HTMLSelectElement>('select[name=baseId]')?.value;
+            // Audit details and workspace searches may contain several projects
+            // without a reliable project ID for each line of the snapshot.
+            const mixedScope = d.querySelector('[data-audit-detail], [data-palette-results], [data-picker-results], [data-baseline-result], [data-plan-result], [data-export-state], [data-gh-work], .job-history');
+            if (paused.has(d.dataset.projectId || '') || paused.has(selectedProject || '') || (newPause && mixedScope))
+                closeChildren = true;
+            if (closeChildren) d.close();
+            else d.dispatchEvent(new CustomEvent('project-visibility', { detail: { newPause } }));
+        }
+        if (guild) refreshProjectVisibility(paused);
+    }
+    return changed;
+}
 function myResources(): string[] { return boot?.resources.filter(r => r.userId === boot?.user.id && !r.archived).map(r => r.id) || []; }
 function getQuery(): Query {
     const filters = [...(view?.filters || [])];
@@ -39,10 +70,24 @@ function getQuery(): Query {
         filters.push({ field: 'assignees', op: 'intersects', value: myResources() });
     return { baseId: base?.id || '', search, filters, sortBy: view?.sortBy || 'position', sortDir: view?.sortDir || 'asc', includeChildren: view?.includeChildren ?? true, showArchived: view?.showArchived ?? false, offset, limit: ['table', 'list'].includes(view?.type) ? pageSize : 2000 };
 }
-async function refresh(full = false): Promise<void> {
+async function refresh(full = false, snapshot?: Boot): Promise<void> {
     try {
         if (full) {
-            await loadBoot();
+            const changed = await loadBoot(snapshot);
+            if (changed) {
+                drawSidebar();
+                if (guild && root.querySelector('.guild-ui form[data-dirty=true]') && pageName !== 'notifications') {
+                    refreshNeeded = true;
+                    showRefreshBanner();
+                    return;
+                }
+                if (base && !!base.paused !== !!boot!.bases.find(b => b.id === base!.id)?.paused) {
+                    routeKey = '';
+                    await route();
+                    return;
+                }
+                queryResult = undefined;
+            }
             if (base)
                 base = boot!.bases.find(b => b.id === base!.id);
             if (view?.id && !viewDirty) {
@@ -67,7 +112,7 @@ function nav(label: string, target: string, ico: string): string { return `<butt
 function drawSidebar(): void {
     if (!boot || !root.querySelector('.sidebar'))
         return;
-    $('.sidebar', root).innerHTML = `<div class="brand"><span class="brand-mark"><img src="/assets/dayguild-mark.svg" alt=""></span><span class="brand-name">Dayguild</span><small>${esc(boot.version.split('.').slice(0, 2).join('.'))}</small></div><button type="button" class="workspace-switch" data-nav="${guild?'guild':boot.workspacesEnabled?'workspaces':'portfolio'}"><span class="workspace-logo">D</span><span><strong data-guild-name>${esc(guild?.name||boot.workspaceName||'Your workspace')}</strong><small>${guild?'Switch & manage':'One source of truth'}</small></span>${icon('down')}</button><nav class="sidebar-scroll" aria-label="Workspace navigation"><div class="nav-section"><div class="nav-label">Workspace</div>${guild?nav('Dawn','dawn','dawn')+nav('Notifications','notifications','bell')+nav('Your guild','guild','users')+nav('Codex','codex','bolt')+nav('Agent profiles','specialists','robot'):''}${nav('Overview', 'portfolio', 'grid')}${nav('Brands & attention', 'brands', 'layers')}${nav('Inbox', 'inbox', 'file')}${nav('Project', 'project', 'folder')}${nav(guild?'Manual agents':'Agents', 'agents', 'users')}${nav(guild?'Manual runs':'Agent runs', 'agent-runs', 'play')}${nav('My work', 'my-work', 'checkCircle')}</div><div class="nav-section"><div class="nav-label">Workspace bases ${can(ctx, 'bases.write') ? iconButton('Create a base', 'create-base', 'plus') : ''}</div>${boot.bases.filter(b => !b.archived).map(b => `<button class="nav-item ${base?.id === b.id ? 'active' : ''}" data-nav="base/${b.id}" ${base?.id === b.id ? 'aria-current="page"' : ''}><i class="base-dot" style="background:${esc(b.color)}"></i><span class="nav-text">${esc(b.name)}</span>${b.kind === 'portfolio' ? icon('layers', 'small') : ''}</button>`).join('') || '<p class="sidebar-empty">No bases yet. Create a project, product or portfolio to begin.</p>'}</div><div class="nav-section"><div class="nav-label">Plan & deliver</div>${nav('Resources', 'resources', 'users')}${nav('Delivery', 'delivery', 'branch')}${nav('GitHub', 'github', 'code')}${nav('Automations', 'automations', 'bolt')}${nav('Documents', 'documents', 'file')}${nav('Time & costs', 'time', 'clock')}</div><div class="nav-section"><div class="nav-label">Workspace</div>${nav('Activity', 'activity', 'history')}${nav('Operation history','operations','checkCircle')}${nav('Background jobs','jobs','clock')}${boot.user.role==='admin'?nav('Access control','access','shield'):''}${!guild&&boot.access?.identityManagement?nav('People & onboarding','people','users'):''}${!guild&&boot.workspacesEnabled?nav('Workspaces','workspaces','layers'):''}${guild?'':nav('Account security','account','lock')}${nav('Settings', 'settings', 'settings')}</div></nav><a class="sidebar-about" href="/site">About Dayguild <span aria-hidden="true">↗</span></a><div class="sidebar-footer"><span class="comment-avatar">${esc(initials(boot.user.name))}</span><div class="user-info"><strong>${esc(boot.user.name)}</strong><small>${esc(boot.user.role)}</small></div>${iconButton('Sign out', 'logout', 'logout')}</div>`;
+    $('.sidebar', root).innerHTML = `<div class="brand"><span class="brand-mark"><img src="/assets/dayguild-mark.svg" alt=""></span><span class="brand-name">Dayguild</span><small>${esc(boot.version.split('.').slice(0, 2).join('.'))}</small></div><button type="button" class="workspace-switch" data-nav="${guild?'guild':boot.workspacesEnabled?'workspaces':'portfolio'}"><span class="workspace-logo">D</span><span><strong data-guild-name>${esc(guild?.name||boot.workspaceName||'Your workspace')}</strong><small>${guild?'Switch & manage':'One source of truth'}</small></span>${icon('down')}</button><nav class="sidebar-scroll" aria-label="Workspace navigation"><div class="nav-section"><div class="nav-label">Workspace</div>${guild?nav('Dawn','dawn','dawn')+nav('Notifications','notifications','bell')+nav('Your guild','guild','users')+nav('Codex','codex','bolt')+nav('Agent profiles','specialists','robot'):''}${nav('Overview', 'portfolio', 'grid')}${nav('Brands & attention', 'brands', 'layers')}${nav('Inbox', 'inbox', 'file')}${nav('Project', 'project', 'folder')}${nav(guild?'Manual agents':'Agents', 'agents', 'users')}${nav(guild?'Manual runs':'Agent runs', 'agent-runs', 'play')}${nav('My work', 'my-work', 'checkCircle')}</div><div class="nav-section"><div class="nav-label">Workspace bases ${can(ctx, 'bases.write') ? iconButton('Create a base', 'create-base', 'plus') : ''}</div>${boot.bases.filter(b => !b.archived).map(b => `<button class="nav-item ${base?.id === b.id ? 'active' : ''}" data-nav="base/${b.id}" ${base?.id === b.id ? 'aria-current="page"' : ''}><i class="base-dot" style="background:${esc(b.color)}"></i><span class="nav-text">${esc(b.name)}</span>${b.paused ? '<span class="project-status">Paused</span>' : b.kind === 'portfolio' ? icon('layers', 'small') : ''}</button>`).join('') || '<p class="sidebar-empty">No bases yet. Create a project, product or portfolio to begin.</p>'}</div><div class="nav-section"><div class="nav-label">Plan & deliver</div>${nav('Resources', 'resources', 'users')}${nav('Delivery', 'delivery', 'branch')}${nav('GitHub', 'github', 'code')}${nav('Automations', 'automations', 'bolt')}${nav('Documents', 'documents', 'file')}${nav('Time & costs', 'time', 'clock')}</div><div class="nav-section"><div class="nav-label">Workspace</div>${nav('Activity', 'activity', 'history')}${nav('Operation history','operations','checkCircle')}${nav('Background jobs','jobs','clock')}${boot.user.role==='admin'?nav('Access control','access','shield'):''}${!guild&&boot.access?.identityManagement?nav('People & onboarding','people','users'):''}${!guild&&boot.workspacesEnabled?nav('Workspaces','workspaces','layers'):''}${guild?'':nav('Account security','account','lock')}${nav('Settings', 'settings', 'settings')}</div></nav><a class="sidebar-about" href="/site">About Dayguild <span aria-hidden="true">↗</span></a><div class="sidebar-footer"><span class="comment-avatar">${esc(initials(boot.user.name))}</span><div class="user-info"><strong>${esc(boot.user.name)}</strong><small>${esc(boot.user.role)}</small></div>${iconButton('Sign out', 'logout', 'logout')}</div>`;
 }
 function drawShell(): void {
     root.innerHTML = `<div class="app-shell"><aside class="sidebar" id="workspace-navigation"></aside><button class="mobile-backdrop" aria-label="Close navigation" hidden></button><main class="main" id="main" tabindex="-1"><header class="global-header">${iconButton('Open navigation', 'menu', 'menu', 'aria-controls="workspace-navigation" aria-expanded="false"')}<div class="breadcrumbs" aria-label="Location"><span>Workspace</span>${icon('chevron')}<span data-breadcrumb>Overview</span></div><div class="global-tools">${guild?`<button class="icon-btn g-alert" data-nav="notifications" aria-label="Notifications">${icon('bell')}<span data-unread hidden></span></button>`:''}<button class="search-trigger" data-action="command-palette" aria-label="Search workspace">${icon('search')}<span>Search workspace</span><kbd>⌘ K</kbd></button><span class="live-indicator" role="status" data-connection><i></i>Connecting</span>${iconButton('Switch colour theme', 'theme', 'moon')}${iconButton('Help and keyboard shortcuts', 'help', 'help')}</div></header><div data-page-head></div><div class="stale-banner" data-refresh-banner hidden>${icon('history')}<p>New workspace changes are available. Refresh when you’re ready.</p>${button('Refresh', 'refresh', 'history', 'small')}</div><div data-view-controls></div><section class="workspace-content" data-content aria-label="Workspace content" aria-live="polite"></section></main></div>`;
@@ -138,15 +183,16 @@ async function route(): Promise<void> {
 }
 function drawHead(): void {
     const page = pageTitles[pageName], title = base?.name || page?.name || (pageName === 'my-work' ? 'My work' : 'Workspace overview'), ico = base ? (base.kind === 'portfolio' ? 'layers' : base.kind === 'product' ? 'box' : 'folder') : page?.icon || (pageName === 'my-work' ? 'checkCircle' : 'grid');
-    const description = base?.description || page?.description || (pageName === 'my-work' ? 'Every item assigned to your linked resources, across the workspace.' : 'Portfolio, product and delivery. The same work, seen from every angle.');
+    const description = base?.paused ? '' : base?.description || page?.description || (pageName === 'my-work' ? 'Every item assigned to your linked resources, across the workspace.' : 'Portfolio, product and delivery. The same work, seen from every angle.');
     $('[data-breadcrumb]', root).textContent = base?.kind || page?.name || 'Overview';
     document.title = title + ' · Dayguild';
-    const actions = page ? '' : `${base && can(ctx, 'bases.write', base.id) ? button('Configure', 'configure-base', 'settings') : ''}${can(ctx, 'schedule.manage') ? button('Plan schedule', 'schedule', 'gantt') : ''}${(base ? can(ctx, 'records.write', base.id) : isWriter(ctx)) ? button('New item', 'new-item', 'plus', 'primary') : ''}`;
+    const pause = base && canPauseProject(ctx, base) ? button('Pause project', 'pause-project', 'pause', '', 'title="Hide items and decisions and pause agent work for everyone"') : '';
+    const actions = page || base?.paused ? '' : `${pause}${base && can(ctx, 'bases.write', base.id) ? button('Configure', 'configure-base', 'settings') : ''}${can(ctx, 'schedule.manage') ? button('Plan schedule', 'schedule', 'gantt') : ''}${(base ? can(ctx, 'records.write', base.id) : isWriter(ctx)) ? button('New item', 'new-item', 'plus', 'primary') : ''}`;
     $('[data-page-head]', root).innerHTML = `<section class="page-heading"><span class="heading-icon">${icon(ico)}</span><div class="heading-copy"><h1>${esc(title)}${base ? `<span class="base-kind">${esc(base.kind)}</span>` : ''}</h1><p class="description">${esc(description)}</p></div><div class="heading-actions">${actions}</div></section>`;
 }
 function drawControls(): void {
     const target = $('[data-view-controls]', root);
-    if (pageTitles[pageName]) {
+    if (pageTitles[pageName] || base?.paused) {
         target.innerHTML = '';
         return;
     }
@@ -170,6 +216,16 @@ async function renderData(): Promise<void> {
     const signal = controller.signal;
     const content = $<HTMLElement>('[data-content]', root);
     content.classList.toggle('page-content', !!pageTitles[pageName]);
+    if (base?.paused) {
+        content.innerHTML = `<section class="empty-state" data-project-paused>
+            ${icon('pause')}<h2>Project paused</h2>
+            <p>Items and decisions are hidden for everyone. Agents won’t start new work here until the project resumes.</p>
+            ${canPauseProject(ctx, base) ? button('Resume project', 'resume-project', 'play', 'primary') : ''}
+        </section>`;
+        refreshNeeded = latestRevision > bootstrapRevision;
+        showRefreshBanner();
+        return;
+    }
     if (!queryResult || pageTitles[pageName])
         content.innerHTML = `<div class="loading-state"><img class="loading-mark" src="/assets/dayguild-mark.svg" alt="Dayguild"><span>Loading your workspace…</span></div>`;
     try {
@@ -225,13 +281,13 @@ async function mutateRecord(id: string, fieldName: string, newValue: unknown): P
     toast('Item updated.');
 }
 async function addItem(defaults: Partial<ComputedRecord> = {}): Promise<void> {
-    if (!isWriter(ctx))
+    if (!isWriter(ctx) || base?.paused)
         return;
     if (base) {
         await openRecordEditor(ctx, undefined, defaults);
         return;
     }
-    const bases = boot!.bases.filter(b => !b.archived && can(ctx, 'records.write', b.id));
+    const bases = boot!.bases.filter(b => activeBase(b) && can(ctx, 'records.write', b.id));
     if (!bases.length) {
         if (can(ctx, 'bases.write')) createBase(ctx); else toast('No base allows new work items.', 'info');
         return;
@@ -282,6 +338,7 @@ async function exportRecords(): Promise<void> {
             let rev: number | undefined;
             for (let start = 0;; start += 2000) {
                 const q = await command<QueryResult>('records.list', { ...snapshot, offset: start, limit: 2000 });
+                if (!d.el.open) return;
                 if (rev !== undefined && q.revision !== rev)
                     throw new Error('The workspace changed during export. Retry for a consistent snapshot.');
                 rev = q.revision;
@@ -329,7 +386,7 @@ function commandPalette(): void {
         const { signal } = queryController;
         const text = input.value.trim().toLowerCase();
         index = 0;
-        const commands = [{ name: 'Create a work item', action: 'new-item', icon: 'plus', capability: 'records.write' }, { name: 'Plan workspace schedule', action: 'schedule', icon: 'gantt', capability: 'schedule.manage' }, { name: 'Create a base', action: 'create-base', icon: 'folder', capability: 'bases.write' }, ...Object.entries(pageTitles).map(([key, p]) => ({ name: p.name, nav: key, icon: p.icon })), ...boot!.bases.filter(b => !b.archived).map(b => ({ name: b.name, nav: 'base/' + b.id, icon: 'folder' }))].filter(c => (!('action' in c) || (c.capability === 'records.write' ? isWriter(ctx) : can(ctx, c.capability))) && c.name.toLowerCase().includes(text)).slice(0, 12);
+        const commands = [{ name: 'Create a work item', action: 'new-item', icon: 'plus', capability: 'records.write' }, { name: 'Plan workspace schedule', action: 'schedule', icon: 'gantt', capability: 'schedule.manage' }, { name: 'Create a base', action: 'create-base', icon: 'folder', capability: 'bases.write' }, ...Object.entries(pageTitles).map(([key, p]) => ({ name: p.name, nav: key, icon: p.icon })), ...boot!.bases.filter(b => !b.archived).map(b => ({ name: b.name + (b.paused ? ' · Paused' : ''), nav: 'base/' + b.id, icon: 'folder' }))].filter(c => (!('action' in c) || (c.capability === 'records.write' ? isWriter(ctx) : can(ctx, c.capability))) && c.name.toLowerCase().includes(text)).slice(0, 12);
         results.innerHTML = commands.map(c => `<button class="palette-result" role="option" ${'nav' in c ? `data-palette-nav="${esc(c.nav)}"` : `data-palette-action="${esc(c.action)}"`}>${icon(c.icon)}<span>${esc(c.name)}</span><small>Action</small></button>`).join('');
         mark();
         if (text.length < 2)
@@ -368,6 +425,24 @@ function commandPalette(): void {
     void searchNow();
 }
 function help(): void { dialog('Work with fewer clicks', `<div class="settings-row"><strong>Find anything</strong><kbd>Ctrl / ⌘ K</kbd></div><div class="settings-row"><strong>New item</strong><kbd>N</kbd></div><div class="settings-row"><strong>Search current view</strong><kbd>/</kbd></div><div class="settings-row"><strong>Save the active editor</strong><kbd>Ctrl / ⌘ S</kbd></div><div class="settings-row"><strong>Close an editor</strong><kbd>Escape</kbd></div><hr><p><a href="https://dayguild.com/docs/" target="_blank" rel="noopener">Documentation</a> · <a href="https://dayguild.com/docs/migrate/" target="_blank" rel="noopener">Migration guides</a> · <a href="/site">Explore Dayguild →</a></p><p><a href="https://dayguild.com/privacy/">Privacy</a> · <a href="https://dayguild.com/terms/">Terms</a> · <a href="https://dayguild.com/imprint/">Imprint</a></p><h3>One base, different perspectives</h3><p>A record edited in the table immediately changes in the board, Gantt, calendar and reports. Filters, grouping and visible columns can be saved per view. Estimates belong to leaf items; parent effort is a rollup.</p><p style="margin-top:12px">Configure schemas and workflow transitions under Configure base. Resource calendars and time off control the scheduler. Delivery commands run only on a separately configured, trusted-code runner.</p>`); }
+async function setProjectPaused(paused: boolean): Promise<void> {
+    const project = base;
+    if (!project || !!project.paused === paused || !canPauseProject(ctx, project)) return;
+    if (viewDirty && !await confirmDialog('Discard view changes?', 'Pausing this project will clear unsaved filters and view changes.', 'Pause project')) return;
+    const trigger = root.querySelector<HTMLButtonElement>(paused ? '[data-action=pause-project]' : '[data-action=resume-project]');
+    if (!trigger || trigger.disabled) return;
+    trigger.disabled = true;
+    try {
+        await command('bases.save', projectPauseUpdate(project, paused));
+        if (base?.id === project.id) viewDirty = false;
+        await refresh(true);
+    } catch (e) {
+        if (e instanceof ApiError && e.status === 409) await refresh(true);
+        throw e;
+    } finally {
+        trigger.disabled = false;
+    }
+}
 async function action(name: string): Promise<void> {
     try {
         switch (name) {
@@ -414,6 +489,10 @@ async function action(name: string): Promise<void> {
                 break;
             case 'new-item':
                 await addItem();
+                break;
+            case 'pause-project':
+            case 'resume-project':
+                await setProjectPaused(name === 'pause-project');
                 break;
             case 'configure-base':
                 if (base)
@@ -626,9 +705,29 @@ function connectEvents(): void {
     } };
     source.addEventListener('open', () => label(true));
     source.addEventListener('error', () => label(false));
+    // A project pause must reach an open editor even when other updates
+    // are deferred for a draft. The stream replays the last change on reconnect.
+    let projectRevision = 0, projectTimer = 0;
+    source.addEventListener('project-state', e => {
+        const rev = Number((e as MessageEvent).data);
+        if (!boot || !Number.isFinite(rev) || rev <= bootstrapRevision) return;
+        projectRevision = rev;
+        clearTimeout(projectTimer);
+        projectTimer = window.setTimeout(async () => {
+            if (!boot || projectRevision <= bootstrapRevision) return;
+            try {
+                const snapshot = await request<Boot>('/api/v1/bootstrap');
+                if (boot && snapshot.revision >= bootstrapRevision && pauseChanged(boot.bases, snapshot.bases || []))
+                    await refresh(true, snapshot);
+            } catch {
+                refreshNeeded = true;
+                showRefreshBanner();
+            }
+        }, 120);
+    });
     source.addEventListener('revision', e => {
         const rev = Number((e as MessageEvent).data);
-        if (!boot || !Number.isFinite(rev) || rev <= boot.revision) return;
+        if (!boot || !Number.isFinite(rev) || rev <= boot.revision || rev <= projectRevision) return;
         latestRevision = Math.max(latestRevision, rev);
         refreshNeeded = true;
         clearTimeout(liveTimer);

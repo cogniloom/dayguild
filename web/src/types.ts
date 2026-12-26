@@ -25,6 +25,8 @@ export interface Field {
 }
 export interface Base extends Meta {
     fieldAccess?: FieldAccess;
+    paused?: boolean;
+    canPause?: boolean;
     name: string;
     description: string;
     kind: string;
@@ -71,6 +73,7 @@ export interface ComputedRecord extends WorkRecord {
     childCount: number;
     depth: number;
     blocked: boolean | null;
+    pausedPrerequisite?: boolean;
     overdue: boolean | null;
     computed: Record<string, unknown>;
     fieldErrors: string[];
@@ -321,3 +324,16 @@ export const recordCan = (ctx: UIContext, record: ComputedRecord, action: string
     record.actions ? record.actions.includes(action) : can(ctx, action, record.baseId);
 export const isWriter = (ctx: UIContext): boolean => canAny(ctx, 'records.write');
 export const isAdmin = (ctx: UIContext): boolean => ctx.boot.user.role === 'admin';
+export const activeBase = (b: Base): boolean => !b.archived && !b.paused;
+export const canPauseProject = (ctx: UIContext, b: Base): boolean =>
+    b.kind === 'project' && !b.archived && (b.canPause ?? can(ctx, 'bases.write', b.id));
+export function projectPauseUpdate(b: Base, paused: boolean): Base {
+    const { canPause, fieldAccess, ...data } = b;
+    return { ...data, paused };
+}
+export function pauseChanged(before: Base[], after: Base[]): boolean {
+    const paused = new Set(before.filter(b => b.paused).map(b => b.id));
+    for (const b of after)
+        if (b.paused && !paused.delete(b.id)) return true;
+    return paused.size > 0;
+}

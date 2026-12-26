@@ -232,6 +232,7 @@ func clearFieldProjection(obj Entity) {
 	case *Record:
 		v.FieldAccess = nil
 	case *Base:
+		v.CanPause = nil
 		v.FieldAccess = nil
 	case *Resource:
 		v.FieldAccess = nil
@@ -563,19 +564,20 @@ func (r Computed) MarshalJSON() ([]byte, error) {
 	type plainRecord Record
 	wire := struct {
 		plainRecord
-		Actions        []string       `json:"actions"`
-		RollupEstimate float64        `json:"rollupEstimate"`
-		ActualHours    float64        `json:"actualHours"`
-		Cost           float64        `json:"cost"`
-		ForecastCost   float64        `json:"forecastCost"`
-		Completion     float64        `json:"completion"`
-		ChildCount     int            `json:"childCount"`
-		Depth          int            `json:"depth"`
-		Blocked        bool           `json:"blocked"`
-		Overdue        bool           `json:"overdue"`
-		ComputedFields map[string]any `json:"computed"`
-		FieldErrors    []string       `json:"fieldErrors"`
-	}{plainRecord(r.Record), r.Actions, r.RollupEstimate, r.ActualHours, r.Cost, r.ForecastCost, r.Completion, r.ChildCount, r.Depth, r.Blocked, r.Overdue, r.ComputedFields, r.FieldErrors}
+		Actions            []string       `json:"actions"`
+		RollupEstimate     float64        `json:"rollupEstimate"`
+		ActualHours        float64        `json:"actualHours"`
+		Cost               float64        `json:"cost"`
+		ForecastCost       float64        `json:"forecastCost"`
+		Completion         float64        `json:"completion"`
+		ChildCount         int            `json:"childCount"`
+		Depth              int            `json:"depth"`
+		Blocked            bool           `json:"blocked"`
+		PausedPrerequisite bool           `json:"pausedPrerequisite,omitempty"`
+		Overdue            bool           `json:"overdue"`
+		ComputedFields     map[string]any `json:"computed"`
+		FieldErrors        []string       `json:"fieldErrors"`
+	}{plainRecord(r.Record), r.Actions, r.RollupEstimate, r.ActualHours, r.Cost, r.ForecastCost, r.Completion, r.ChildCount, r.Depth, r.Blocked, r.PausedPrerequisite, r.Overdue, r.ComputedFields, r.FieldErrors}
 	return marshalProjection(wire, r.FieldAccess)
 }
 func (s Summary) MarshalJSON() ([]byte, error) {

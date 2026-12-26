@@ -7,6 +7,71 @@ import (
 	"time"
 )
 
+// A run can be in an active project but depend on snapshots from a paused
+// one. Check both the run's explicit inputs and its role's configured sources.
+func pausedRunProject(t *Tx, baseID, roleID string, sources []SharedSource) string {
+	if projectPaused(t, baseID) {
+		return baseID
+	}
+	for _, src := range sources {
+		if projectPaused(t, src.BaseID) {
+			return src.BaseID
+		}
+	}
+	role, err := sharedGet(t.unrestricted(), roleID)
+	var cfg agentRoleConfig
+	if err != nil || role.Kind != "role" || role.BaseID != baseID || json.Unmarshal(role.Payload, &cfg) != nil {
+		return ""
+	}
+	for _, src := range cfg.Sources {
+		if projectPaused(t, src.BaseID) {
+			return src.BaseID
+		}
+	}
+	return ""
+}
+
+// Fence work that has already left the store in the same commit as Pause.
+// A fast resume must not let late provider results through or repeat an
+// external effect. Unclaimed runs keep their original deadlines.
+func (t *Tx) pauseAutomation(baseID string) error {
+	for _, i := range all[SharedItem](t, SharedEntityKind) {
+		if i.Kind != "run" {
+			continue
+		}
+		d := runPayload(i)
+		if (d.State != "dispatching" && d.State != "running") || pausedRunProject(t, i.BaseID, d.RoleID, d.Sources) == "" {
+			continue
+		}
+		d.State = "uncertain"
+		d.Generation++
+		d.Error = "Project paused during dispatch. Verify the provider's outcome before retrying."
+		if err := runPut(t, i, d); err != nil {
+			return err
+		}
+		if err := putRunAttempt(t, i, d); err != nil {
+			return err
+		}
+	}
+	for _, r := range all[Run](t, "run") {
+		if (r.Status != "running" && r.Status != "approval") || r.CancelRequested {
+			continue
+		}
+		if r.Pipeline.BaseID != baseID && !recordPaused(t, r.RecordID) {
+			continue
+		}
+		r.CancelRequested = true
+		r.Message = "Project paused. Cancellation requested from runner."
+		if err := t.put("run", r); err != nil {
+			return err
+		}
+	}
+	if t.store.guild != nil {
+		return t.pauseGuildJobs()
+	}
+	return nil
+}
+
 // ClaimAgentRun commits the fence before handing any credentials to the worker.
 func (s *Service) ClaimAgentRun() (out *AgentRunDispatch, err error) {
 	err = s.Store.Write(Principal{}, func(t *Tx) error {
@@ -15,7 +80,7 @@ func (s *Service) ClaimAgentRun() (out *AgentRunDispatch, err error) {
 				continue
 			}
 			d := runPayload(i)
-			if d.State != "queued" {
+			if d.State != "queued" || pausedRunProject(t, i.BaseID, d.RoleID, d.Sources) != "" {
 				continue
 			}
 			deadline, e := time.Parse(time.RFC3339Nano, d.Deadline)
@@ -61,6 +126,11 @@ func (s *Service) ClaimAgentRun() (out *AgentRunDispatch, err error) {
 			instructions, e := s.sharedContent(role)
 			if e != nil {
 				return e
+			}
+			// A third-party provider needs the constraint, never the names or
+			// contents of any other projects in the member's workspace.
+			if i.RecordID != "" && t.pausedAgentContext(restoreRunPrincipal(d), i.RecordID)["pausedPrerequisite"] == true {
+				instructions += "\nA prerequisite belongs to a paused project. " + pausedAgentInstructions
 			}
 			token, e := s.sharedContent(conn)
 			if e != nil {

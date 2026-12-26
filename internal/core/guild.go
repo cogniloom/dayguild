@@ -103,17 +103,19 @@ type GuildPrivate struct {
 }
 type GuildNotice struct {
 	Meta
-	Owner string `json:"-"`
-	Title string `json:"title"`
-	Body  string `json:"body"`
-	At    string `json:"at"`
-	Read  bool   `json:"read"`
+	Owner     string `json:"-"`
+	ProjectID string `json:"projectId,omitempty"`
+	Title     string `json:"title"`
+	Body      string `json:"body"`
+	At        string `json:"at"`
+	Read      bool   `json:"read"`
 }
 type guildInbox struct {
 	GuildNotice
-	Recipient string
-	Delivery  int
-	Next      int64
+	JobID, RequestID string
+	Recipient        string
+	Delivery         int
+	Next             int64
 }
 type GuildMember struct {
 	ID    string `json:"id"`
@@ -244,14 +246,14 @@ func (t *Tx) personal(id string) *GuildPrivate {
 	}
 	return a
 }
-func (t *Tx) notice(id, title, body string) error {
+func (t *Tx) notice(id, projectID, title, body string) error {
 	if id == "" {
 		return nil
 	}
 	if u, _ := get[User](t.unrestricted(), "user", id); !activeUser(u) {
 		return nil
 	}
-	n := &guildInbox{Recipient: id, GuildNotice: GuildNotice{Title: title, Body: body, At: Now()}}
+	n := &guildInbox{Recipient: id, GuildNotice: GuildNotice{ProjectID: projectID, Title: title, Body: body, At: Now()}}
 	return t.put(guildNotification, n)
 }
 
@@ -306,7 +308,7 @@ func (t *Tx) guildCommit() error {
 	for _, id := range records {
 		old, _ := decode[Record](t.store.docs["record"][id])
 		r, _ := get[Record](tx, "record", id)
-		if r == nil {
+		if r == nil || projectPaused(tx, r.BaseID) {
 			continue
 		}
 		closed := tx.closedTask(r)
@@ -343,7 +345,7 @@ func (t *Tx) guildCommit() error {
 				continue
 			}
 			if a.Kind == "person" {
-				if e = tx.notice(a.UserID, "New assignment", "A task was assigned to you."); e != nil {
+				if e = tx.notice(a.UserID, r.BaseID, "New assignment", "A task was assigned to you."); e != nil {
 					return e
 				}
 				continue
@@ -375,7 +377,7 @@ func (t *Tx) guildCommit() error {
 			if e = tx.put(guildRun, job); e != nil {
 				return e
 			}
-			if e = tx.notice(u.ID, "Agent assignment", a.Name+" · "+job.State); e != nil {
+			if e = tx.notice(u.ID, r.BaseID, "Agent assignment", a.Name+" · "+job.State); e != nil {
 				return e
 			}
 		}
@@ -505,7 +507,7 @@ func (s *Service) GuildSetup(p Principal, step int, answer string, back bool) er
 		d.Name = d.Answers[0]
 		d.Done = true
 		t.event("guild.initialized", d.ID, d.Name, nil)
-		if e = t.notice(p.ID, "Your Guild is ready", "Dawn created your first project."); e != nil {
+		if e = t.notice(p.ID, project.ID, "Your Guild is ready", "Dawn created your first project."); e != nil {
 			return e
 		}
 		return t.put(guildDraft, d)
@@ -540,7 +542,7 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 		}
 		notices := []GuildNotice{}
 		for _, n := range all[guildInbox](t, guildNotification) {
-			if n.Recipient == p.ID {
+			if n.Recipient == p.ID && n.visible(t, p) {
 				notices = append(notices, n.GuildNotice)
 			}
 		}
@@ -560,6 +562,7 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 			State          string          `json:"state"`
 			AgentID        string          `json:"agentId"`
 			RecordID       string          `json:"recordId"`
+			ProjectID      string          `json:"projectId,omitempty"`
 			Input          string          `json:"input"`
 			Text           string          `json:"text"`
 			At             string          `json:"at"`
@@ -571,7 +574,7 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 				if j.Pending != nil {
 					pending = j.Pending.Kind
 				}
-				jobs = append(jobs, publicJob{TurnRef: j.TurnRef, Activity: j.Activity, Question: j.Question, Interactive: j.Interactive, Pending: pending, ConversationID: j.ConversationID, ID: j.ID, Kind: j.Kind, State: j.State, AgentID: j.AgentID, RecordID: j.RecordID, Input: j.Input, Text: j.Text, At: j.At})
+				jobs = append(jobs, publicJob{ProjectID: j.projectID(t), TurnRef: j.TurnRef, Activity: j.Activity, Question: j.Question, Interactive: j.Interactive, Pending: pending, ConversationID: j.ConversationID, ID: j.ID, Kind: j.Kind, State: j.State, AgentID: j.AgentID, RecordID: j.RecordID, Input: j.Input, Text: j.Text, At: j.At})
 			}
 		}
 		sort.Slice(jobs, func(i, j int) bool { return jobs[i].At > jobs[j].At })

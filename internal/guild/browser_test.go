@@ -19,7 +19,12 @@ import (
 // Set DAYGUILD_PLAYWRIGHT to the path of a local Playwright module with
 // Chromium installed. DAYGUILD_SCREENSHOTS optionally preserves the captures.
 // Every viewport gets its own loopback server and disposable data directory.
-func TestBrowserConnect(t *testing.T) {
+func TestBrowserConnect(t *testing.T) { runBrowserFixture(t, "connect") }
+
+func TestBrowserProjectPause(t *testing.T) { runBrowserFixture(t, "project-pause") }
+
+func runBrowserFixture(t *testing.T, flow string) {
+	t.Helper()
 	module := os.Getenv("DAYGUILD_PLAYWRIGHT")
 	if module == "" {
 		t.Skip("opt in with DAYGUILD_PLAYWRIGHT")
@@ -72,7 +77,7 @@ func TestBrowserConnect(t *testing.T) {
 			defer listener.Close()
 			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, "node", "-e", browserConnectScript, module, origin, viewport, screenshots)
+			cmd := exec.CommandContext(ctx, "node", "-e", browserScript, module, origin, viewport, screenshots, flow)
 			out, e := cmd.CombinedOutput()
 			t.Logf("%s", out)
 			if e != nil {
@@ -82,8 +87,8 @@ func TestBrowserConnect(t *testing.T) {
 	}
 }
 
-const browserConnectScript = `
-const [mod,base,viewport,shots]=process.argv.slice(1)
+const browserScript = `
+const [mod,base,viewport,shots,flow]=process.argv.slice(1)
 const {chromium,request}=require(mod)
 const assert=require('node:assert/strict')
 const mobile=viewport==='mobile'
@@ -121,7 +126,79 @@ const mobile=viewport==='mobile'
    assert.equal(response.status(),200,path+' returned '+response.status())
    return response.json()
  }
+ const projectPause=async()=>{
+   await page.goto(base+'/guild/login')
+   await page.locator('[data-nav=dawn]').first().waitFor({state:'attached'})
+   const {project,decision,dependent}=await page.evaluate(async()=>{
+     const {request,command}=await import('/assets/api.js')
+     for(const [step,answer] of ['Studio','Plan a product launch','Team brief','Atlas','Dawn only','Pilot plan','confirm'].entries()){
+       await request('/guild/setup','POST',{step,answer})
+     }
+     await request('/guild/memory-skip','POST',{})
+     const boot=await request('/api/v1/bootstrap')
+     const {fieldAccess,canPause,...schema}=boot.bases.find(b=>b.name==='Atlas')
+     const other=await command('bases.save',{...schema,id:'',version:0,name:'Logistics',prefix:'LOG'})
+     const save=(baseId,title,kind='task')=>command('records.save',{baseId,title,kind,priority:'normal',status:kind==='decision'?'review':'backlog'})
+     const task=await save(schema.id,'Review pilot schedule')
+     const decision=await save(schema.id,'Choose a format','decision')
+     const dependent=await save(other.id,'Prepare materials')
+     await command('dependencies.save',{from:task.id,to:dependent.id})
+     return {project:schema.id,decision:decision.id,dependent:dependent.id}
+   })
+   await page.reload()
+   const sidebar=page.locator('.sidebar [data-nav="base/'+project+'"]')
+   await sidebar.waitFor({state:'attached'})
+   await page.goto(base+'/#base/'+project)
+   const pause=page.getByRole('button',{name:'Pause project',exact:true})
+   const resume=page.getByRole('button',{name:'Resume project',exact:true})
+   const task=page.getByText('Review pilot schedule',{exact:true}).first()
+   const question=page.getByText('Choose a format',{exact:true}).first()
+   await task.waitFor()
+   await question.waitFor()
+   await snapshot('project-active')
+   // A second tab has the decision open. A third has a draft in a
+   // separate project with a dependency on Atlas.
+   const decisionTab=await ctx.newPage(), activeTab=await ctx.newPage()
+   for(const tab of [decisionTab,activeTab]){
+     tab.setDefaultTimeout(7500)
+     tab.on('pageerror',err=>errors.push(err.message))
+   }
+   await decisionTab.goto(base+'/#record/'+decision)
+   const editor=decisionTab.locator('dialog[open] input[name=title]')
+   await editor.waitFor()
+   assert.equal(await editor.inputValue(),'Choose a format')
+   await activeTab.goto(base+'/#record/'+dependent)
+   const draft=activeTab.locator('dialog[open] input[name=title]')
+   await draft.fill('Keep this draft')
+   await activeTab.locator('[data-extra-tab=dependencies]').click()
+   await activeTab.locator('.dependency-row').waitFor()
+   await pause.click()
+   await resume.waitFor()
+   assert.match(await sidebar.textContent(),/Paused/)
+   assert.doesNotMatch(await page.locator('body').innerText(),/Review pilot schedule|Choose a format/)
+   await editor.waitFor({state:'detached'})
+   await decisionTab.locator('[data-project-paused]').waitFor()
+   await decisionTab.close()
+   await activeTab.getByText('A prerequisite is in a paused project.',{exact:false}).waitFor()
+   assert.equal(await activeTab.locator('.dependency-row').count(),0)
+   assert.equal(await draft.inputValue(),'Keep this draft')
+   await page.reload()
+   await resume.waitFor()
+   await snapshot('project-paused')
+   const visible=await page.evaluate(async()=>(await import('/assets/api.js')).command('records.list',{}))
+   assert.deepEqual(visible.records.map(r=>r.id),[dependent])
+   await resume.click()
+   await pause.waitFor()
+   await task.waitFor()
+   await question.waitFor()
+   await activeTab.locator('.dependency-row').waitFor()
+   assert.equal(await draft.inputValue(),'Keep this draft')
+   await activeTab.close()
+   await snapshot('project-resumed')
+   assert.deepEqual(errors,[])
+ }
  try{
+   if(flow==='project-pause')return await projectPause()
    const link=await post('link/start',{})
    await page.goto(base+'/#connect='+link.id)
    const login=page.getByRole('link',{name:'Sign in',exact:true})

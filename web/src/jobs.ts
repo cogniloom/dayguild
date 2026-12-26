@@ -1,6 +1,6 @@
 import { ApiError, command } from './api.js';
 import type { UIContext } from './types.js';
-import { can } from './types.js';
+import { activeBase, can } from './types.js';
 import { $, esc, icon, button, option, empty, field, input, formDialog, dialog, confirmDialog, value, toast, errorMessage, dateLabel } from './ui.js';
 
 export interface BackgroundJob {
@@ -42,7 +42,7 @@ export function renderJobRow(job:BackgroundJob):string {
     return `<tr data-job-id="${esc(job.id)}"><td><strong>${esc(names[job.operation] || job.operation)}</strong><small class="receipt-code" title="${esc(job.id)}">${esc(job.id.slice(0,12))}</small></td><td><span class="job-state job-${state}">${icon(state==='succeeded'?'checkCircle':state==='dead_letter'?'alert':state==='running'?'play':'clock')}${label(state)}</span>${job.lastCode?`<small class="job-reason">${esc(reasons[job.lastCode]||'Open details to review the outcome.')}</small>`:''}</td><td><time datetime="${esc(job.completedAt || job.runAt)}">${esc(dateLabel(job.completedAt || job.runAt,{dateStyle:'medium',timeStyle:'short'}))}</time><small class="receipt-code">${job.completedAt?'Finished':'Next attempt'}</small></td><td>${number(job.attempts)} / ${number(job.maxAttempts)}</td><td><div class="job-actions">${actions}</div></td></tr>`;
 }
 export async function mountJobs(ctx:UIContext,root:HTMLElement,signal:AbortSignal):Promise<void> {
-    const bases=ctx.boot.bases.filter(b=>!b.archived&&can(ctx,'records.write',b.id));
+    const bases=ctx.boot.bases.filter(b=>activeBase(b)&&can(ctx,'records.write',b.id));
     let cursor='',state='',busy=false,paused=false,reloadRequested=false,page:JobPage;
     const previous:string[]=[];
     root.innerHTML=`<section class="operation-hero"><div class="operation-mark">${icon('clock')}</div><div><span class="operation-kicker">SCHEDULE · VERIFY · RECOVER</span><h2>Work continues on schedule.</h2><p>Queue local changes with current-permission checks, bounded retries and a durable outcome. Only your jobs are shown.</p></div></section>

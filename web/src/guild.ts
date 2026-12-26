@@ -5,7 +5,7 @@ import { nativeAvailable, nativeEnabled, nativeRequest } from './guild-native.js
 import { request } from './api.js';
 import { $, esc, option, icon, dialog, confirmDialog, toast, errorMessage } from './ui.js';
 import type { UIContext } from './types.js';
-import { resolveModel, trustedUrl, type Guild, type MemoryNote, type MemoryPreview, type Preference } from './guild-state.js';
+import { resolveModel, trustedUrl, visibleGuildWork, type Guild, type MemoryNote, type MemoryPreview, type Preference } from './guild-state.js';
 
 // Keep the one-time exchange code and the staged note out of URLs, storage
 // and HTML attributes. Mounting the same page again reuses the pending request.
@@ -65,6 +65,7 @@ export const guildPages = {
 };
 export let guild:Guild|undefined;
 export let guildMode = false;
+let pausedProjects:ReadonlySet<string> = new Set();
 
 async function readGuild(signal?:AbortSignal):Promise<Guild|undefined> {
     const response = await fetch('/guild/me',{credentials:'same-origin',cache:'no-store',redirect:'error',signal});
@@ -93,7 +94,7 @@ async function readGuild(signal?:AbortSignal):Promise<Guild|undefined> {
     value.guilds ??= [];
     value.members ??= [];
     value.profiles ??= [];
-    return value;
+    return visibleGuildWork(value, pausedProjects);
 }
 export async function detectGuild() {
     guild = await readGuild();
@@ -457,7 +458,7 @@ async function pushSubscription(key:string,enable:boolean) {
 let refreshCurrent:(()=>void)|undefined;
 let version = 0;
 let busy = false;
-let resumePolling:(()=>void)|undefined;
+let resumePolling:((immediate?:boolean)=>void)|undefined;
 function updateBadge(g:Guild) {
     const count = g.notifications.filter(n=>!n.read).length;
     const badge = document.querySelector<HTMLElement>('[data-unread]');
@@ -465,6 +466,21 @@ function updateBadge(g:Guild) {
         badge.textContent = count?String(count):'';
         badge.hidden = !count;
     }
+}
+export function refreshProjectVisibility(paused:ReadonlySet<string>) {
+    if (!guild) return;
+    pausedProjects = paused;
+    version++;
+    // A live form can be dirty, which normally protects it from replacement.
+    // Remove it explicitly when its task is hidden, preserving other drafts.
+    const hidden = new Set(guild.jobs.filter(j=>j.projectId && paused.has(j.projectId)).map(j=>j.id));
+    for (const row of document.querySelectorAll<HTMLElement>('.guild-ui [data-run]')) {
+        if (hidden.has(row.dataset.run || '')) row.remove();
+    }
+    guild = visibleGuildWork(guild, paused);
+    updateBadge(guild);
+    refreshCurrent?.();
+    resumePolling?.(true);
 }
 export function watchGuild() {
     if (!guild) return;
@@ -489,7 +505,7 @@ export function watchGuild() {
             if(guild&&ticket===version)timer=window.setTimeout(poll,pending?1800:30000);
         }
     }
-    resumePolling=()=>{clearTimeout(timer);timer=window.setTimeout(poll,guild?.jobs.some(j=>j.state==='running'||j.state==='queued')?1200:5000);};
+    resumePolling=(immediate=false)=>{clearTimeout(timer);timer=window.setTimeout(poll,immediate?0:guild?.jobs.some(j=>j.state==='running'||j.state==='queued')?1200:5000);};
     document.addEventListener('visibilitychange',()=>{
         const memoryReturn=['','#guild','#dawn'].includes(location.hash);
         if (!document.hidden && guild && ((location.hash==='#codex' && guild.assistant.device) || memoryReturn) && !busy) {

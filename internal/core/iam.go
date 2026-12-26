@@ -236,9 +236,13 @@ func (t *Tx) allowed(p Principal, action, base, record string) bool {
 }
 func (t *Tx) canRecord(p Principal, id string, write bool) bool {
 	r, e := get[Record](t.unrestricted(), "record", id)
-	if e != nil {
-		return false
-	}
+	return e == nil && !projectPaused(t, r.BaseID) && t.recordAllowed(p, r, write)
+}
+
+// Permission and availability are separate: pausing one project must not
+// disable the rest of the workspace's audit history or schedule.
+func (t *Tx) recordAllowed(p Principal, r *Record, write bool) bool {
+	id := r.ID
 	a := "records.read"
 	if write {
 		a = "records.write"
@@ -259,6 +263,9 @@ func (t *Tx) canEntity(p Principal, kind string, raw json.RawMessage, write bool
 		Pipeline Pipeline `json:"pipeline"`
 	}
 	if json.Unmarshal(raw, &x) != nil {
+		return false
+	}
+	if projectPaused(t, x.BaseID) || kind == "run" && (projectPaused(t, x.Pipeline.BaseID) || recordPaused(t, x.RecordID)) {
 		return false
 	}
 	suffix := ".read"
@@ -398,6 +405,10 @@ func (t *Tx) project(kind string, raw json.RawMessage) json.RawMessage {
 	case "base":
 		var b Base
 		_ = json.Unmarshal(raw, &b)
+		if b.Kind == "project" {
+			canPause := p.CanWrite() && t.allowed(p, "bases.write", b.ID, "")
+			b.CanPause = &canPause
+		}
 		if b.ParentID != "" && !t.allowed(p, "bases.read", b.ParentID, "") {
 			b.ParentID = ""
 		}
@@ -680,17 +691,22 @@ func (s *Service) ScopedAudit(p Principal, id string, limit int) ([]Audit, error
 			return nil
 		}
 		for _, r := range all[Record](t, "record") {
-			if !t.canRecord(p, r.ID, false) {
+			if !t.recordAllowed(p, r, false) {
 				return nil
 			}
 		}
+		hasPaused := false
 		for _, b := range all[Base](t, "base") {
+			hasPaused = hasPaused || b.Paused
 			if !t.allowed(p, "bases.read", b.ID, "") {
 				return nil
 			}
 		}
 		var e error
 		out, e = s.Store.Audit(id, limit)
+		if e == nil && hasPaused {
+			out = t.activeAudit(p, out)
+		}
 		return e
 	})
 	return out, err
@@ -708,7 +724,7 @@ func (s *Service) authorizeOperation(p Principal, op string, data json.RawMessag
 				return Forbidden()
 			}
 			for _, r := range all[Record](t, "record") {
-				if !t.canRecord(p, r.ID, op != "schedule.preview") || !t.allowed(p, "time.read", r.BaseID, r.ID) {
+				if !t.recordAllowed(p, r, op != "schedule.preview") || !t.allowed(p, "time.read", r.BaseID, r.ID) {
 					return Forbidden()
 				}
 			}
@@ -735,20 +751,37 @@ func (s *Service) authorizeOperation(p Principal, op string, data json.RawMessag
 		return Bad("Invalid command.")
 	}
 	return s.Store.Read(func(t *Tx) error {
-		if a.ID != "" {
+		// Explain the pause only to callers with access to the target.
+		checkRecord := func(id string, write bool) error {
+			r, e := get[Record](t, "record", id)
+			if e != nil || !t.recordAllowed(p, r, write) {
+				return Forbidden()
+			}
+			if projectPaused(t, r.BaseID) {
+				return projectPausedError()
+			}
+			return nil
+		}
+		if a.ID != "" && kind == "record" {
+			if e := checkRecord(a.ID, true); e != nil {
+				return e
+			}
+		} else if a.ID != "" {
 			raw := t.raw(kind, a.ID)
 			if raw == nil || !t.canEntity(p, kind, raw, true) {
 				return Forbidden()
 			}
 		}
 		for _, id := range a.IDs {
-			if !t.canRecord(p, id, true) {
-				return Forbidden()
+			if e := checkRecord(id, true); e != nil {
+				return e
 			}
 		}
 		for _, id := range []string{a.RecordID, a.From, a.To} {
-			if id != "" && !t.canRecord(p, id, false) {
-				return Forbidden()
+			if id != "" {
+				if e := checkRecord(id, false); e != nil {
+					return e
+				}
 			}
 		}
 		if a.ParentID != "" {
@@ -762,6 +795,9 @@ func (s *Service) authorizeOperation(p Principal, op string, data json.RawMessag
 		}
 		if a.BaseID != "" && !t.allowed(p, "bases.read", a.BaseID, "") {
 			return Forbidden()
+		}
+		if projectPaused(t, a.BaseID) {
+			return projectPausedError()
 		}
 		return nil
 	})

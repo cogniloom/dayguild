@@ -31,6 +31,8 @@ type idVersion struct {
 	Version int64  `json:"version"`
 }
 
+const pauseGuidance = " Check bases for paused:true. Do not work on paused projects, request their decisions, resume them without user approval, or create dependencies on them. A pausedPrerequisite is suspended, not completed. Use an independent active alternative where safe or defer the affected work."
+
 var operations = []operation{
 	{"jobs.enqueue", "Schedule one validated local change, encrypted at rest. Uses the submitting account's current permissions at execution; credential changes invalidate it. A stable requestId deduplicates scheduling. Only records.save/archive, comments.create, times.save and documents.save. Never external code or credentials.", "write", core.JobInput{}, []string{"requestId", "operation", "arguments"}},
 	{"jobs.list", "Page through your own background jobs and own status counts. Does not disclose submitted content or another owner's jobs, even to administrators.", "read", core.JobQuery{}, nil},
@@ -77,7 +79,7 @@ var operations = []operation{
 	{"github.permissions.save", "Replace local repository grants and ABAC policies in data, preserving current version. Explicit denies override grants and administrator defaults.", "admin", githubapp.Args{}, []string{"data"}},
 	{"github.repository.configure", "Set repository base mappings and trusted resource attributes in data.", "admin", githubapp.Args{}, []string{"repoId", "data"}},
 
-	{"workspace.get", "Read the workspace, base schemas, resources, users and saved views. Start here before creating or updating records.", "read", struct{}{}, nil},
+	{"workspace.get", "Read the workspace, base schemas, resources, users and saved views. Start here before creating or updating records." + pauseGuidance, "read", struct{}{}, nil},
 	{"bases.list", "List portfolio, project, product and custom bases with their configurable schema.", "read", byBase{}, nil},
 	{"bases.create", "Create a base from a project, product, portfolio or custom template, including useful saved views.", "write", struct {
 		Kind     string `json:"kind"`
@@ -85,7 +87,7 @@ var operations = []operation{
 		Prefix   string `json:"prefix"`
 		ParentID string `json:"parentId"`
 	}{}, []string{"kind", "name", "prefix"}},
-	{"bases.save", "Create or update an entire base schema. Existing records prevent unsafe field, status or type deletion. Preserve id and version when editing.", "write", core.Base{}, []string{"name", "kind", "prefix", "color", "currency", "statuses", "types", "fields"}},
+	{"bases.save", "Create or update an entire base schema. Existing records prevent unsafe field, status or type deletion. Preserve id, version and paused when editing. Change paused only at the user’s request.", "write", core.Base{}, []string{"name", "kind", "prefix", "color", "currency", "statuses", "types", "fields"}},
 	{"records.list", "Query the same underlying records used by all views. Supports typed filters, search, sorting and pagination (maximum 2000). Summary totals cover all matches; record rows are paginated.", "read", core.Query{}, nil},
 	{"records.get", "Get a record with calculated fields, dependencies, comments, time entries and audit activity.", "read", byID{}, []string{"id"}},
 	{"records.save", "Create or replace a record. Read first, preserve all fields, and include its current version for updates. Estimate leaf tasks only; parent effort rolls up. No update is silently merged.", "write", core.Record{}, []string{"baseId", "title", "kind", "status", "priority"}},
@@ -105,8 +107,8 @@ var operations = []operation{
 	{"views.delete", "Delete a saved view, never its records. Locked views require administrator permission.", "write", idVersion{}, []string{"id", "version"}},
 	{"resources.list", "List human, agent and equipment resources with working days, hours, hourly rates and leave.", "read", byBase{}, nil},
 	{"resources.save", "Create or update a resource and its availability calendar. Administrator only.", "admin", core.Resource{}, []string{"name", "kind", "color", "hoursPerDay", "weekdays", "rate"}},
-	{"dependencies.list", "List finish-to-start dependencies. Lag is in calendar days; resource calendars select work days.", "read", byBase{}, nil},
-	{"dependencies.save", "Create or update a finish-to-start dependency, expanding summary links to leaf work. Cycles are rejected transactionally.", "write", core.Dependency{}, []string{"from", "to"}},
+	{"dependencies.list", "List finish-to-start dependencies. Links touching paused projects are suspended until resume. Lag is in calendar days.", "read", byBase{}, nil},
+	{"dependencies.save", "Create or update a finish-to-start dependency, expanding summary links to leaf work. Both endpoints must be active. Cycles are checked against the full graph, including temporarily suspended links.", "write", core.Dependency{}, []string{"from", "to"}},
 	{"dependencies.delete", "Remove a dependency with optimistic version checking.", "write", idVersion{}, []string{"id", "version"}},
 	{"schedule.preview", "Calculate a deterministic resource-levelled schedule across the entire workspace. Considers working days, leave, remaining effort, shared resources, dependencies and deadlines. Equal effort split among assigned resources. This is a heuristic, not an optimal or critical-path solver.", "read", core.ScheduleInput{}, []string{"start"}},
 	{"schedule.commit", "Recompute and apply the workspace schedule only when its preview revision still matches and no work is unscheduled. Changes planned start/end dates; does not change deadlines.", "write", core.ScheduleInput{}, []string{"start", "revision"}},
@@ -342,7 +344,7 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 			rpcError(w, 200, id, -32601, "Use MCP 2026-07-28 with per-request metadata for server/discover.")
 			return
 		}
-		result = map[string]any{"supportedVersions": mcpVersions, "capabilities": map[string]any{"tools": map[string]any{}, "resources": map[string]any{}, "prompts": map[string]any{}}, "instructions": "Read workspace_get before mutations. All changes require current entity versions. Preview scheduling before committing. Deployments require explicit administrator approval after CI and security gates."}
+		result = map[string]any{"supportedVersions": mcpVersions, "capabilities": map[string]any{"tools": map[string]any{}, "resources": map[string]any{}, "prompts": map[string]any{}}, "instructions": "Read workspace_get before mutations. All changes require current entity versions. Preview scheduling before committing. Deployments require explicit administrator approval after CI and security gates." + pauseGuidance}
 	case "initialize":
 		if modern {
 			rpcError(w, 404, id, -32601, "Initialization is not used by MCP 2026-07-28; use server/discover.")
@@ -356,7 +358,7 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 		if negotiated != "2025-03-26" && negotiated != "2025-06-18" && negotiated != "2025-11-25" {
 			negotiated = "2025-11-25"
 		}
-		result = map[string]any{"protocolVersion": negotiated, "capabilities": map[string]any{"tools": map[string]bool{"listChanged": false}, "resources": map[string]bool{"subscribe": false, "listChanged": false}, "prompts": map[string]bool{"listChanged": false}}, "serverInfo": map[string]string{"name": "strata", "version": core.Version}, "instructions": "Read workspace_get before making changes. Use current entity versions for writes. Preview schedules before committing. Pipeline commands are administrator-trusted code and deployment approvals are explicit. Never assume a tool mutation succeeded when isError is true."}
+		result = map[string]any{"protocolVersion": negotiated, "capabilities": map[string]any{"tools": map[string]bool{"listChanged": false}, "resources": map[string]bool{"subscribe": false, "listChanged": false}, "prompts": map[string]bool{"listChanged": false}}, "serverInfo": map[string]string{"name": "strata", "version": core.Version}, "instructions": "Read workspace_get before making changes. Use current entity versions for writes. Preview schedules before committing. Pipeline commands are administrator-trusted code and deployment approvals are explicit. Never assume a tool mutation succeeded when isError is true." + pauseGuidance}
 	case "ping":
 		result = map[string]any{}
 	case "tools/list":
@@ -487,7 +489,7 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 			rpcError(w, 200, id, -32602, "Unknown prompt.")
 			return
 		}
-		result = map[string]any{"description": a.Name, "messages": []map[string]any{{"role": "user", "content": map[string]string{"type": "text", "text": text}}}}
+		result = map[string]any{"description": a.Name, "messages": []map[string]any{{"role": "user", "content": map[string]string{"type": "text", "text": text + pauseGuidance}}}}
 	default:
 		status := 200
 		if modern {

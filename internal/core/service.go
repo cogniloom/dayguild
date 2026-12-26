@@ -351,6 +351,17 @@ func (s *Service) execute(p Principal, op string, data json.RawMessage, call *mu
 				if e != nil {
 					return e
 				}
+				// Full-schema saves from older clients omit paused. Only an
+				// explicit boolean is allowed to change the current state.
+				var state struct {
+					Paused *bool `json:"paused"`
+				}
+				if e = json.Unmarshal(data, &state); e != nil {
+					return Bad("Invalid project state.")
+				}
+				if state.Paused == nil {
+					b.Paused = old.Paused
+				}
 				if old.ParentID != "" && !t.allowed(p, "bases.read", old.ParentID, "") {
 					if b.ParentID != "" && b.ParentID != old.ParentID {
 						return Forbidden()
@@ -521,7 +532,7 @@ func (s *Service) execute(p Principal, op string, data json.RawMessage, call *mu
 			if e = t.put("view", v); e != nil {
 				return e
 			}
-			t.event("view.saved", v.ID, v.Name, nil)
+			t.event("view.saved", v.ID, v.Name, map[string]string{"baseId": v.BaseID})
 			result = v
 		case "views.delete":
 			a, e := input[struct {
@@ -541,7 +552,7 @@ func (s *Service) execute(p Principal, op string, data json.RawMessage, call *mu
 			if e = t.remove("view", a.ID, a.Version); e != nil {
 				return e
 			}
-			t.event("view.deleted", v.ID, v.Name, nil)
+			t.event("view.deleted", v.ID, v.Name, map[string]string{"baseId": v.BaseID})
 			result = map[string]bool{"deleted": true}
 		case "resources.save":
 			if e := requireAdmin(p); e != nil {
@@ -585,6 +596,9 @@ func (s *Service) execute(p Principal, op string, data json.RawMessage, call *mu
 			b, e := get[Record](t, "record", d.To)
 			if e != nil {
 				return e
+			}
+			if projectPaused(t, a.BaseID) || projectPaused(t, b.BaseID) {
+				return projectPausedError()
 			}
 			if a.Archived || b.Archived {
 				return Bad("Dependencies require active records.")
@@ -762,9 +776,12 @@ func (s *Service) execute(p Principal, op string, data json.RawMessage, call *mu
 			if e = checkedName(a.Name); e != nil {
 				return e
 			}
+			if projectPaused(t, a.BaseID) {
+				return projectPausedError()
+			}
 			b := &Baseline{Name: a.Name, BaseID: a.BaseID, Records: map[string]ScheduleEntry{}}
 			for _, r := range all[Record](t, "record") {
-				if !r.Archived && (a.BaseID == "" || r.BaseID == a.BaseID) {
+				if !r.Archived && !projectPaused(t, r.BaseID) && (a.BaseID == "" || r.BaseID == a.BaseID) {
 					b.Records[r.ID] = ScheduleEntry{r.ID, r.Start, r.Due, r.Estimate}
 				}
 			}
@@ -863,6 +880,9 @@ func (s *Service) execute(p Principal, op string, data json.RawMessage, call *mu
 	return result, err
 }
 func saveRecord(t *Tx, r *Record) (*Record, error) {
+	if projectPaused(t, r.BaseID) {
+		return nil, projectPausedError()
+	}
 	var old *Record
 	if r.ID != "" {
 		var e error

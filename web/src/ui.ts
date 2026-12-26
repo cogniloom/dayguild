@@ -34,6 +34,7 @@ const paths: Record<string, string> = {
     link: '<path d="m10 13 4-4m-6 6-2 2a3 3 0 0 1-4-4l5-5a3 3 0 0 1 4 0m2 5a3 3 0 0 0 4 0l5-5a3 3 0 0 0-4-4l-2 2"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/>', flag: '<path d="M4 22V3m0 0c6-4 10 4 16 0v10c-6 4-10-4-16 0"/>',
     play: '<path d="m8 4 12 8-12 8V4Z"/>', stop: '<rect x="5" y="5" width="14" height="14" rx="2"/>',
+    pause: '<rect x="5" y="4" width="4" height="16" rx="1"/><rect x="15" y="4" width="4" height="16" rx="1"/>',
     shield: '<path d="m12 2 9 4v6c0 6-9 10-9 10S3 18 3 12V6l9-4Z"/><path d="m8 12 3 3 5-6"/>',
     code: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-14-2 16"/>',
     copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V3H3v13h5"/>',
@@ -122,10 +123,12 @@ export interface Dialog {
 export function dialog(title: string, html: string, opts: {
     wide?: boolean;
     panel?: boolean;
+    projectId?: string;
     subtitle?: string;
     footer?: string;
 } = {}): Dialog {
     const el = document.createElement('dialog');
+    if (opts.projectId) el.dataset.projectId = opts.projectId;
     el.className = `dialog ${opts.wide ? 'wide' : ''} ${opts.panel ? 'panel' : ''}`;
     const id = `dialog-title-${++dialogCount}`;
     el.setAttribute('aria-labelledby', id);
@@ -142,6 +145,7 @@ export function confirmDialog(title: string, text: string, label = 'Confirm'): P
 export function formDialog(title: string, html: string, onSave: (form: HTMLFormElement, d: Dialog) => Promise<void>, opts: {
     wide?: boolean;
     panel?: boolean;
+    projectId?: string;
     subtitle?: string;
     submit?: string;
 } = {}): Dialog {

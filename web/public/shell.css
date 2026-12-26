@@ -12,3 +12,14 @@
 @media(max-width:700px){.login-story{flex-shrink:0;overflow:visible}.login-story h1{margin-bottom:0}.login-form-wrap{flex-shrink:0}.app-shell.menu-open .mobile-backdrop{touch-action:none}.global-header .icon-btn{min-width:36px;min-height:36px}}
 
 .oauth-login-status{display:flex;align-items:center;gap:12px;min-height:64px;padding:16px;border:1px solid var(--line);border-radius:12px;color:var(--text);font-size:14px;line-height:1.5}.oauth-login-dot{width:10px;height:10px;flex-shrink:0;border-radius:50%;background:var(--orange-ink)}.login-box .login-subtitle{line-height:1.6}
+.project-status{font-size:10px;font-weight:600;color:var(--muted);padding:2px 5px;border:1px solid var(--line-strong);border-radius:5px}
+.empty-state[data-project-paused]>.icon{color:var(--orange-ink)}
+.page-heading:has([data-action=pause-project]) .heading-copy{overflow-wrap:anywhere}
+@media(max-width:980px){
+  .page-heading:has([data-action=pause-project]){flex-wrap:wrap}
+  .heading-actions:has([data-action=pause-project]){width:100%;flex-wrap:wrap}
+}
+@media(max-width:540px){
+  .heading-actions:has([data-action=pause-project]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .heading-actions:has([data-action=pause-project]) .btn{width:100%;margin:0;min-height:40px}
+}

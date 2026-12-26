@@ -193,7 +193,7 @@ func (j *GuildJob) updateLive(t *Tx, v codex.Event) error {
 				body = "A new question arrived before your input was applied. Open Dayguild to review it."
 			}
 			j.Pending = nil
-			if err := t.notice(j.Owner, "Codex has a question", body); err != nil {
+			if err := j.notice(t, "Codex has a question", body, q.RequestID); err != nil {
 				return err
 			}
 		}

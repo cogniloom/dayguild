@@ -174,6 +174,7 @@ func (t *Tx) indexedEach(kind, field string, values []string, visit func(string)
 }
 
 type readGraph struct {
+	suspended    map[string]bool
 	records      []*Record
 	times        []*TimeEntry
 	dependencies []*Dependency
@@ -181,7 +182,7 @@ type readGraph struct {
 }
 
 func (t *Tx) graph(seeds []string, bases map[string]bool, archived bool) (*readGraph, error) {
-	g := &readGraph{records: []*Record{}, times: []*TimeEntry{}, dependencies: []*Dependency{}, profile: QueryDiagnostics{Engine: "indexed-graph", MaxRecords: t.store.readLimits.records}}
+	g := &readGraph{suspended: map[string]bool{}, records: []*Record{}, times: []*TimeEntry{}, dependencies: []*Dependency{}, profile: QueryDiagnostics{Engine: "indexed-graph", MaxRecords: t.store.readLimits.records}}
 	seen := map[string]bool{}
 	records := map[string]*Record{}
 	queue := []string{}
@@ -280,6 +281,12 @@ func (t *Tx) graph(seeds []string, bases map[string]bool, archived bool) (*readG
 			dependencies[id] = true
 			d, e := get[Dependency](t, "dependency", id)
 			if StatusOf(e) == 404 {
+				// Expose only a scoped signal for the active endpoint. No
+				// paused item identifiers or contents enter the read graph.
+				link, err := get[Dependency](t.unrestricted(), "dependency", id)
+				if err == nil && t.reader != nil && t.pausedPredecessor(*t.reader, link.From) {
+					g.suspended[link.To] = true
+				}
 				return nil
 			}
 			if e != nil {
@@ -327,6 +334,17 @@ func (t *Tx) computeGraph(g *readGraph) (map[string]*Computed, error) {
 		return nil, e
 	}
 	result := computeRows(t, g.records, g.times, g.dependencies)
+	if len(g.suspended) != 0 {
+		for _, row := range result {
+			// A dependency on a summary also applies to its descendants.
+			for parent := row; parent != nil; parent = result[parent.ParentID] {
+				if g.suspended[parent.ID] {
+					row.PausedPrerequisite = true
+					break
+				}
+			}
+		}
+	}
 	if e := t.queryErr(); e != nil {
 		return nil, e
 	}
