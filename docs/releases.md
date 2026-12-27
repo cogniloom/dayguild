@@ -6,7 +6,7 @@ CI also runs on merge queues and weekly. It checks Actions syntax, runs Go vet a
 
 ## Choose a version
 
-The numeric release version lives in `internal/codex/connect.version`. Run `python3 scripts/version.py` to print it. Before the next release, run one of these commands and commit the changed version file for review.
+Dayguild uses the numeric part of `internal/core/version.go`. Run `python3 scripts/version.py` to print it. Untagged builds retain `-dev`. Tagged builds embed the exact version without the leading `v` in the server and image. Connect has its own independent updater version in `internal/codex/connect.version`. Before the next release, run one of these commands and commit the changed version file for review.
 
 - `python3 scripts/version.py --bump patch` for compatible fixes
 - `python3 scripts/version.py --bump minor` for compatible features
@@ -21,7 +21,7 @@ git tag -a "$tag" -m "Dayguild $tag"
 git push origin "refs/tags/$tag"
 ```
 
-For a prerelease, append a suffix such as `-rc.1` to the tag before validation. Connect accepts only the numeric core, so keep preview packages off the stable update channel. Build metadata with `+` is excluded for Docker compatibility. Never reuse a published tag.
+For a prerelease, append a suffix such as `-rc.1` to the tag before validation. Keep preview packages off the stable Connect update channel. Build metadata with `+` is excluded for Docker compatibility. Never reuse a published tag.
 
 The workflow checks main ancestry and tag consistency before running CI. Only the publisher can write a GitHub Release. It verifies checksums, version, revision and the current tag target without executing repository code. The workflow has no production host credentials.
 

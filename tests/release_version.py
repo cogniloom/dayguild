@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from version import version
+from version import product_version, version
 
 
 class ReleaseVersion(unittest.TestCase):
@@ -18,7 +18,13 @@ class ReleaseVersion(unittest.TestCase):
             with self.assertRaises(ValueError, msg=tag):
                 version("1.2.3", tag)
 
-    def test_connect_limits(self):
+    def test_product_version(self):
+        core = product_version('package core\nvar Version = "0.9.0-dev"\n')
+        self.assertEqual(version(core, tag="v0.9.0-rc.1"), "0.9.0-rc.1")
+        with self.assertRaises(ValueError):
+            version(core, tag="v2.1.0")
+
+    def test_numeric_limits(self):
         for core in ("01.2.3", "1.2", "1.2.1000000000"):
             with self.assertRaises(ValueError):
                 version(core)

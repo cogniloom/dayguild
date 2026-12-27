@@ -6,7 +6,7 @@ if [[ -e dist ]]; then
     echo 'Move the existing dist directory before building a new release.' >&2
     exit 1
 fi
-args=()
+args=(--development)
 if [[ -n ${RELEASE_TAG:-} ]]; then args=(--tag "$RELEASE_TAG"); fi
 version=$(python3 scripts/version.py "${args[@]}")
 revision=$(git rev-parse HEAD)
@@ -28,6 +28,7 @@ tar -C "$work/site" -czf "$work/dist/dayguild-site.tar.gz" .
 printf '%s\n' "$version" > "$work/dist/VERSION"
 printf '%s\n' "$revision" > "$work/dist/REVISION"
 docker build --target app --tag "dayguild:$version" \
+    --build-arg "DAYGUILD_VERSION=$version" \
     --label "org.opencontainers.image.version=$version" \
     --label "org.opencontainers.image.revision=$revision" \
     --label "org.opencontainers.image.source=https://github.com/cogniloom/dayguild" .

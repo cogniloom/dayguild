@@ -22,7 +22,8 @@ COPY vendor/golang.org ./vendor/golang.org
 COPY cmd ./cmd
 COPY internal ./internal
 COPY --from=web /src/web ./web
-RUN go build -mod=vendor -trimpath -ldflags="-s -w" -o /bin/dayguild ./cmd/strata
+ARG DAYGUILD_VERSION
+RUN go build -mod=vendor -trimpath -ldflags="-s -w ${DAYGUILD_VERSION:+-X github.com/cogniloom/dayguild/internal/core.Version=$DAYGUILD_VERSION}" -o /bin/dayguild ./cmd/strata
 
 FROM build AS go-test
 RUN DAYGUILD_TEST_CIPHER=1 go test -mod=vendor -count=1 ./...
