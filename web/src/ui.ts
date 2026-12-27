@@ -3,6 +3,7 @@ export const $ = <T extends Element = HTMLElement>(selector: string, root: Paren
     throw new Error(`Missing interface element: ${selector}`); return el; };
 export const esc = (value: unknown): string => String(value ?? '').replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]!));
 const paths: Record<string, string> = {
+    chat: '<path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-6 4V7a3 3 0 0 1 3-3Z"/><path d="M8 9h8m-8 4h5"/>',
     dawn: '<path d="M14.4 3.9C9.8 1.8 4 5 3.5 10c-.3 3.5-2.2 4.5-1.6 6.6.4 1.4 1.5 2.2 3.1 2.4m14.1-9c.4 3.3 2 4.6 1.5 6.6-.3 1.2-1.2 2-2.4 2.4M5 11c0 6 2 10 6.5 10s6.8-4 6.4-10c-2.5 0-5.3-1.4-6.1-3.5C10.7 9.5 8.3 11 5 11Z"/><path d="M9 13.6v.6m5-.6v.6m-4.1 2.7q1.6 1.4 3.2 0"/><path fill="currentColor" stroke="none" d="M19 .6c.6 3.3 1.4 4.2 4.7 4.9C20.4 6.1 19.6 7 19 10.3c-.7-3.3-1.5-4.2-4.8-4.8C17.5 4.8 18.3 3.9 19 .6Z"/>',
     decisions: '<path d="M12 2v3m0 4v3m0 4v6M4 5h14l2 2-2 2H4zM20 12H6l-2 2 2 2h14z"/>',
     bell: '<path d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3v-4M10 20q2 3 4 0"/>',

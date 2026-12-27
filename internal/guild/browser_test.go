@@ -170,7 +170,7 @@ const mobile=viewport==='mobile'
  }
  const dawnProject=async()=>{
    // A successful chat response alone is not evidence that a project exists.
-   await page.goto(base+'/#dawn')
+   await page.goto(base+'/#dawn/chat')
    const composer=page.locator('form[data-op=chat]')
    await composer.locator('textarea[name=text]').fill('New project. Mobile app only. Name: Atlas')
    const creation=page.waitForResponse(r=>r.url()===base+'/guild/chat'&&r.request().method()==='POST')
@@ -305,6 +305,8 @@ const mobile=viewport==='mobile'
    })
    await page.reload()
    await page.goto(base+'/#dawn')
+   const openChat=page.locator('[data-page-head] a[href="#dawn/chat"]')
+   await openChat.click()
    const log=page.locator('[data-transcript]')
    const composer=page.locator('form[data-op=chat]')
    const editor=composer.locator('textarea[name=text]')
@@ -347,6 +349,13 @@ const mobile=viewport==='mobile'
    const followup=next+'\nGive me one step.'
    const threadId='fixture-dawn-chat'
    await editor.fill(first)
+   await page.locator('[data-page-head] a[href="#dawn"]').click()
+   await page.locator('[data-overview]').waitFor()
+   assert.equal(await composer.count(),0)
+   await openChat.click()
+   await editor.waitFor()
+   assert.equal(await editor.inputValue(),first)
+   assert.equal(await page.locator('[data-overview]').count(),0)
    const one=await send(first)
    assert.ok(!one.threadId)
    const event=(turn,turnId,type,text)=>post('worker/event',{id:turn.id,lease:turn.lease,threadId,turnId,type,text},token)
@@ -1164,9 +1173,8 @@ const mobile=viewport==='mobile'
    await setup.getByRole('button',{name:'Create workspace'}).click()
    assert.equal((await done).status(),200)
    await setup.waitFor({state:'detached'})
-   await page.locator('[data-op=chat]').waitFor()
+   await page.locator('[data-work-activity]').waitFor()
    await page.locator('[data-guild-name]').getByText('Studio',{exact:true}).or(page.locator('[data-guild-name]').filter({hasText:'Studio'})).first().waitFor({state:'attached'})
-   await page.locator('[data-live-dawn] [data-expression=celebrate]').waitFor()
    await page.getByText('Want to give me and the others a super brain?').waitFor()
    await page.locator('img[src="/assets/dawn-brain.png"]').evaluate(i=>i.decode())
    await snapshot('brain')
@@ -1175,6 +1183,8 @@ const mobile=viewport==='mobile'
    await page.getByRole('button',{name:'Not now'}).click()
    await page.getByText('Want to give me and the others a super brain?').waitFor({state:'detached'})
    await snapshot('ready')
+   await page.locator('[data-page-head] a[href="#dawn/chat"]').click()
+   await page.locator('[data-live-dawn] [data-expression=celebrate]').waitFor()
    for(const [kind,state] of [['result','question'],['error','concern']]){
      const chat=page.locator('[data-op=chat]')
      await chat.locator('textarea').fill('Help me get started')

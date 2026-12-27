@@ -116,10 +116,23 @@ export function updateChat(root:HTMLElement,g:Guild,modelFields:string,follow=fa
     latest(root,log);
 }
 
-export function bindChat(root:HTMLElement,signal:AbortSignal){
+// One in-memory draft survives a visit to Status. Keep its original thread
+// for the existing conversation-change confirmation, even across live updates.
+let draft:{guild:string;user:string;thread:string;text:string}|undefined;
+export function bindChat(root:HTMLElement,signal:AbortSignal,g:Guild){
     const log=root.querySelector<HTMLElement>('[data-transcript]');
     if(!log)return;
     const editor=root.querySelector<HTMLTextAreaElement>('[data-op=chat] textarea[name=text]')!;
+    if(draft&&draft.guild===g.id&&draft.user===g.userId){
+        editor.value=draft.text;
+        editor.form!.dataset.draftThread=draft.thread;
+        editor.form!.dataset.dirty='true';
+        editor.style.height=editor.scrollHeight+'px';
+    }
+    draft=undefined;
+    signal.addEventListener('abort',()=>{
+        if(editor.value)draft={guild:g.id,user:g.userId,thread:editor.form!.dataset.draftThread??activeChat(g)?.id??'',text:editor.value};
+    },{once:true});
     const goToEnd=()=>{log.scrollTop=log.scrollHeight;latest(root,log);};
     goToEnd();
     log.addEventListener('scroll',()=>latest(root,log),{signal,passive:true});

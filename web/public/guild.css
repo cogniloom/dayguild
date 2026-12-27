@@ -223,7 +223,7 @@
 @media(max-width:1020px) {
   .guild-ui:has([data-questions])>.g-stack {display:contents}
   .guild-ui [data-questions] {order:-2}
-  .guild-ui [data-decisions] {order:-1}
+  .guild-ui [data-decisions] {order:-3}
   [data-decisions] .dg-decisions {margin:0;max-height:65dvh;overflow:auto}
 }
 
@@ -258,7 +258,7 @@
 .g-feed :is([data-run],[data-panel=assignments]):focus-visible {outline:2px solid var(--orange-ink);outline-offset:3px}
 @media(max-width:1020px){
   .g-dawn-main,.g-dawn-aside {display:contents}
-  .g-dawn-aside>.g-overview {order:1}
+  .g-dawn-aside>.g-overview {order:-2}
   .g-feed {order:2}
   .g-dawn-aside>.g-card:not(.g-overview) {order:3}
   .g-task-totals {grid-template-columns:repeat(2,minmax(0,1fr));column-gap:20px}
@@ -449,10 +449,19 @@
   .work-heading h2 {font-size:15px}
 }
 
-/* The selected conversation fills the usable area inside the workspace shell.
-   Activity and assignments are still reachable below it and by deep link. */
+.dawn-status>.g-welcome,.dawn-status>[data-stale-runs],.dawn-page>.g-feed {grid-column:1/-1}
+.dawn-status>.g-welcome {order:-5}
+.page-heading:has(.dawn-switch) {align-items:center;flex-wrap:nowrap}
+.page-heading:has(.dawn-switch) .heading-copy {min-width:0}
+.page-heading:has(.dawn-switch) .heading-actions {width:auto;margin:0}
+.heading-actions .dawn-switch {text-decoration:none}
+@media(max-width:700px){
+  .page-heading:has(.dawn-switch) {padding-block:12px}
+  .page-heading:has(.dawn-switch) .description {display:none}
+}
+.dawn-page {padding-bottom:0}
 .workspace-content:has(>.dawn-page) {container-type:size;padding-top:0}
-.dawn-page>.g-welcome,.dawn-chat {grid-column:1/-1}
+.dawn-chat {grid-column:1/-1}
 .dawn-page .dawn-chat {
   height:max(375px,100cqh);min-height:0;position:relative;
   grid-template-columns:minmax(0,1fr) clamp(220px,23%,280px);grid-template-rows:minmax(0,1fr);
@@ -473,9 +482,6 @@
   overflow:auto;flex:1;min-height:0;scrollbar-width:thin;
   padding:clamp(16px,2.1vw,30px)
 }
-.chat-main>[data-decisions] {flex:1;min-height:0;overflow:auto;padding:16px}
-.chat-main>[data-decisions]:not(:empty)+.chat-scroll {display:none}
-.chat-main>[data-decisions] .dg-decisions {max-height:none;overflow:visible}
 .chat-scroll:focus-visible {outline-offset:-3px}
 .chat-empty {display:grid;min-height:100%;text-align:center;align-content:center;justify-items:center;gap:9px}
 .chat-empty .dawn-art {width:clamp(86px,14cqh,130px);margin-bottom:8px}
@@ -536,7 +542,6 @@
 .chat-links .icon {width:16px;height:16px;color:var(--muted)}
 .chat-links :is(button,a):hover,button.chat-row:hover {background:var(--subtle)}
 @media(max-width:1020px) {
-  .dawn-page>.dawn-chat,.dawn-page>.g-welcome {order:-5}
   .dawn-page .dawn-chat {grid-template-columns:minmax(0,1fr)}
   .dawn-chat .chat-toggle {display:inline-flex}
   .chat-list {display:none;position:absolute;inset:72px 0 0 auto;width:min(320px,100%);background:var(--surface);box-shadow:var(--shadow);z-index:3}

@@ -63,7 +63,8 @@ function stagedNote(g:Guild) {
 
 export const guildPages = {
     decisions:{name:'Decisions',icon:'decisions',description:'Answer agent questions and keep work moving.'},
-    dawn:{name:'Dawn',icon:'dawn',description:'Your Guild guide'},
+    dawn:{name:'Dawn',icon:'dawn',description:'Live activity and assignments'},
+    'dawn/chat':{name:'Dawn chat',icon:'chat',description:'Ask about a project or start a new one.'},
     account:{name:'Account security',icon:'lock',description:'Manage how you sign in to Dayguild.'},
     guild:{name:'Your guild',icon:'users',description:'Members, invitations, account security and optional memory.'},
     codex:{name:'Codex',icon:'bolt',description:'Connect a runner and choose how assignments start.'},
@@ -224,12 +225,8 @@ function questions(g:Guild,ctx:UIContext){
     return g.jobs.filter(j=>waiting(j)&&j.kind!=='chat').map(j=>j.followup?
         `<a class="btn" href="#decisions/${encodeURIComponent(j.id)}">View follow-up in Decisions</a>`:jobCard(g,ctx,j)).join('');
 }
-function runs(g:Guild,ctx:UIContext,dawnPage:boolean,expanded?:Set<string>){
-    if(!dawnPage)return g.jobs.filter(j=>!waiting(j)&&!['chat','task'].includes(j.kind)).slice(0,6).map(j=>jobCard(g,ctx,j)).join('');
-    // Keep unbound receipts, older connections and archived conversations
-    // accessible outside the selected chat. Never mix them into a new one.
-    const available=new Set(g.threads?.filter(t=>!t.archived).map(t=>t.id));
-    const previous=g.jobs.filter(j=>j.kind==='chat'&&!available.has(j.conversationId||''));
+function runs(g:Guild,ctx:UIContext,page:string,expanded?:Set<string>){
+    if(page!=='dawn'&&page!=='dawn/chat')return g.jobs.filter(j=>!waiting(j)&&!['chat','task'].includes(j.kind)).slice(0,6).map(j=>jobCard(g,ctx,j)).join('');
     const tasks=g.jobs.filter(j=>!waiting(j)&&j.kind==='task');
     const active=(job:Guild['jobs'][number])=>job.state==='running';
     const queue=(job:Guild['jobs'][number])=>job.state==='queued';
@@ -250,10 +247,14 @@ function runs(g:Guild,ctx:UIContext,dawnPage:boolean,expanded?:Set<string>){
         return `<details class="g-history" data-panel="${name}"><summary>${heading}<span>${items.length}</span></summary>
             <div class="g-stack">${rows.join('')}</div></details>`;
     }
+    if(page==='dawn/chat'){
+        // Keep archived and unbound receipts outside the selected conversation.
+        const available=new Set(g.threads?.filter(t=>!t.archived).map(t=>t.id));
+        return group('previous','Earlier chats and receipts',g.jobs.filter(j=>j.kind==='chat'&&!available.has(j.conversationId||'')));
+    }
     const totals=g.jobCounts?.task;
     const total=totals?Object.values(totals).reduce((a,b)=>a+b,0):tasks.length;
-    return `${group('previous','Earlier chats and receipts',previous)}
-        <section class="g-stack" data-panel="assignments" tabindex="-1"><h2>Agent assignments</h2>
+    return `<section class="g-stack" data-panel="assignments" tabindex="-1"><h2>Agent assignments</h2>
         ${tasks.length?'':'<p class="g-empty">Assign an open issue to an agent to follow its progress here.</p>'}
         ${total>tasks.length?`<small>Showing ${tasks.length} of ${total} task runs, including active work.</small>`:''}
         ${tasks.filter(active).map(card).join('')}
@@ -270,14 +271,14 @@ function dawn(g:Guild,ctx:UIContext) {
     const showWork=g.setup.done||g.jobs.some(j=>j.kind==='task'||j.kind==='chat')||globalThis.location?.hash==='#dawn/activity';
     const onboarding=g.owner&&!g.setup.done&&!ctx.boot.bases.length;
     return `${onboarding?setup(g):''}
-        ${dawnChat(g,modelFields(g,empty,'dawn'))}
+        <p data-stale-runs role="alert" hidden>Live updates are interrupted. Reconnecting…</p>
         ${showWork?activityPanel:''}
         <div class="g-stack g-dawn-main">
         <a class="decision-call" href="#decisions" data-decision-call ${decisionCount(g)?'':'hidden'}>
             ${icon('decisions')}<strong>Decisions</strong><span data-decision-total>${decisionCount(g)}</span><span>Review questions</span>${icon('arrow')}</a>
         <div class="g-stack" data-questions>${questions(g,ctx)}</div>
         ${g.setup.done&&g.memoryChoice===''?memoryPanel(g,true):''}
-        <div class="g-stack g-feed" data-runs>${runs(g,ctx,true)}</div>
+        <div class="g-stack g-feed" data-runs>${runs(g,ctx,'dawn')}</div>
         </div><aside class="g-stack g-dawn-aside"><div data-decisions></div><article class="g-card g-overview" data-overview>${runOverview(g)}</article>
         ${ready?'':`<article class="g-card">${g.assistant.paired?deviceStatus(g)||'<p>Your runner is disconnected. Check its status in Codex.</p>':connectSetup(g)}${link('Open Codex','#codex')}</article>`}
         <article class="g-card"><h3>${esc(g.name)}</h3>
@@ -482,7 +483,7 @@ function codex(g:Guild,ctx:UIContext) {
         </div><aside class="g-stack"><article class="g-card"><h3>Run preferences</h3>
         <p>A one-time setting overrides the agent profile. Unset fields inherit your Codex defaults. If reasoning is unset everywhere, Dayguild uses the selected model’s default.</p>
         ${link('Agent profiles','#specialists')}${a.connected&&a.online&&a.mode==='byos'?'':link('Return to Dawn','#dawn')}</article>
-        <div class="g-stack" data-runs>${runs(g,ctx,false)}</div></aside>`;
+        <div class="g-stack" data-runs>${runs(g,ctx,'codex')}</div></aside>`;
 }
 function profiles(g:Guild,ctx:UIContext) {
     const agents=ctx.boot.resources.filter(r=>r.kind==='agent'&&!r.archived);
@@ -672,27 +673,22 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
     function returnToChat(){
         root.querySelector('.dawn-chat')?.scrollIntoView({block:'start'});
     }
-    function moveDecisionsAside(){
-        const questions=root.querySelector('.chat-main>[data-decisions]');
-        if(questions)root.querySelector('.g-dawn-aside')?.prepend(questions);
-    }
     function draw(g:Guild) {
         shown = g;
         updateBadge(g);
         const body = review || (page==='account'?accountSecurity(g):page==='guild'?members(g):page==='notifications'?notifications(g):
             page==='dawn'?dawn(g,ctx):
+            page==='dawn/chat'?`${dawnChat(g,modelFields(g,empty,'dawn'))}<div class="g-stack g-feed" data-runs>${runs(g,ctx,page)}</div>`:
             page==='codex'?codex(g,ctx):profiles(g,ctx));
         const activity=root.querySelector<HTMLElement>('[data-work-activity]');
-        root.innerHTML = `<section class="guild-ui${page==='dawn'?' dawn-page':''}">${body}</section>`;
-        if(page==='dawn')bindChat(root,signal);
+        root.innerHTML = `<section class="guild-ui${page==='dawn/chat'?' dawn-page':page==='dawn'?' dawn-status':''}">${body}</section>`;
+        if(page==='dawn/chat')bindChat(root,signal,g);
+        if(page==='dawn'&&!activity&&globalThis.location?.hash==='#dawn')root.scrollTop=0;
         if(activity)root.querySelector('[data-work-activity]')?.replaceWith(activity);
         else if(page==='dawn')mountWorkActivity(root,g,ctx,signal);
         const box=root.querySelector<HTMLElement>('[data-decisions]');
         if(box){
             mountDecisions(box,ctx,decisions);
-            // Before the first chat, keep one-click legacy questions in the
-            // empty space above the composer. Never mix them into a transcript.
-            if(box.childElementCount&&!g.threads?.length)root.querySelector('[data-transcript]')?.before(box);
         }
         clearSentNotice(g);
         root.querySelectorAll<HTMLElement>('.g-model').forEach(el=>updateModel(g,el));
@@ -710,11 +706,10 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
             if(list&&guild.userId===shown.userId&&guild.id===shown.id){
                 const prompts=root.querySelector<HTMLElement>('[data-questions]');
                 if(prompts)patchLive(prompts,questions(guild,ctx));
-                patchLive(list,runs(guild,ctx,page==='dawn',expanded));
+                patchLive(list,runs(guild,ctx,page,expanded));
                 const overview=root.querySelector<HTMLElement>('[data-overview]');
                 if(overview)patchLive(overview,runOverview(guild));
-                if(page==='dawn'){
-                    if(guild.threads?.length)moveDecisionsAside();
+                if(page==='dawn/chat'){
                     updateChat(root,guild,modelFields(guild,empty,'dawn'),
                         !!sentId||activeChat(guild)?.id!==activeChat(shown)?.id);
                     clearSentNotice(guild);
@@ -795,11 +790,9 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                 return;
             }
             if(op==='memory-skip'){
-                // Keep drafts in the composer intact when dismissing the invitation.
                 await post(op,{});
                 if(!signal.aborted){
                     root.querySelector('[data-memory-invitation]')?.remove();
-                    returnToChat();
                 }
                 const next=await readGuild();
                 if(next){guild=next;updateBadge(next);}
@@ -924,12 +917,11 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                 const posted=sentId;
                 if(incremental)refreshCurrent?.();
                 else draw(next);
-                if(page==='dawn'&&(op==='chat'||op==='thread-new'||op==='thread-resume')){
+                if(page==='dawn/chat'&&(op==='chat'||op==='thread-new'||op==='thread-resume')){
                     const editor=root.querySelector<HTMLTextAreaElement>('[data-op=chat] textarea[name=text]');
                     // A follow-up already being typed belongs to the chat just created.
                     if(op==='chat'&&editor?.value&&next.jobs.some(j=>j.id===posted&&j.conversationId===activeChat(next)?.id))
                         editor.form!.dataset.draftThread=activeChat(next)?.id||'';
-                    moveDecisionsAside();
                     returnToChat();
                     editor?.focus({preventScroll:true});
                 }
@@ -959,6 +951,10 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
     // Keep long assignment histories lightweight. Mount settings and live
     // controls only for rows that the user actually opens.
     function showRun(id:string){
+        if(id&&guild?.jobs.some(j=>j.id===id&&j.kind==='chat')){
+            location.hash='dawn/chat';
+            return;
+        }
         const row=id?root.querySelector<HTMLDetailsElement>(`[data-expand-run="${CSS.escape(id)}"]`):null;
         if(row){row.open=true;expandRow(row);}
         const target=id?root.querySelector<HTMLElement>(`[data-run="${CSS.escape(id)}"]`):root.querySelector<HTMLElement>('[data-panel=assignments]');
@@ -990,12 +986,6 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
     },{signal});
     root.addEventListener('click',event=>{
         const discard=event.target as Element;
-        if(page==='dawn'&&discard.closest('[data-chat-activity]')){
-            const work=root.querySelector<HTMLElement>('[data-work-activity],[data-panel=assignments]');
-            work?.focus({preventScroll:true});
-            work?.scrollIntoView({block:'start'});
-            return;
-        }
         const active=discard.closest<HTMLElement>('[data-active-run]');
         if(page==='dawn'&&active&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey){
             event.preventDefault();

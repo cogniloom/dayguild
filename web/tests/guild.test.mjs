@@ -189,12 +189,14 @@ test('guild startup distinguishes legacy, SSO, onboarding and guest runner acces
         value.jobs=Array.from({length:77},(_,i)=>({...value.jobs[0],id:'job-'+i}));
         value.jobs.push({id:'receipt',kind:'chat',state:'done',projectId:'project1',projectName:danger,
             at:'2026-01-01',text:'Saved project',input:'New project'});
-        const receipt=await render('dawn');
+        const receipt=await render('dawn/chat');
         assert.ok(receipt.includes('href="#base/project1"'));
-        assert.ok(receipt.indexOf('data-run="receipt"')<receipt.indexOf('data-panel="assignments"'));
-        assert.equal((receipt.match(/data-expand-run=/g)||[]).length,77);
-        assert.equal((receipt.match(/data-run="/g)||[]).length,1);
-        assert.match(receipt,/Task runs · 77/);
+        assert.match(receipt,/data-op="chat"/);
+        assert.doesNotMatch(receipt,/data-panel="assignments"|data-work-activity|data-overview/);
+        const status=await render('dawn');
+        assert.doesNotMatch(status,/data-run="receipt"|data-op="chat"|data-transcript/);
+        assert.equal((status.match(/data-expand-run=/g)||[]).length,77);
+        assert.match(status,/Task runs · 77/);
         const earlier={...value.jobs[0],id:'earlier',superseded:true};
         value.jobs=[earlier,{...earlier,id:'review',state:'review'},{...earlier,id:'pending'}];
         value.decisions=[{id:'pending'}];
@@ -374,7 +376,7 @@ test('Dayguild security is independent of optional project memory and the plugin
     assert.ok(invitation.includes('Settings → Link Dayguild'));
     assert.ok(invitation.includes('href="https://notes.example.test/settings"'));
     assert.ok(invitation.includes('Connecting your account alone shares no notes'));
-    assert.ok(invitation.includes('data-op="chat"'));
+    assert.doesNotMatch(invitation,/data-op="chat"/);
     assert.doesNotMatch(invitation,/Download plugin/);
     data.memoryChoice='skipped';
     assert.doesNotMatch(await render('dawn'),/super brain/);

@@ -46,7 +46,7 @@ export function nowMarkup(g:Guild,ctx:UIContext){
     const rows=active.map(j=>{
         const agent=j.autonomyRole==='qa'?'Independent QA':j.autonomyRole==='dawn'||j.kind==='chat'||j.agentId==='dawn'?'Dawn':ctx.boot.resources.find(r=>r.id===j.agentId)?.name||'Agent';
         const label=j.kind==='chat'?'Replying in chat':j.input;
-        return `<a href="#dawn/run/${encodeURIComponent(j.id)}" data-active-run="${esc(j.id)}">
+        return `<a href="${j.kind==='chat'?'#dawn/chat':'#dawn/run/'+encodeURIComponent(j.id)}" data-active-run="${esc(j.id)}">
             <strong>${esc(agent)}</strong><span>${esc(label)}</span>${icon('arrow')}</a>`;
     });
     const current=g.jobs.find(j=>j.state==='running');

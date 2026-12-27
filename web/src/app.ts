@@ -148,7 +148,7 @@ function drawSidebar(): void {
     sidebar.innerHTML = `<a class="brand" href="#${homeRoute()}" aria-label="Dayguild home"><span class="brand-mark"><img src="/assets/dayguild-mark.svg" alt=""></span><span class="brand-name">Dayguild</span><small>${esc(boot.version.split('.').slice(0, 2).join('.'))}</small></a><button type="button" class="workspace-switch" data-nav="${guild?'guild':boot.workspacesEnabled?'workspaces':'portfolio'}"><span class="workspace-logo">${esc(initials(guild?.name || boot.workspaceName || "Dayguild").slice(0, 1))}</span><span><strong data-guild-name>${esc(guild?.name||boot.workspaceName||'Your workspace')}</strong><small>${guild?'Switch guild':'Workspace'}</small></span>${icon('down')}</button>
     <nav class="sidebar-scroll" aria-label="Workspace navigation">
         <div class="nav-section">
-            ${guild ? nav('Dawn', 'dawn', 'dawn')+nav('Decisions','decisions','decisions') : ''}
+            ${guild ? nav('Dawn', 'dawn', 'dawn')+`<div class="nav-children">${nav('Chat','dawn/chat','chat')}</div>`+nav('Decisions','decisions','decisions') : ''}
             ${nav('Overview', 'portfolio', 'grid')}
             ${nav('My work', 'my-work', 'checkCircle')}
             ${nav('Inbox', 'inbox', 'archive')}
@@ -191,7 +191,7 @@ function drawShell(): void {
     // Add the mobile class separately to avoid duplicate HTML class attributes.
     root.querySelector('[data-action=menu]')?.classList.add('mobile-menu');
     root.querySelector('[data-session-link]')?.addEventListener('click',event=>{
-        // Jump back to activity within Dawn without remounting an unsent draft.
+        // Jump to activity without remounting the dashboard.
         if(pageName!=='dawn'||!(event instanceof MouseEvent)||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
         const panel=root.querySelector<HTMLElement>('[data-work-activity]');
         if(!panel)return;
@@ -235,7 +235,7 @@ async function route(): Promise<void> {
     }
     controller?.abort();
     routeKey = hash;
-    pageName = hash.split('/')[0];
+    pageName = hash === 'dawn/chat' ? hash : hash.split('/')[0];
     if(guild && ['people','workspaces'].includes(pageName)) { navigate('guild'); return; }
     base = pageName === 'base' ? boot.bases.find(b => b.id === hash.split('/')[1]) : undefined;
     if (pageName === 'base' && !base) {
@@ -271,7 +271,9 @@ function drawHead(): void {
     $('[data-breadcrumb]', root).textContent = base?.kind || page?.name || 'Overview';
     document.title = title + ' · Dayguild';
     const pause = base && canPauseProject(ctx, base) ? button('Pause project', 'pause-project', 'pause', '', 'title="Hide items and decisions and pause agent work for everyone"') : '';
-    const actions = page || base?.paused ? '' : `${pause}${base && can(ctx, 'bases.write', base.id) ? button('Configure', 'configure-base', 'settings') : ''}${can(ctx, 'schedule.manage') ? button('Plan schedule', 'schedule', 'gantt') : ''}${(base ? can(ctx, 'records.write', base.id) : isWriter(ctx)) ? button('New item', 'new-item', 'plus', 'primary') : ''}`;
+    const actions = pageName==='dawn' ? `<a class="btn dawn-switch" href="#dawn/chat">${icon('chat')} Chat</a>` :
+        pageName==='dawn/chat' ? `<a class="btn dawn-switch" href="#dawn">${icon('chart')} Status</a>` :
+        page || base?.paused ? '' : `${pause}${base && can(ctx, 'bases.write', base.id) ? button('Configure', 'configure-base', 'settings') : ''}${can(ctx, 'schedule.manage') ? button('Plan schedule', 'schedule', 'gantt') : ''}${(base ? can(ctx, 'records.write', base.id) : isWriter(ctx)) ? button('New item', 'new-item', 'plus', 'primary') : ''}`;
     $('[data-page-head]', root).innerHTML = `<section class="page-heading"><span class="heading-icon">${icon(ico)}</span><div class="heading-copy"><h1>${esc(title)}${base ? `<span class="base-kind">${esc(base.kind)}</span>` : ''}</h1><p class="description">${esc(description)}</p></div><div class="heading-actions">${actions}</div></section>`;
 }
 function drawControls(): void {

@@ -92,7 +92,7 @@ export function chatTools(g:Guild){
         <div class="chat-links">
           ${management(g)?`<a href="#codex">${icon('settings')} Manage chats</a>`:g.assistant.mode==='byos'&&g.assistant.connected?
             '<a href="#codex">Discover runner tools in Codex</a>':''}
-          <button type="button" data-chat-activity>${icon('bolt')} Activity &amp; assignments</button>
+          <a href="#dawn">${icon('chart')} Dawn status</a>
         </div>`;
 }
 
@@ -143,7 +143,7 @@ export function runnerTools(g:Guild){
         ${t.archived||t.local?'':`<form data-op="thread-rename" data-id="${esc(t.id)}"><label class="field">Conversation name<input required maxlength="96" name="text" value="${esc(t.name)}"></label><button class="btn">Rename</button></form>
         <form data-op="thread-goal" data-id="${esc(t.id)}"><label class="field">Conversation goal<textarea rows="2" required maxlength="2000" name="text">${esc(t.goal)}</textarea></label>
         <div class="g-line"><button class="btn">Save goal</button>${t.goal?button('Clear goal','thread-clearGoal',t.id):''}</div></form>`}</div>
-      </details>`).join('')||'<a class="btn" href="#dawn">Start with Dawn</a>'}
+      </details>`).join('')||'<a class="btn" href="#dawn/chat">Start with Dawn</a>'}
     </article>`:''}`;
 }
 
@@ -295,11 +295,12 @@ export function runOverview(g:Guild){
     const counts=g.jobCounts?.task;
     const total=(state:string)=>counts?.[state]??tasks.filter(j=>j.state===state).length;
     const queued=total('queued');
-    const current=g.jobs.find(j=>j.state==='running');
-    const next=g.jobs.find(j=>j.queuePosition===1)||g.jobs.find(j=>j.state==='queued');
+    const work=g.jobs.filter(j=>j.kind!=='chat');
+    const current=work.find(j=>j.state==='running');
+    const next=work.find(j=>j.queuePosition===1)||work.find(j=>j.state==='queued');
     const title=current?runLabel(current):next?'Waiting to start':'No active run';
     const item=current||next;
-    const focus=item&&['task','chat'].includes(item.kind);
+    const focus=item?.kind==='task';
     const text=focus?item.input:item?.kind;
     const hint=current?.activity?.message||current?.text||(current?'':next?queueReason(g,next):idleHint(g));
     const summary=!item&&assignmentSummary(g);
