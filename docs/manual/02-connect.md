@@ -22,7 +22,12 @@ dayguild resume [pair-ID]
 dayguild autostart enable
 dayguild autostart disable
 dayguild tools status|paired|profile
-dayguild execution status|approve-for-me|off
+dayguild execution status [PROJECT_ID]
+dayguild execution approve-for-me [1-4]
+dayguild execution bind PROJECT_ID FOLDER
+dayguild execution unbind PROJECT_ID
+dayguild execution autonomy on|off
+dayguild execution off
 dayguild studio
 ```
 
@@ -43,7 +48,7 @@ To inspect status, use **Codex → Check connection**. Use `dayguild autostart d
 
 Personal Connect uses the local Codex profile by default when its account and workspace match the pairing. Agents can use authorized apps, MCP servers, plugins and skills in chats and assignments. Hosted workers and containers do not inherit this profile. Wait for active runs to finish before changing settings. Switching profiles restarts the service. Start a new chat after switching.
 
-Local command execution starts off. With `dayguild execution approve-for-me`, Codex reviews requests for additional access. Assignments may edit project files and run commands. Work in a given project stays sequential, with up to four projects in parallel. Use `dayguild execution bind PROJECT_ID FOLDER` for a trusted checkout. Inspect the selected folder with `dayguild execution status PROJECT_ID`. QA has read-only project access and scratch space for checks.
+Local command execution starts off. With `dayguild execution approve-for-me`, Codex reviews requests for additional access. Assignments may edit project files and run commands. Work in a given project stays sequential, with four projects in parallel by default. Append a number from 1 to 4 to `dayguild execution approve-for-me` to change this limit. Use `dayguild execution bind PROJECT_ID FOLDER` for a trusted checkout. Inspect the selected folder with `dayguild execution status PROJECT_ID`. QA has read-only project access and scratch space for checks.
 
 ## File locations and ownership
 

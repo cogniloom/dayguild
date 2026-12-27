@@ -43,6 +43,12 @@ Choose **Codex → My Codex defaults**. The account connection determines the av
 3. Select **Allow background work on assignments** only if you want automatic starts, then save. When enabled, Codex picks up new and existing open issues assigned to agents. Task details will go to the runner and consume account usage.
 4. Keep **Allow eligible tasks to close without my review** clear when a person must accept the result. Enabling this setting cannot bypass a required workflow transition.
 
+### Enable local execution
+
+When the paired computer is idle, run `dayguild execution approve-for-me` and check `dayguild execution status`. This enables local commands, file edits and web search for eligible project assignments. The default allows four concurrent sessions across independent projects. Each project has a separate folder. Select a trusted checkout with `dayguild execution bind PROJECT_ID FOLDER` if needed.
+
+Dawn can coordinate blocked assignments. An independent reviewer can inspect submitted work using read-only project access. Both use your Codex allowance. If Codex requires explicit human approval, check the command and working directory in **Decisions**. Choose **Approve once** or **Decline**. Each approval applies to a single live request.
+
 ### Validate the effective selection
 
 For each field Dayguild considers a one-time choice, then the agent profile, then personal defaults. Inspect the resolved model and effort under the selectors. If a model disappears after an account change, clear incompatible overrides before selecting a replacement.

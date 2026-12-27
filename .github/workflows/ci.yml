@@ -38,6 +38,8 @@ jobs:
           python3 mobile/check.py
           git diff --exit-code
           test -z "$(gofmt -l cmd internal scripts web)"
+      - name: Verify Connect repair and resume with an offline test bundle
+        run: python3 tests/connect_installer.py
       - name: Test web and server with SQLCipher
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev

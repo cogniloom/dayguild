@@ -24,7 +24,22 @@ dayguild \- pair and run a personal Dayguild Connect worker
 .BR status " | " paired " | " profile
 .br
 .B dayguild execution
-.BR status " | " approve-for-me " | " off
+.B status
+.RI [ project-ID ]
+.br
+.B dayguild execution approve-for-me
+.RI [ 1-4 ]
+.br
+.B dayguild execution bind
+.I project-ID folder
+.br
+.B dayguild execution unbind
+.I project-ID
+.br
+.B dayguild execution autonomy
+.BR on " | " off
+.br
+.B dayguild execution off
 .br
 .B dayguild studio
 .SH DESCRIPTION
@@ -68,6 +83,10 @@ restore the default. Change settings only when idle.
 Local execution starts off. Use status to inspect settings, approve-for-me
 to enable commands and project edits with automatic review, or off to
 remove execution settings and project mappings.
+The default is four concurrent sessions for independent projects.
+Use bind for a trusted checkout and unbind to return to a managed folder.
+Use autonomy off to pause automatic coordination, review and recovery.
+Change settings only when the worker is idle.
 .TP
 .B studio
 Open an interactive client of the local Codex App Server in a separate

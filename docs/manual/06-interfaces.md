@@ -29,7 +29,7 @@ The hosted API-key path uses a separately operated pool instead of the personal 
 3. By default, each owner has one running claim. With local execution enabled, a personal worker can run up to four projects in parallel. Tasks in the same project run in sequence. Non-task requests precede tasks. The gateway checks permissions, version, account settings and applicable usage limits. The worker starts an isolated App Server process for a claim.
 4. The worker sends a heartbeat every 10 seconds. An accepted event refreshes the 45-second lease. The worker timeout is 15 minutes. The gateway deadline is 920 seconds from claim.
 
-If the worker goes offline before claiming, pending work can wait. If it disappears mid-claim, a later check can mark the run **uncertain**. Inspect previous output before retrying.
+If the worker goes offline before claiming, pending work can wait. If it disappears mid-claim, a later check can mark the run **uncertain**. With autonomous execution enabled, Connect can check local records for a failure before tool execution. Inspect previous output before a manual retry.
 
 ## Job state transitions
 
@@ -78,7 +78,8 @@ The following POST routes under `/guild/worker/` require the paired worker’s b
 
 | Suffix | Behavior |
 | --- | --- |
-| `claim` | Send mode, optionally long poll. HTTP 200 returns an envelope containing an ID and lease. HTTP 204 indicates no work. |
+| `claim` | Send mode, optionally long poll. HTTP 200 returns a job ID and lease or up to eight `receiptChecks` without a lease. HTTP 204 indicates no work. |
+| `recovery` | Return the verdict for each requested check with the matching job, version, thread and turn. Logs stay on the paired computer. A successful response is HTTP 204. |
 | `live` | Submit job ID and lease. A pending control has a command ID. Acknowledge it with `ack` on a progress event. |
 | `event` | Submit ID, lease and typed event. The gateway verifies ownership, active lease, deadline and actor. Rejected results require reconciliation. |
 
@@ -163,7 +164,8 @@ The following are application limits in the Guild gateway of the reference build
 | Address, MCP | 100 |
 | Authenticated bearer, Guild and member | 90 |
 | Browser account | 180 |
-| Worker, Guild and member | 160 |
+| Worker, Guild and member, excluding events and live polling | 160 |
+| Worker events and live polling, by address and by Guild and member | 640 |
 | Manual pairing, control and chat combined per member | 18 |
 | Login, join and callback by address | 30 |
 | Start pairing by address | 6 |

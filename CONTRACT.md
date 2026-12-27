@@ -68,7 +68,7 @@ Dawn reports `assignmentCounts` by state for current, visible agent assignments 
 
 When a task is blocked on evidence, the member who started the work can add the missing information in a task comment. Closing a linked prerequisite or recording a referenced decision can also trigger a check. A follow-up requires changed, visible evidence and current permission to work. The runner receives limited excerpts from comments, prerequisites and same-project references. These excerpts cannot grant permission or approve an action.
 
-Each follow-up preserves the prior result and counts toward the same eight-turn budget. Idle polling cannot restart an attempted task. Pending questions, required reviews, hiring approvals and uncertain outcomes keep their own controls. A queued task waiting on a usage limit can start once capacity returns.
+Each follow-up preserves the prior result and counts toward the same eight-turn budget. A failed or uncertain run requires the evidence described under [automatic recovery](#automatic-recovery-of-interrupted-assignments) before it can retry automatically. Pending questions, required reviews, hiring approvals and uncertain outcomes keep their own controls. A queued task waiting on a usage limit can start once capacity returns.
 
 ## Pausing projects
 

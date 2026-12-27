@@ -35,6 +35,8 @@ Check the OS user, build channel, private profile directory and any Docker volum
 | --- | --- |
 | No matching run | Verify the active Guild and the person who made the assignment. Check that the task is open and the resource was newly added as an agent. |
 | Blocked on connection | Check the assigning member’s pairing and provider sign-in. Enable background work and save. Assignments waiting for their first turn resume automatically. |
+| Retry scheduled | Open **Dawn → Activity & assignments → Automatic recovery**. A verified failure before tool execution can retry after 30 seconds, two minutes and ten minutes within the eight-turn limit. |
+| Connect needs repair | Reinstall the current bundle and resume Connect. The paired computer must be online and healthy for recovery. |
 | Waiting for input | Answer the active question inside the run. Refresh if the request changed. |
 | Task version changed | Reopen the current record and compare scope, permissions and assignees. Retry only after resolving the conflict. |
 | Uncertain or heartbeat lost | Inspect task history, comments, output and local proposals. Confirm work is missing before retrying. |
