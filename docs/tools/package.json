@@ -1,13 +1,8 @@
 {
-  "name": "dayguild-manual",
+  "name": "dayguild-docs-screenshots",
   "private": true,
   "type": "module",
-  "scripts": {
-    "build": "node build.mjs",
-    "test": "node build.mjs --check"
-  },
   "devDependencies": {
-    "marked": "13.0.3",
     "playwright": "1.66.1"
   }
 }

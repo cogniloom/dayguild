@@ -31,9 +31,18 @@ type Result struct {
 
 const maxBody = 5 << 20
 
+// Apply the same default to interactive and scheduled runs. Keep the approved
+// input byte-for-byte intact and avoid provider-specific generation settings.
+const outputDefault = "Be concise. Preserve requested detail and format."
+
 // Execute performs one request without retries. A transport failure after dispatch
 // may be uncertain; callers must not blindly resend it. Tool calls are never run.
 func Execute(ctx context.Context, cfg Config, req Request) (Result, error) {
+	if req.Instructions == "" {
+		req.Instructions = outputDefault
+	} else {
+		req.Instructions = outputDefault + "\n" + req.Instructions
+	}
 	switch cfg.Kind {
 	case "openai":
 		return executeOpenAI(ctx, cfg, req)

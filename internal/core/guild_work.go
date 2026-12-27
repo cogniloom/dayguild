@@ -97,6 +97,48 @@ func (j *GuildJob) live() bool {
 	return j.State == "running" || j.State == "queued" || j.State == "review"
 }
 
+// Project creation receipts carry a project ID. Assignments (including
+// older runs) derive their scope from the current shared record.
+func (j *GuildJob) projectID(t *Tx) string {
+	if j.RecordID != "" {
+		if r, err := get[struct{ BaseID string }](t.unrestricted(), "record", j.RecordID); err == nil {
+			return r.BaseID
+		}
+	}
+	return j.ProjectID
+}
+
+func (j *GuildJob) paused(t *Tx) bool {
+	return projectPaused(t, j.projectID(t))
+}
+
+func (j *GuildJob) visibleTo(t *Tx, p Principal) bool {
+	if j.Owner != p.ID || j.RecordID != "" && (!t.canRecord(p, j.RecordID, false) || t.hasFieldRestrictions(p)) {
+		return false
+	}
+	return j.ProjectID == "" || !projectPaused(t, j.ProjectID) && t.canEntity(p, "base", t.raw("base", j.ProjectID), false)
+}
+
+// A pause must revoke a running lease in the same commit, even if resume
+// happens before the next heartbeat. Keep queued work and reviews intact.
+func (t *Tx) pauseGuildJobs() error {
+	for _, j := range all[GuildJob](t, guildRun) {
+		if j.State != "running" || !j.paused(t) {
+			continue
+		}
+		message := "Project paused during this run. Check progress before retrying."
+		if j.Pending != nil {
+			message += " Delivery of your last input is unconfirmed."
+			j.saveUnconfirmedAnswer()
+			j.Pending = nil
+		}
+		if err := j.finish(t, "uncertain", message); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // A worker can hold a lease while waiting for input. Only count work in a
 // current task or chat turn, never a maintenance operation or an expired lease.
 func (j *GuildJob) activelyWorking(now int64) bool {

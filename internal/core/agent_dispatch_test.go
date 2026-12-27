@@ -59,6 +59,34 @@ func TestDispatchCompletionAndFence(t *testing.T) {
 		return nil
 	})
 }
+func TestDispatchBlankResult(t *testing.T) {
+	for _, output := range []string{"", " \n\t"} {
+		s, id := dispatchFixture(t)
+		d, err := s.ClaimAgentRun()
+		if err != nil || d == nil {
+			t.Fatal("claim", err)
+		}
+		if err := s.CompleteAgentRun(id, d.AttemptID, d.Generation, output, 42, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Store.Read(func(tx *Tx) error {
+			i, err := sharedGet(tx, id)
+			if err != nil {
+				return err
+			}
+			if data := runPayload(i); data.State != "failed" || data.Error == "" || data.CostMicros != 42 || len(data.Operations) != 0 {
+				t.Fatal("blank result should fail without losing cost or creating a proposal")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if next, err := s.ClaimAgentRun(); err != nil || next != nil {
+			t.Fatal("unexpected automatic retry", err)
+		}
+	}
+}
+
 func TestDispatchRecoveryFencesCompletion(t *testing.T) {
 	s, id := dispatchFixture(t)
 	d, e := s.ClaimAgentRun()

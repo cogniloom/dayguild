@@ -4,13 +4,13 @@ Connect Dayguild to your computer, then authorize Codex using your own account.
 
 ## 1. Approve your computer {#1-approve-your-computer}
 
-1. Start the installed app. On a new installation Connect opens Dayguild in the default browser. In headless mode, open the printed link yourself.
-2. Sign in to Dayguild. Check the Guild shown. If it is the wrong one, cancel the request, switch to the intended Guild and start again.
-3. Compare all eight digits with the local prompt. If they differ, cancel. If they match and you initiated the connection, read the permissions, check the confirmation boxes and select **Authorize and connect**.
-
 Approval starts a [background service](/docs/autostart/) that can run after logout and reboot. Agents can use your matching local Codex profile and its connected tools. Review the [profile and execution settings](/docs/configure/) before allowing background assignments.
 
-The Dayguild pairing request expires after ten minutes. Keep the computer online. An existing pairing must be unpaired before you can replace it.
+1. Start the installed app. On a new installation Connect opens Dayguild in the default browser. In headless mode, open the printed link yourself.
+2. Sign in to Dayguild. Check the Guild shown. If it is the wrong one, cancel the request, switch to the intended Guild and start again.
+3. Compare all eight digits with the local prompt. If they differ, cancel. If they match and you initiated the connection, confirm the matching code. Select **Allow background work on assignments** only if you authorize automatic starts. Choose **Authorize and connect**.
+
+Once the [background service](/docs/autostart/) confirms startup, you can close the terminal or SSH session. The Dayguild pairing request expires after ten minutes. Keep the computer online. An existing pairing must be unpaired before you can replace it.
 
 ## 2. Authorize your Codex account {#2-authorize-your-codex-account}
 
@@ -18,8 +18,8 @@ Return to **Codex** in Dayguild. Open **Sign in with ChatGPT** when the OpenAI d
 
 ## 3. Test the connection {#3-test-the-connection}
 
-Return to Dayguild, choose **Check connection** and look for a connected account and an available model. Ask Dawn a short question. A task assignment requires a separate [background work setting](/docs/configure/).
+Return to Dayguild, choose **Check connection** and look for a connected account and an available model. Ask Dawn a short question. Check your [background work setting](/docs/configure/) before assigning a task.
 
 ## Return another day {#return-another-day}
 
-Open Connect normally to reuse the current pairing. `@CLI@ resume` explicitly resumes without a browser. Use `@CLI@ connect` only when you need a fresh link. See [pairing and sign-in fixes](/docs/connection-errors/) for missing or expired codes.
+Connect resumes automatically after reboot. If you stopped the service, run `@CLI@ resume` to start it again without a browser. Use `@CLI@ connect` only when you need a fresh link. See [pairing and sign-in fixes](/docs/connection-errors/) for missing or expired codes.

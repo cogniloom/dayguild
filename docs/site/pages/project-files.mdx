@@ -1,18 +1,28 @@
-# Share selected project files
+# Choose project file access
 
-Give a personal worker a narrow, temporary set of text snapshots and review any proposed edits locally.
+On a paired personal computer, allow assignments to work directly in a project folder or [share selected text snapshots](#choose-a-safe-test) for review. Local execution is off by default. [Connected apps and tools](/docs/connect/#check-agent-tools) have separate permissions.
+
+## Allow local execution {#allow-local-execution}
+
+**Approve for me** lets assignments edit files, run commands, test changes and search the web. Codex reviews requests for extra access and can [ask you to approve a command](/docs/agents/#know-what-a-board-assignment-can-do). Chat gets a separate scratch directory. This setting applies to the whole pairing. Wait for active runs to finish before changing settings because Connect restarts.
+
+1. On the paired computer, run `@CLI@ execution approve-for-me`. Check the result with `@CLI@ execution status`. Up to four sessions can run at once. Work within each project runs in sequence.
+2. Open **Codex → Agent execution → Configure on this computer → Find a project folder**. Copy the command for your active project and run it locally. Connect creates a separate empty folder on the project's first run.
+3. To use an existing checkout, run `@CLI@ execution bind PROJECT_ID FOLDER` with the project ID and the path to a trusted directory. Use only files you can share with Codex. Exclude credentials, private data and unrelated work. Project folders cannot overlap.
+
+Run `@CLI@ execution unbind PROJECT_ID` to return to the managed folder. Run `@CLI@ execution off` to clear all local execution settings and folder mappings for this pairing. Both commands leave your files in place. See the [command reference](/docs/commands/#manage-agent-access) for session limits and automatic checks.
 
 ## Choose a safe test {#choose-a-safe-test}
 
-Start with a separate directory containing only non-sensitive sample files. This is an advanced opt-in for personal assignment runs. Content goes to the model provider and can appear in responses shared in your Guild. Leave out credentials, access tokens, customer files and confidential code.
+For snapshots only, check `@CLI@ execution status` and turn execution off first. Start with a separate directory containing only non-sensitive sample files. Content goes to the model provider and can appear in responses shared in your Guild. Leave out credentials, access tokens, customer files and confidential code.
 
 1. Open your project and copy the identifier immediately after `#base/` and before the next slash in its URL. Use the actual project ID, even if the display name is similar.
 2. Choose an absolute, canonical directory on the runner. Avoid the filesystem root and symbolic links. Put `brief.md` and `scope.txt` directly inside.
-3. Finish active work. Check `@CLI@ execution status`. Snapshot grants require local execution to be off. Stop the [background service](/docs/autostart/) before the test.
+3. Finish active work and [stop the service](/docs/autostart/) before starting it with a temporary grant.
 
 ## Run with a temporary grant {#run-with-a-temporary-grant}
 
-Replace the sample ID and path before starting. On Linux and macOS the variables below apply only to this command.
+Replace the sample ID and path before starting. The service keeps the grant after you close the shell. The grant ends when the worker stops or restarts. On Linux and macOS, run the following command.
 
 ```bash
 DAYGUILD_PROJECT_ID='replace-with-project-id' \
@@ -21,7 +31,7 @@ DAYGUILD_PROJECT_FILES='brief.md,scope.txt' \
 @CLI@ resume
 ```
 
-On Windows use a new PowerShell window. Close it after the exercise to discard the environment variables.
+On Windows use a new PowerShell window.
 
 ```powershell
 $env:DAYGUILD_PROJECT_ID = 'replace-with-project-id'
@@ -38,6 +48,6 @@ If you see “Check local project grant, filenames and file sizes”, use up to 
 
 ## Inspect the result and end access {#inspect-the-result-and-end-access}
 
-When a run proposes file changes, inspect `pair-…/state/proposal-….json` beneath the [private profile](/docs/configure/). Compare the suggested content with the current original and apply only reviewed changes yourself. The runner leaves original files untouched.
+Snapshot proposals block the task for review even with automatic closing enabled. Inspect `pair-…/state/proposal-….json` beneath the [private profile](/docs/configure/). Compare the recorded SHA-256 digest with the current original and apply only reviewed changes yourself. The snapshot grant leaves original files untouched.
 
-Run `@CLI@ autostart disable`, close the terminal and resume from a clean session without the variables. This ends future access. Earlier snapshots may already have been processed.
+Stop with `@CLI@ autostart disable`, close the terminal and run `@CLI@ resume` in a clean session without the variables. This ends future access. Earlier snapshots may already have been processed.

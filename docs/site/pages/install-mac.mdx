@@ -15,7 +15,7 @@ curl -fsS https://@SITE@/install.sh -o install.sh
 less install.sh
 ```
 
-Run it as your own user. The installer uses the system archive tool and checks the package digest. You do not need administrator access.
+Run it as your own user. The installer uses the system archive tool and checks the package digest. Service setup requires administrator approval.
 
 ```shell
 bash install.sh
@@ -38,4 +38,4 @@ For a manual installation, run the launcher from the directory containing the ap
 
 ## Next steps {#next-steps}
 
-Complete [the two sign-ins](/docs/pair/) on the first launch. Use the resume command only after pairing. The [LaunchDaemon](/docs/autostart/) needs administrator approval and runs as the pairing user.
+Complete [the two sign-ins](/docs/pair/) on the first launch. Use the resume command only after pairing. The [LaunchDaemon](/docs/autostart/) runs as the pairing user. Check it if the worker stays offline.

@@ -1,9 +1,10 @@
 package main
 
 import (
-	"github.com/cogniloom/dayguild/internal/codex"
 	"path/filepath"
 	"testing"
+
+	"github.com/cogniloom/dayguild/internal/codex"
 )
 
 func TestDefaultProfileAndLocalChoice(t *testing.T) {

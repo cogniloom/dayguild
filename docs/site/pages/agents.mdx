@@ -4,19 +4,19 @@ Write instructions, choose reasoning levels and review a completed assignment.
 
 Open **Dawn** and ask a question. Press Enter to send, or Shift+Enter to add a line. Follow up in the same chat to keep the context. Choose **New chat** for a separate topic. Select an earlier chat in the sidebar to return to it. On a phone, open **Chats** first.
 
-Try “What is blocking the Atlas release?” and then “Which checks are still missing?” Dawn can look up project status and other permitted Guild records on demand. A project does not have to appear in the conversation first. For sales or deployment questions, ask Dawn to identify the source and what it could verify. A completed task alone cannot confirm a sale or a live deployment.
+Try “What is blocking our sample release?” and then “Which checks are still missing?” Dawn can look up project status and other permitted Guild records on demand. A project does not have to appear in the conversation first. For sales or deployment questions, ask Dawn to identify the source and what it could verify. A completed task alone cannot confirm a sale or a live deployment.
 
 ## Give each role one job {#give-each-role-one-job}
 
 Use **Agent profiles** to choose Dawn or a specialist. Describe the result you expect, how the agent should use the supplied information and when to ask for help. Save the profile. A one-time model choice takes precedence over the agent profile, which takes precedence over Codex defaults.
 
 :::note
-As release reviewer, identify missing rollback criteria in the supplied launch plan. Ask for the missing information. Do not invent traffic figures.
+As release reviewer, check the rollout plan and the recorded decisions for rollback criteria. List the gaps and complete the rest of the review. Leave unknown traffic figures blank.
 :::
 
 ## Assign and review {#assign-and-review}
 
-1. Check your [Codex connection](/docs/connect/) and enable background work if you want automatic starts.
+1. Check your [Codex connection](/docs/connect/) and confirm your background work preference.
 2. Open a task. Add the source material and the acceptance criteria. Choose the agent as assignee and save.
 3. Open **Dawn → Activity & assignments** to follow progress. Answer questions in context. Review the result before approving it or giving another specialist a follow-up.
 
@@ -39,8 +39,8 @@ Turning virtual hiring off invalidates pending proposals.
 
 ## Know what a board assignment can do {#know-what-a-board-assignment-can-do}
 
-Personal Connect uses tools from your local Codex profile by default when the signed-in account and workspace match the pairing. Connected apps, MCP servers, plugins and skills can be available in chats and background assignments. Check service permissions before enabling automatic work. Hosted API jobs and Docker workers do not inherit your desktop profile.
+Agents can look up project information as needed and use your [connected tools](/docs/connect/#check-agent-tools), even when local execution is off. Personal Connect uses the local Codex profile when the account and workspace match. Hosted API jobs and Docker workers do not inherit this profile. Review service permissions before enabling background work.
 
-[Local execution](/docs/configure/) starts off. Once enabled on the paired computer, assignments can edit files in the selected project, run commands and verify changes. Independent QA can run checks with the project mounted read-only. For review without execution, a [local file grant](/docs/project-files/) can provide selected snapshots.
+[Local execution](/docs/project-files/) starts off. To share only selected files for review, use a [snapshot grant](/docs/project-files/#choose-a-safe-test). With execution enabled, assignments can edit files in the project folder, run commands and search the web. Dawn can check stalled tasks. Independent QA can run tests with read-only access to the project. These checks use your account allowance. Required human reviews still apply.
 
-Review live tool requests and choose **Approve once** or **Decline**. For a command that needs a person, check the command, folder and reason in **Decisions** before approving. Complete new sign-ins in Codex and keep credentials out of chat.
+Check the tool and arguments before approving a live request. Complete sign-ins in Codex and keep credentials out of chat. If Codex needs a person to authorize a command, open **Decisions** during the run. Check the command, folder and reason. Choose **Approve once** or **Decline**. The request can expire after three minutes of inactivity or when the run ends. Expiry never grants permission. Keep secrets out of commands.

@@ -197,6 +197,10 @@ func (s *Service) CompleteAgentRun(runID, attemptID string, generation int64, ou
 		}
 		d.ResultDigest = runDigest(output)
 		d.Operations = nil
+		if d.State == "awaiting_review" && strings.TrimSpace(output) == "" {
+			d.State = "failed"
+			d.Error = "Provider returned no reviewable output. Check the provider before retrying."
+		}
 		if d.State == "awaiting_review" {
 			ops, parseErr := parseAgentOperations(output)
 			if parseErr != nil {

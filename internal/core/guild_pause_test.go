@@ -158,8 +158,9 @@ func TestGuildPauseAllowsOtherAssignments(t *testing.T) {
 	}
 	var jobs []struct {
 		RecordID, ProjectID string
+		QueuePosition       int
 	}
-	if json.Unmarshal(mustJSON(view["jobs"]), &jobs) != nil || len(jobs) != 1 || jobs[0].RecordID != task.ID || jobs[0].ProjectID != active.ID {
+	if json.Unmarshal(mustJSON(view["jobs"]), &jobs) != nil || len(jobs) != 1 || jobs[0].RecordID != task.ID || jobs[0].ProjectID != active.ID || jobs[0].QueuePosition != 1 {
 		t.Fatalf("paused work polluted the queue: %+v", jobs)
 	}
 	if notices := view["notifications"].([]GuildNotice); len(notices) != 1 || notices[0].ProjectID != active.ID {

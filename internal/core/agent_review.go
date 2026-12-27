@@ -132,6 +132,12 @@ func (s *Service) reviewAgentRun(p Principal, op string, data json.RawMessage, c
 			} else if json.Unmarshal([]byte(content), &snapshot) != nil || runDigest(snapshot.Input) != d.InputDigest {
 				return Bad("Original input snapshot unavailable.")
 			}
+			// Consume this source version in the same transaction as the retry.
+			// Two submits from one review must not start two paid attempts.
+			i.UpdatedBy = p.ID
+			if e = t.put(SharedEntityKind, i); e != nil {
+				return e
+			}
 			next := *i
 			next.Meta = Meta{ID: ID()}
 			next.ParentID = i.ID
@@ -141,9 +147,12 @@ func (s *Service) reviewAgentRun(p Principal, op string, data json.RawMessage, c
 			d.Deadline = time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano)
 			d.State = "queued"
 			d.AttemptID = ID()
+			d.Error = ""
+			d.Operations = nil
 			d.ResultDigest = ""
 			d.Generation = 0
 			d.Initiator = p
+			d.Proof = proofOf(p)
 			d.CostMicros = -1
 			if e = s.sharedSeal(&next, snapshot.Input); e != nil {
 				return e

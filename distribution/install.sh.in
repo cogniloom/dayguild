@@ -75,6 +75,13 @@ fi
 ln -s "$release/$program" "$scratch/command"
 mv -f "$scratch/command" "$link"
 printf 'Installed Dayguild Connect at %s\n' "$link"
+profile=dayguild.com
+if [[ '@CMD@' == dayguild-preview ]]; then profile=dayguild; fi
+if [[ -f "$HOME/.local/share/$profile/current" ]]; then
+  "$link" resume
+else
+  printf 'Pairing installs and starts a background service that survives logout.\n'
+fi
 case ":${PATH:-}:" in
   *":$bin:"*) printf 'Run @CMD@ to pair or resume. Run @CMD@ studio for Studio.\n' ;;
   *) printf 'Run "$HOME/.local/bin/@CMD@" to pair or resume. To enable the short command, run\nexport PATH="$HOME/.local/bin:$PATH"\n' ;;

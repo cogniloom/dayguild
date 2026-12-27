@@ -24,12 +24,25 @@ Examples assume an [installer](/docs/install/) set up `@CLI@`. With a manual dow
 
 - **`@CLI@ autostart disable`** · Remove automatic startup and stop the supervised worker.
 
-- **`@CLI@ tools status`** · Check the selected profile and available tools. Use `tools paired` to isolate Connect or `tools profile` to restore matching desktop tools.
-
-- **`@CLI@ execution status`** · Check [local execution](/docs/configure/). Use `execution approve-for-me` to enable it and `execution off` to disable it and clear mappings. Changing tools or execution settings restarts the service. Wait until it is idle.
-
 - **`@CLI@ studio`** · Open [Studio](/docs/studio/) in an interactive terminal with its own profile.
+
+## Manage agent access {#manage-agent-access}
+
+Run these commands on your paired computer. Wait until Connect is idle before changing settings. Changes restart the service. Status checks leave it running.
+
+| Command | Effect |
+| --- | --- |
+| `@CLI@ tools status` | Check the selected profile and reported tools without starting a model turn. |
+| `@CLI@ tools paired` | Use only the separate Connect profile. |
+| `@CLI@ tools profile` | Restore the default [local Codex profile](/docs/connect/#check-agent-tools) when account and workspace match. |
+| `@CLI@ execution status` | Check local execution settings and folder mappings. |
+| `@CLI@ execution approve-for-me [1-4]` | Enable [local project execution](/docs/project-files/) with automatic review. Choose 1 to 4 sessions. The default is 4. |
+| `@CLI@ execution status PROJECT_ID` | Show the project's working folder. |
+| `@CLI@ execution bind PROJECT_ID FOLDER` | Use an existing trusted folder for future assignments. |
+| `@CLI@ execution unbind PROJECT_ID` | Return to the project's managed folder. |
+| `@CLI@ execution autonomy off` | Pause Dawn's automatic coordination and independent QA while keeping execution enabled. Use `on` to resume. |
+| `@CLI@ execution off` | Clear execution settings and folder mappings. Project files and connected tool permissions stay in place. |
 
 ## Check or stop the process {#check-or-stop-the-process}
 
-Use **Codex → Check connection** in the app. After current work finishes, stop the service with `@CLI@ autostart disable`. In Studio enter `quit`. For permanent removal follow [Uninstall Connect](/docs/uninstall/).
+Use **Codex → Check connection** in the app. Pairing and resume start a persistent service. After current work finishes, use `@CLI@ autostart disable` to stop it. In Studio enter `quit`. For permanent removal follow [Uninstall Connect](/docs/uninstall/).

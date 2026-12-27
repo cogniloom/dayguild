@@ -46,7 +46,7 @@ func (e *usageEvent) Unwrap() http.ResponseWriter { return e.ResponseWriter }
 func usageAction(path string) string {
 	switch path {
 	case "/guild/live", "/guild/memory-preview", "/guild/memory-skip", "/guild/push",
-		"/guild/native", "/guild/profile", "/guild/login", "/guild/join", "/guild/callback", "/guild/setup", "/guild/invite", "/guild/remove", "/guild/rename", "/guild/switch", "/guild/chat", "/guild/job", "/guild/thread", "/guild/preferences", "/guild/pair", "/guild/config", "/guild/control", "/guild/link/approve", "/guild/memory-save", "/guild/memory-clear", "/guild/ideas/dayguild", "/guild/ideas/rembero", "/api/auth/logout", "/api/v1/bootstrap", "/mcp", "/mcp/":
+		"/guild/native", "/guild/profile", "/guild/login", "/guild/join", "/guild/callback", "/guild/create", "/guild/setup", "/guild/invite", "/guild/remove", "/guild/rename", "/guild/switch", "/guild/chat", "/guild/job", "/guild/thread", "/guild/preferences", "/guild/pair", "/guild/config", "/guild/control", "/guild/link/approve", "/guild/memory-save", "/guild/memory-clear", "/guild/ideas/dayguild", "/guild/ideas/rembero", "/api/auth/logout", "/api/v1/bootstrap", "/mcp", "/mcp/":
 		return strings.ReplaceAll(strings.Trim(path, "/"), "/", ".")
 	}
 	if op, ok := strings.CutPrefix(path, "/api/v1/commands/"); ok {

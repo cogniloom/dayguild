@@ -18,6 +18,48 @@ Tried: what you checked and why it failed
 Only you: why no agent or safe alternative can resolve it
 Question: the specific question?`
 
+const pausedAgentInstructions = "Do not work on paused projects, ask for their decisions, or create dependencies on them. Pausing a project suspends its links without completing the work. Resolve dependencies independently using active work where safe. If an essential prerequisite remains unavailable, defer the affected work with a short blocker and leave it incomplete."
+
+// Scope pause information to the initiating member. Include project names
+// and prefixes only, never paused task contents or private decision text.
+func (t *Tx) pausedAgentContext(p Principal, recordID string) map[string]any {
+	paused := map[string]string{}
+	for _, b := range all[Base](t, "base") {
+		if b.Paused && t.canEntity(p, "base", t.raw("base", b.ID), false) {
+			paused[b.Prefix] = b.Name
+		}
+	}
+	if len(paused) == 0 {
+		return nil
+	}
+	body := map[string]any{"pausedProjects": paused}
+	if recordID != "" && t.pausedPrerequisite(p, recordID) {
+		body["pausedPrerequisite"] = true
+	}
+	return body
+}
+
+func (t *Tx) pausedPrerequisite(p Principal, recordID string) bool {
+	// Links on summary ancestors also apply to the assigned task. Ordinary
+	// projected reads omit paused edges, so check both endpoints' permissions
+	// explicitly before disclosing the existence of a suspended prerequisite.
+	targets := map[string]bool{}
+	for id := recordID; id != "" && !targets[id] && t.canRecord(p, id, false); {
+		r, err := get[Record](t, "record", id)
+		if err != nil {
+			break
+		}
+		targets[id] = true
+		id = r.ParentID
+	}
+	for _, link := range all[Dependency](t.unrestricted(), "dependency") {
+		if targets[link.To] && t.pausedPredecessor(p, link.From) {
+			return true
+		}
+	}
+	return false
+}
+
 func (t *Tx) guildPrompt(p Principal, a *GuildPrivate, j *GuildJob, jobs []*GuildJob) (string, string, string) {
 	instructions, projectID := chatInstructions, ""
 	var body map[string]any

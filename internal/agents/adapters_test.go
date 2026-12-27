@@ -15,20 +15,38 @@ import (
 )
 
 func TestProviders(t *testing.T) {
+	const role = "Write a report with all required sections."
+	const input = "  Keep\nthis input intact.\n"
 	for _, kind := range []string{"http", "openai"} {
 		t.Run(kind, func(t *testing.T) {
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("Authorization") != "Bearer secret" {
 					t.Error("missing token")
 				}
+				var payload struct {
+					Instructions, Input string
+					Messages            []struct{ Role, Content string }
+				}
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Error(err)
+					return
+				}
+				want := outputDefault + "\n" + role
 				if kind == "http" {
+					if payload.Input != input || payload.Instructions != want {
+						t.Error("changed input or missing output guidance")
+					}
 					w.Write([]byte(`{"output":"done","costMicros":12}`))
 				} else {
+					m := payload.Messages
+					if len(m) != 2 || m[0].Role != "system" || m[0].Content != want || m[1].Role != "user" || m[1].Content != input {
+						t.Error("changed messages or missing output guidance")
+					}
 					w.Write([]byte(`{"choices":[{"message":{"content":"done"},"finish_reason":"stop"}]}`))
 				}
 			}))
 			defer s.Close()
-			got, err := Execute(context.Background(), Config{Kind: kind, Endpoint: s.URL, Model: "fake", Token: "secret"}, Request{Input: "test"})
+			got, err := Execute(context.Background(), Config{Kind: kind, Endpoint: s.URL, Model: "fake", Token: "secret"}, Request{Instructions: role, Input: input})
 			if err != nil || got.Output != "done" {
 				t.Fatalf("%+v %v", got, err)
 			}
@@ -73,6 +91,9 @@ func TestHTTPAsyncPoll(t *testing.T) {
 			t.Error("endpoint/auth changed")
 		}
 		if body["action"] == "poll" {
+			if body["instructions"] != nil || body["input"] != nil {
+				t.Error("poll resent agent context")
+			}
 			if body["handle"] != "opaque: /?x" || body["runId"] != "run" {
 				t.Error("lost correlation")
 			}
@@ -83,6 +104,9 @@ func TestHTTPAsyncPoll(t *testing.T) {
 			w.WriteHeader(202)
 			w.Write([]byte(`{"handle":"opaque: /?x","progress":"working"}`))
 			return
+		}
+		if body["instructions"] != outputDefault {
+			t.Error("missing output guidance for an empty role")
 		}
 		w.WriteHeader(202)
 		w.Write([]byte(`{"handle":"opaque: /?x","progress":"accepted"}`))

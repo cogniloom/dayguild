@@ -28,7 +28,7 @@ func (n *guildInbox) visible(t *Tx, p Principal) bool {
 	}
 	if n.JobID != "" {
 		j, err := get[GuildJob](t, guildRun, n.JobID)
-		if err != nil || j.Owner != p.ID || (j.RecordID != "" && !t.canRecord(p, j.RecordID, false)) {
+		if err != nil || j.Owner != p.ID || j.paused(t) || (j.RecordID != "" && !t.canRecord(p, j.RecordID, false)) {
 			return false
 		}
 		// Revoked and answered turns no longer need input after resume.

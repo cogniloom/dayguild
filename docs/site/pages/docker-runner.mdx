@@ -14,29 +14,26 @@ Clone [the source repository](https://github.com/cogniloom/dayguild) and open it
 docker build --target worker -f cmd/dayguild-worker/Dockerfile -t dayguild-connect:local .
 ```
 
-Start the first container in the foreground. The named volume preserves the pairing across restarts. Keep it private.
+Start the container detached and follow its private logs. The named volume preserves the pairing across restarts. Keep it private.
 
 ```bash
-docker run --name dayguild-connect --init --read-only --cap-drop ALL \
+docker run --detach --name dayguild-connect --init --read-only --cap-drop ALL \
   --security-opt no-new-privileges --pids-limit 128 --cpus 1 --memory 1g \
   --tmpfs /tmp:rw,nosuid,nodev,size=128m,mode=1777 \
   --mount type=volume,source=dayguild-connect-private,target=/state \
   -e HOME=/state -e DAYGUILD_HEADLESS=1 dayguild-connect:local
+docker logs --follow dayguild-connect
 ```
 
 ## Authorize and restart {#authorize-and-restart}
 
-Open the printed URL in a trusted browser, check the eight digits and [finish both authorizations](/docs/pair/). Check the runner under Codex. Avoid restart loops while waiting to pair. When work is idle, stop the worker from a second terminal.
+Open the printed URL in a trusted browser, check the eight digits and [finish both authorizations](/docs/pair/). Check the runner under Codex. Press Ctrl+C to stop following the logs. The worker keeps running. After authorization, enable automatic restart on reboot.
 
 ```bash
-docker stop dayguild-connect
+docker update --restart unless-stopped dayguild-connect
 ```
 
-Restart the same container with its original volume. Keep the attached session open while you verify it is online.
-
-```bash
-docker start -a dayguild-connect
-```
+Use `docker stop dayguild-connect` to stop the worker and `docker start dayguild-connect` to resume it.
 
 ## Retire the container {#retire-the-container}
 

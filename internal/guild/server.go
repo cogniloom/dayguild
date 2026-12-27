@@ -62,6 +62,7 @@ type Server struct {
 	links    linkStore
 	c        Config
 	registry *sqlite.DB
+	exempt   map[string]bool // Immutable for the lifetime of the server.
 	auth     *OAuth
 	static   http.Handler
 	mu       sync.Mutex
@@ -143,6 +144,10 @@ func New(c Config) (*Server, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{c: c, waits: make(chan struct{}, 256), registry: db, open: map[string]*instance{}, limits: map[string]limit{}, slots: make(chan struct{}, 64), streams: make(chan struct{}, 64), ctx: ctx, cancel: cancel}
+	if e = s.loadPlans(); e != nil {
+		s.Close()
+		return nil, e
+	}
 	static, e := httpapi.New(nil, httpapi.Config{PublicURL: c.Origin, AccountsOrigin: c.Accounts, Assets: c.Assets})
 	if e != nil {
 		s.Close()
@@ -207,7 +212,7 @@ func (s *Server) acquire(gid string) (*instance, func(), error) {
 		i.refs++
 		return i, s.release(i), nil
 	}
-	rows, e := s.rows("SELECT name FROM guilds WHERE id=?", gid)
+	rows, e := s.rows("SELECT name,owner FROM guilds WHERE id=?", gid)
 	if e != nil {
 		return nil, none, e
 	}
@@ -229,7 +234,9 @@ func (s *Server) acquire(gid string) (*instance, func(), error) {
 		i.svc.Store.Close()
 		delete(s.open, oldest)
 	}
-	store, e := core.NewGuildStore(filepath.Join(s.c.Data, gid+".db"), derive(s.c.Key, "database/"+gid), s.c.Limits)
+	limits := s.c.Limits
+	limits.Unlimited = s.exempt[rows[0]["owner"].(string)]
+	store, e := core.NewGuildStore(filepath.Join(s.c.Data, gid+".db"), derive(s.c.Key, "database/"+gid), limits)
 	if e != nil {
 		return nil, none, e
 	}
@@ -311,18 +318,18 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, id Identity, invi
 				return core.Forbidden()
 			}
 			gid = entries[0]["guild"].(string)
-			n, e := tx.Query("SELECT COUNT(*) AS n FROM members WHERE guild=?", gid)
+			n, e := tx.Query("SELECT COUNT(*) AS n,(SELECT owner FROM guilds WHERE id=members.guild) AS owner FROM members WHERE guild=?", gid)
 			if e != nil {
 				return e
 			}
-			if n[0]["n"].(int64) >= int64(s.c.Limits.Guests+1) {
+			if !s.exempt[fmt.Sprint(n[0]["owner"])] && n[0]["n"].(int64) >= int64(s.c.Limits.Guests+1) {
 				return core.Bad("This Guild is full.")
 			}
 			if e = tx.Exec("DELETE FROM invites WHERE hash=?", core.HashToken(invite)); e != nil {
 				return e
 			}
 		} else {
-			owned, e := tx.Query("SELECT id FROM guilds WHERE owner=?", uid)
+			owned, e := tx.Query("SELECT id FROM guilds WHERE owner=? ORDER BY rowid LIMIT 1", uid)
 			if e != nil {
 				return e
 			}
@@ -398,11 +405,11 @@ func (s *Server) invite(ctx context.Context, p core.Principal, address string) e
 		if len(found) > 0 {
 			return core.Bad("Already a member.")
 		}
-		n, e := tx.Query("SELECT (SELECT COUNT(*) FROM members WHERE guild=?)+(SELECT COUNT(*) FROM invites WHERE guild=? AND email<>?) as n", p.TenantID, p.TenantID, email)
+		n, e := tx.Query("SELECT (SELECT owner FROM guilds WHERE id=?) AS owner,(SELECT COUNT(*) FROM members WHERE guild=?)+(SELECT COUNT(*) FROM invites WHERE guild=? AND email<>?) as n", p.TenantID, p.TenantID, p.TenantID, email)
 		if e != nil {
 			return e
 		}
-		if n[0]["n"].(int64) >= int64(s.c.Limits.Guests+1) {
+		if !s.exempt[fmt.Sprint(n[0]["owner"])] && n[0]["n"].(int64) >= int64(s.c.Limits.Guests+1) {
 			return core.Bad("Member and pending invitation limit reached.")
 		}
 		return tx.Exec("INSERT OR REPLACE INTO invites VALUES(?,?,?,?)", digest, p.TenantID, email, time.Now().Add(48*time.Hour).Unix())
@@ -603,7 +610,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			event.user = p.ID
 			event.guild = i.svc.TenantID
 		}
-		if !s.limit("bearer/"+parts[1]+"/"+p.ID, 90) {
+		if !s.exempt[p.ID] && !s.limit("bearer/"+parts[1]+"/"+p.ID, 90) {
 			fail(w, busy())
 			return
 		}
@@ -628,7 +635,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		event.user = p.ID
 		event.guild = i.svc.TenantID
 	}
-	if !s.limit("account/"+p.ID, 180) {
+	if !s.exempt[p.ID] && !s.limit("account/"+p.ID, 180) {
 		fail(w, busy())
 		return
 	}
@@ -683,6 +690,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v["guilds"] = list
+		v["canCreateGuild"] = s.exempt[p.ID]
 		v["downloads"] = s.availableDownloads()
 		v["ledgerUrl"] = s.c.Ledger
 		v["accounts"] = s.c.Accounts

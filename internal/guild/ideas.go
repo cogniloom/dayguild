@@ -216,7 +216,7 @@ func (s *Server) changeIdea(v *ideaView, uid string, form url.Values) error {
 		if form.Get("share") != "yes" || !ideaText(v.Title, 5, 100) || !ideaText(v.Detail, 15, 1200) {
 			return core.Bad("Use 5–100 characters for the title and 15–1,200 for the description. Confirm you want to share it.")
 		}
-		if !s.limit("new-ideas/"+uid, 4) {
+		if !s.exempt[uid] && !s.limit("new-ideas/"+uid, 4) {
 			return busy()
 		}
 		return s.registry.Transaction(func(c *sqlite.Conn) error {
@@ -232,7 +232,7 @@ func (s *Server) changeIdea(v *ideaView, uid string, form url.Values) error {
 			if e != nil {
 				return e
 			}
-			if n[0]["n"].(int64) >= 10 {
+			if !s.exempt[uid] && n[0]["n"].(int64) >= 10 {
 				return &core.Problem{Status: 429, Message: "You’ve reached the daily suggestion limit. Try again tomorrow."}
 			}
 			id := core.ID()

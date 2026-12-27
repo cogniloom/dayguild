@@ -102,11 +102,11 @@ Choose **Extract All**. Move the entire extracted folder to a permanent private 
 & ".\Dayguild Connect.exe"
 ```
 
-Keep the window open through pairing. If Windows blocks execution, contact the administrator who manages application policy.
+Keep the window open until the scheduled task starts. Approve the administrator prompt under the pairing account. If Windows blocks the task, contact your administrator.
 
 ## Install on macOS
 
-**Prerequisites** · Apple silicon Mac, a private account and a native Terminal session. Check **Apple menu → About This Mac**. The prebuilt package requires Apple silicon. An Intel Mac has no matching public build.
+**Prerequisites** · Apple silicon Mac, a private account and administrator approval for the LaunchDaemon. Check **Apple menu → About This Mac**. The prebuilt package requires Apple silicon. An Intel Mac has no matching public build.
 
 ### Bash installation
 
@@ -181,7 +181,7 @@ cd "Dayguild Connect"
 ./dayguild-worker --headless
 ```
 
-Keep `codex` and `codex-code-mode-host` beside `dayguild-worker`. Graphical users can open **Start Dayguild Connect** in the extracted folder. Preserve the executable permissions. Stop the service with `dayguild autostart disable`.
+Keep `codex` and `codex-code-mode-host` beside `dayguild-worker`. Graphical users can open **Start Dayguild Connect** in the extracted folder. Preserve the executable permissions. Linux requires a systemd user session with lingering. Stop the service with `dayguild autostart disable`.
 
 ## Pair a computer
 
@@ -192,8 +192,8 @@ Start Connect in the OS account that will run assignments. Keep the terminal or 
 *Figure 1. Check the account and Guild above the digits. The number shown belongs to an expired local test fixture.*
 
 1. Compare **all eight digits** with the code displayed by the local launcher. Verify that you started this request and recognize the target computer.
-2. Select the matching-code checkbox. Choose **Authorize and connect** once.
-3. Stay on **Codex** for the separate OpenAI device authorization. The worker must still be running to collect its credential.
+2. Select the matching-code checkbox. Select **Allow background work on assignments** only if you authorize automatic starts using your account. Choose **Authorize and connect** once.
+3. Once Connect confirms the background service is running, you can close SSH. Return to **Codex** for the separate OpenAI device authorization.
 
 **Stop condition** · If the account, Guild or digits differ, choose **Cancel and return to Codex**. Switch accounts or Guilds before making a fresh request. Never send anyone a pairing link, code or screenshot of a live request.
 

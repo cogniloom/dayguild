@@ -32,7 +32,7 @@ dayguild studio
 | `--headless` | Prints a link for use in another browser. Can also be used with the automatic launcher. |
 | `pair` | Advanced interactive enrollment using a token created in Codex settings. Check the host, type `yes`, then enter the token at the hidden prompt. |
 | `resume` | Loads the named local profile or the current one. No browser launch. Example ID format is `pair-12345`. |
-| `autostart` | Starts or removes a background service. Registration requires an existing current pairing. |
+| `autostart` | Starts or removes the background service. Registration requires a current pairing. |
 | `tools` | Inspect tools with `status`, select Connect alone with `paired` or restore the matching local Codex profile with `profile`. |
 | `execution` | Inspect local execution with `status`. Enable project work with `approve-for-me` or remove execution settings and folder mappings with `off`. |
 | `studio` | Starts a separate interactive terminal client. |
@@ -83,44 +83,48 @@ Get-Command dayguild -All | Select-Object -ExpandProperty Source
 
 If a second copy wins command resolution, stop it before testing the intended installation. The manual archive location is wherever you extracted it.
 
-## Start and stop at login
+## Manage the Connect background service
 
-Pairing and resume start a service under the pairing account. It runs after logout and reboot. **Allow background work on assignments** is a separate account preference. The service cannot switch on a sleeping computer.
+Pairing and resume start a service under your account. It runs after logout and reboot. After startup, you can close SSH. Keep the computer awake and online. **Allow background work on assignments** is a separate account preference.
 
-### Register and verify
+### Start or repair the service
 
-1. Place the full bundle in its final location. Pair it and verify an interactive request.
-2. Wait for startup confirmation. To restart after disabling the service, run `dayguild autostart enable`.
-3. Keep the computer awake. Check **Codex → Check connection** without opening a second copy.
+Keep the bundle in place. Let any old terminal worker finish its jobs, then stop it with Ctrl+C. Run `dayguild resume`, use `dayguild autostart enable` or open **Enable background service** to use the saved pairing. Check **Codex → Check connection**. Preview and public builds share one service entry.
 
-### Linux
+### Windows
 
-Connect enables systemd user lingering. Disabling Connect leaves lingering enabled. The user unit is `~/.config/systemd/user/dayguild-connect.service`. Expect `enabled` and then `active` after a new login. Failure restarts wait 30 seconds.
+Task Scheduler runs Connect immediately and at boot. If registration fails, retry `dayguild resume` in an administrator PowerShell as the pairing user. Verify batch logon rights and **Online** status. S4U restricts network and encrypted file access.
 
-```bash
-systemctl --user is-enabled dayguild-connect.service
-systemctl --user is-active dayguild-connect.service
+```powershell
+Get-ScheduledTask -TaskName ('Dayguild Connect ' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
 ```
 
 ### macOS
 
-Administrator approval installs a LaunchDaemon for the pairing user. It has a 30-second throttle and retries unsuccessful exits. Inspect state privately.
+Approve the administrator prompt to install a system LaunchDaemon. It runs the worker as your account. Over SSH, sudo may request approval. The service retries failed exits with a 30-second throttle. Inspect its state privately with
+
+```shell
+launchctl print "system/com.teraniq.dayguild.connect.$(id -u)" | grep 'state ='
+```
+
+### Linux
+
+The user unit is `~/.config/systemd/user/dayguild-connect.service`. It waits 30 seconds before restarting after a failure. Check for an active user unit and `Linger=yes` so Connect runs after logout and at boot. Without user systemd, use the Docker runner.
 
 ```bash
-launchctl print "system/com.teraniq.dayguild.connect.$(id -u)" |
-  grep 'state ='
+systemctl --user status dayguild-connect.service
+loginctl show-user "$(id -u)" -p Linger
 ```
 
-### Windows
+### Stop the service
 
-Check the boot task for the pairing user. Registration may need administrator approval and batch logon rights.
+Use **Disable background service** or run the following command as the same user before moving or removing Connect.
 
-```powershell
-$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-Get-ScheduledTask -TaskName "Dayguild Connect $sid"
+```text
+dayguild autostart disable
 ```
 
-**Disable** · Run `dayguild autostart disable` or the matching disable helper before moving any program files. Stop independent foreground workers separately. Preview and public builds share the service.
+This stops the worker and removes its startup entry. Linux lingering stays enabled because other services can use it. The pairing remains available for `dayguild resume`. To revoke access, disconnect and unpair while the worker is still online.
 
 ## Headless and container operation
 
@@ -132,27 +136,26 @@ On a privately controlled computer, keep the terminal and logs private. Do not s
 dayguild connect https://app.dayguild.com --headless
 ```
 
-Open the printed URL yourself on a second device. Compare the digits against the terminal, then authorize both Dayguild and OpenAI. Wait for background service confirmation before closing the terminal. On the next start run `dayguild resume`.
+Open the printed URL yourself on a second device. Compare the digits against the terminal, then authorize both Dayguild and OpenAI. Wait for `Dayguild Connect is running in the background.` You can then close SSH. To restart the service manually, run `dayguild resume`.
 
 ### Personal Docker container
 
-From a reviewed checkout of [cogniloom/dayguild](https://github.com/cogniloom/dayguild), build the worker target. Keep the console attached for initial authorization. The private named volume survives a container restart.
+From a reviewed checkout of [cogniloom/dayguild](https://github.com/cogniloom/dayguild), build the worker target. Read the private container logs for initial authorization. The private named volume survives a container restart.
 
 ```bash
 docker build --target worker -f cmd/dayguild-worker/Dockerfile \
   -t dayguild-connect:local .
 
-docker run --name dayguild-connect --init --read-only \
+docker run --detach --name dayguild-connect --init --read-only \
   --cap-drop ALL --security-opt no-new-privileges \
   --pids-limit 128 --cpus 1 --memory 1g \
   --tmpfs /tmp:rw,nosuid,nodev,size=128m,mode=1777 \
   --mount type=volume,source=dayguild-connect-private,target=/state \
   -e HOME=/state -e DAYGUILD_HEADLESS=1 dayguild-connect:local
+docker logs --follow dayguild-connect
 ```
 
-1. Complete both sign-ins. Wait for **Online** and **Authorized**.
-2. With no active job, run `docker stop dayguild-connect` from a second shell.
-3. Run `docker start -a dayguild-connect`. The saved pairing should resume. If asked to pair again, verify the volume and home setting first.
+Complete both sign-ins. Wait for **Online** and **Authorized**. Press Ctrl+C to stop following the logs. Run `docker update --restart unless-stopped dayguild-connect` after pairing. Use `docker stop dayguild-connect` and `docker start dayguild-connect` to stop and resume the service.
 
 **Retirement** · Disconnect and unpair while the container can reach Dayguild. Stop and remove the named container. The private volume remains. Review proposals and local history before deleting that volume.
 
@@ -226,10 +229,10 @@ Proposed whole-file replacements land in `pair-…/state/proposal-….json`. The
 ### Upgrade in place
 
 1. Under **Codex → My Codex defaults** pause automatic assignments and save. Check **Dawn → Activity & assignments**. Let active work finish.
-2. Stop the background service **using the existing launcher**. Quit Studio and stop any independent foreground worker.
+2. Run `dayguild autostart disable` using the existing launcher. Quit Studio and stop any legacy terminal worker.
 3. Download a fresh installer. Check its source. Run the platform installation steps as the original OS user. For manual installs, extract the complete new bundle in a separate directory.
 4. Confirm the selected path. Run `dayguild resume`. Verify **Online** and **Authorized** under Codex and request a small test response.
-5. Check the selected tools before restoring the assignment preference. Sign out and back in once before retiring the previous version.
+5. Run `dayguild tools status` before restoring the assignment preference. Verify the service after signing back in before retiring the previous version.
 
 ### What changes
 
@@ -263,7 +266,7 @@ Run the following from the original account before removing the program. With a 
 dayguild autostart disable
 ```
 
-Stop remaining foreground workers with Ctrl+C. If the launcher was removed first, restore the verified bundle at its old path to run the disable helper.
+Stop any remaining foreground workers with Ctrl+C. If the launcher was removed first, restore the verified bundle at its old path to run the disable helper.
 
 ### 3. Remove the program
 
@@ -274,8 +277,7 @@ In a new PowerShell window check both entries. Expect no output.
 
 ```powershell
 Get-Command dayguild -ErrorAction SilentlyContinue
-$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-Get-ScheduledTask -TaskName "Dayguild Connect $sid" -ErrorAction SilentlyContinue
+Get-ScheduledTask -TaskName ('Dayguild Connect ' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) -ErrorAction SilentlyContinue
 ```
 
 ### 4. Optional local erasure

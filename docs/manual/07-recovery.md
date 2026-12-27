@@ -11,11 +11,11 @@ Work from the first observation that fails. Record the OS, architecture, expecte
 | Bash installer reports another command exists | Inspect `readlink "$HOME/.local/bin/dayguild"` and its owner. | Preserve the unrelated file. Use a manual install in a separate directory. |
 | Checksum failed | Verify architecture, filename and script date. | Download the script and package again together. Stop if the mismatch repeats. |
 | Codex is missing or damaged | Check the adjacent executable or Windows engine tree. | Extract a complete verified archive into a new directory. Never substitute individual binaries. |
-| Startup stopped after moving the app | Check the recorded absolute path in the startup service. | Disable the old entry, open the new launcher, verify the pairing and enable startup again. |
+| Startup stopped after moving the app | Check the recorded absolute path in the startup service. | Disable the old entry, open the new launcher and verify the pairing. |
 | Studio requires an interactive terminal | Check whether stdin and stdout are attached to a terminal. | Open Terminal or PowerShell and run `dayguild studio` there. |
 | Linux desktop does nothing | Run the launcher from a terminal to see the error. | Check file permissions, desktop tools and local execution policy. Use headless pairing if there is no display. |
 
-**Safe isolation** · After active work finishes, disable automatic startup and stop any foreground copies. Run `dayguild resume` from the verified installation. Verify the service started and the runner is online.
+**Safe isolation** · After active work finishes, run `dayguild autostart disable` and stop any independent foreground copies. Run `dayguild resume` from the verified installation. Check the connection after closing the terminal.
 
 ## Connection and job failures
 
@@ -25,8 +25,8 @@ Check the OS user, build channel, private profile directory and any Docker volum
 
 ### Authorized but offline
 
-1. Confirm power and network connectivity. Check the background service and use `dayguild resume` if needed.
-2. Watch for `Dayguild Connect is running.` If repeated messages say `Dayguild unavailable. Retrying claim.`, verify HTTPS connectivity, the trusted origin and proxy timeouts. Do not expose a listening port.
+1. Confirm power and network connectivity. Check the service and run `dayguild resume` if needed.
+2. Watch for `Dayguild Connect is running in the background.` If repeated messages say `Dayguild unavailable. Retrying claim.`, verify HTTPS connectivity, the trusted origin and proxy timeouts. Do not expose a listening port.
 3. Check connectivity again after the next retry. A worker is shown online when last seen within 45 seconds. Repeated 429 responses can indicate overlapping workers.
 
 ### Assignment has no visible result
@@ -34,7 +34,7 @@ Check the OS user, build channel, private profile directory and any Docker volum
 | Observation | Recovery |
 | --- | --- |
 | No matching run | Verify the active Guild and the person who made the assignment. Check that the task is open and the resource was newly added as an agent. |
-| Blocked on connection | Check the assigning member’s pairing and provider sign-in. Enable background work, save and retry the blocked job. |
+| Blocked on connection | Check the assigning member’s pairing and provider sign-in. Enable background work and save. Assignments waiting for their first turn resume automatically. |
 | Waiting for input | Answer the active question inside the run. Refresh if the request changed. |
 | Task version changed | Reopen the current record and compare scope, permissions and assignees. Retry only after resolving the conflict. |
 | Uncertain or heartbeat lost | Inspect task history, comments, output and local proposals. Confirm work is missing before retrying. |

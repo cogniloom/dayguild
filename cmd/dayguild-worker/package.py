@@ -56,9 +56,10 @@ def build(target):
         # Keep the upstream Windows resource layout for the sandbox helpers.
         # Extract regular files from an explicit list and never run npm scripts.
         cli = bin_dir / ("engine/bin/codex.exe" if windows else "codex")
-        # Codex expects its code mode host beside the CLI on every platform.
+        # The runtime resolves the code mode host beside the CLI. This is
+        # required even for shell calls on models with code mode enabled.
         host = cli.with_name("codex-code-mode-host.exe" if windows else "codex-code-mode-host")
-        mapping = {"bin/codex":cli,"bin/codex-code-mode-host":host}
+        mapping = {"bin/codex": cli, "bin/codex-code-mode-host": host}
         if windows:
             paths=["bin/codex.exe","bin/codex-code-mode-host.exe","codex-package.json","codex-path/rg.exe",
                    "codex-resources/codex-command-runner.exe","codex-resources/codex-windows-sandbox-setup.exe"]
@@ -86,7 +87,7 @@ def build(target):
         shutil.copyfile(ROOT/"LICENSE", docs/"LICENSE-Dayguild.txt")
         for license in ("LICENSE-Codex.txt", "LICENSE-Go.txt"):
             shutil.copyfile(HERE/license,docs/license)
-        (docs/"NOTICE.txt").write_text("Dayguild Connect includes the unmodified OpenAI Codex CLI 0.179.0 and code mode host from @openai/codex. Source https://github.com/openai/codex. Apache License 2.0.\n")
+        (docs/"NOTICE.txt").write_text("Dayguild Connect includes the unmodified OpenAI Codex CLI 0.179.0 native executable and code mode host from @openai/codex. Source https://github.com/openai/codex. Apache License 2.0.\n")
         if windows:
             shutil.copyfile(HERE/"LICENSE-ripgrep.txt",docs/"LICENSE-ripgrep.txt")
             shutil.copyfile(ROOT/"vendor/golang.org/x/sys/LICENSE",docs/"LICENSE-x-sys.txt")
@@ -118,7 +119,7 @@ def build(target):
             + ("In Windows Explorer choose Extract All, then open Dayguild Connect.exe from the extracted folder. Keep the engine folder beside it. This preview is unsigned. Keep Windows security checks enabled. Use only a computer you control." if windows else
                "Open Dayguild Connect.app in Finder. This preview is not Developer ID signed or notarized. Do not bypass macOS security controls." if mac else
                "Open Start Dayguild Connect in a graphical session with xdg-open and Zenity, or run ./dayguild-worker --headless from a terminal.")
-            + "\n\nSign in to your own Dayguild workspace. Compare the eight digits and approve only your own device. Approval starts a background service. Follow the separate OpenAI device login in Dayguild. Agents can use tools connected to your matching local Codex profile for chat and background assignments. To use only the Connect profile, run the Connect executable with tools paired while idle. Your Codex session and worker credential stay in your private home folder. Keep the computer awake for assignments.\n\nOpen Dayguild Studio in a terminal to manage local Codex sessions, permissions, extensions, projects and advanced features. Studio uses another private profile. Run login once there.\n\nPairing starts a service that stays running after logout and reboot. Wait for startup confirmation before closing the terminal. Linux needs systemd user services and lingering. macOS needs administrator approval. Windows needs permission to register a startup task. Open Disable background service to stop it. To revoke access, disconnect then unpair in Dayguild.\n"
+            + "\n\nSign in to your own Dayguild workspace. Compare the eight digits and approve only your own device. Approval starts a background service. Follow the separate OpenAI device login in Dayguild. By default, agents can use tools connected to your matching local Codex profile for chat and background assignments. Run the Connect executable with tools status to inspect access or tools paired to use only the Connect profile. Wait for active runs to finish before changing settings. Your Codex session and worker credential stay in your private home folder. Keep the computer awake for assignments.\n\nOpen Dayguild Studio in a terminal to manage local Codex sessions, permissions, extensions, projects and advanced features. Studio uses another private profile. Run login once there.\n\nPairing starts a service that stays running after logout and reboot. Wait for startup confirmation before closing the terminal. Linux needs systemd user services and lingering. macOS needs administrator approval. Windows needs permission to register a startup task. Open Disable background service to stop it. To revoke access, disconnect then unpair in Dayguild.\n"
             + "\nOptional agent execution starts off. Run the Connect executable with execution approve-for-me to allow up to four concurrent projects. This lets agents edit separate local project folders, run commands, search the web and use Codex automatic review. Dawn and independent QA consume your account allowance. Use execution status to inspect settings or execution off to disable. Wait for active runs to finish before changing settings.\n"
             + f"\nInstallation guide  {docs_url}install/\nSystem settings  {docs_url}configure/\nTroubleshooting  {docs_url}troubleshooting/\n"
             + f"\nBefore removing Connect, disable background service. Keep your private profile if you intend to reinstall.\nUninstall instructions  {docs_url}uninstall/\n")

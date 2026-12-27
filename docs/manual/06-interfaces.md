@@ -26,7 +26,7 @@ The hosted API-key path uses a separately operated pool instead of the personal 
 
 1. Adding a new agent assignee to an open record creates a job owned by the active member making the change. The job records the resource, task version and source authorization. A closed record or unchanged assignee does not start a fresh job.
 2. Connect holds a claim request using `Prefer: wait=25`. The gateway registers the waiter before testing the queue. It releases the store while waiting. A matching notification triggers a new claim check. An empty wait returns HTTP 204.
-3. One owner has one running claim. Non-task requests precede tasks. The gateway checks permissions, version, account settings and applicable usage limits. The worker starts an isolated App Server process for a claim.
+3. By default, each owner has one running claim. With local execution enabled, a personal worker can run up to four projects in parallel. Tasks in the same project run in sequence. Non-task requests precede tasks. The gateway checks permissions, version, account settings and applicable usage limits. The worker starts an isolated App Server process for a claim.
 4. The worker sends a heartbeat every 10 seconds. An accepted event refreshes the 45-second lease. The worker timeout is 15 minutes. The gateway deadline is 920 seconds from claim.
 
 If the worker goes offline before claiming, pending work can wait. If it disappears mid-claim, a later check can mark the run **uncertain**. Inspect previous output before retrying.

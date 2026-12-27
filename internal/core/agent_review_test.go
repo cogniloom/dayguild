@@ -5,6 +5,55 @@ import (
 	"testing"
 )
 
+func TestAgentRetryConsumesVersion(t *testing.T) {
+	s, id := dispatchFixture(t)
+	var request json.RawMessage
+	if err := s.Store.Write(admin, func(tx *Tx) error {
+		i, err := sharedGet(tx, id)
+		if err != nil {
+			return err
+		}
+		d := runPayload(i)
+		d.State, d.InputDigest, d.Error = "failed", runDigest("input"), "past result"
+		d.Operations = []SharedOperation{{Op: "documents.save"}}
+		if err = runPut(tx, i, d); err != nil {
+			return err
+		}
+		request = mustRunJSON(SharedVersionInput{ID: id, Version: i.Version})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reviewer := admin
+	reviewer.SessionID = "test-browser"
+	retry, err := s.AgentRunCommand(reviewer, "agentRuns.retry", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.AgentRunCommand(reviewer, "agentRuns.retry", request); StatusOf(err) != 409 {
+		t.Fatalf("replayed retry: %v", err)
+	}
+	if err = s.Store.Read(func(tx *Tx) error {
+		item, err := sharedGet(tx, retry.(SharedView).ID)
+		if err != nil {
+			return err
+		}
+		d := runPayload(item)
+		if d.State != "queued" || d.Error != "" || len(d.Operations) != 0 || d.Proof != proofOf(reviewer) {
+			t.Error("retry retained prior attempt state")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if job, err := s.ClaimAgentRun(); err != nil || job == nil || job.Input != "input" {
+		t.Fatal("retry lost original input", err)
+	}
+	if next, err := s.ClaimAgentRun(); err != nil || next != nil {
+		t.Fatal("duplicate retry", err)
+	}
+}
+
 func TestRunOperationsExact(t *testing.T) {
 	a := []SharedOperation{{Op: "records.schedule", Input: json.RawMessage(`{"id":"a"}`)}}
 	b := []SharedOperation{{Op: "records.schedule", Input: json.RawMessage(`{"id":"b"}`)}}

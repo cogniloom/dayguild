@@ -1,50 +1,50 @@
-# Start Connect at login
+# Manage the Connect background service
 
-Pairing and resume start a background service that survives logout and reboot. Check its status or stop it on the paired computer.
+Pairing and resume start a background service under your operating system account. It runs after logout and reboot. After startup is confirmed you can close the terminal or SSH session. Keep the computer awake and online. Permission to [run assignments automatically](/docs/configure/) is a separate choice.
 
-## Before enabling startup {#before-enabling-startup}
+## Start or repair the service {#before-enabling-startup}
 
-Finish [pairing](/docs/pair/) and place the full bundle in its permanent location. Startup saves an absolute path and resumes an existing pairing. Enable only one installation per user. Preview and public builds share the startup entry. Disable it before moving the folder or switching builds. To restart the service after disabling it, run the following command.
+Keep the whole bundle in its permanent location. If you have an older terminal worker, let active jobs finish and stop that copy with Ctrl+C. To use the saved [pairing](/docs/pair/) without opening a browser, run
 
 ```text
-@CLI@ autostart enable
+@CLI@ resume
 ```
 
-For manual downloads, open **Enable background service** beside the program. Wait for startup confirmation. Open Dayguild in the browser and choose **Codex → Check connection** without launching another copy.
+The **Enable background service** helper and `@CLI@ autostart enable` do the same thing. Check **Codex → Check connection** in Dayguild. If startup fails, disable the service and run `@CLI@ resume` in a terminal to see the error. See [connection fixes](/docs/connection-errors/). Preview and public builds share one service entry. It uses an absolute path, so disable it before moving the folder or switching builds.
 
 ## Windows {#windows}
 
-Task Scheduler starts Connect at boot under your account. Registration may need administrator approval and permission to sign in as a batch job. Check the task in PowerShell.
+Task Scheduler starts Connect immediately and at boot, with no execution time limit. Registration needs permission to create a startup task. If Windows denies it, use an administrator PowerShell under the same account and run `@CLI@ resume`. The worker runs with limited privileges. The task uses S4U. Check batch logon rights and verify that Codex shows **Online**. S4U restricts network access and access to encrypted files.
 
 ```text
-$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-Get-ScheduledTask -TaskName "Dayguild Connect $sid"
+Get-ScheduledTask -TaskName ('Dayguild Connect ' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
 ```
 
 ## macOS {#macos}
 
-Approve the LaunchDaemon installation as an administrator. The service runs as the pairing user. Check it in Terminal. Keep the output private.
+Approve the administrator prompt to install a system LaunchDaemon. It runs the worker as your account. Over SSH, sudo may request approval. Inspect its state privately with
 
 ```shell
-launchctl print "system/com.teraniq.dayguild.connect.$(id -u)"
+launchctl print "system/com.teraniq.dayguild.connect.$(id -u)" | grep 'state ='
 ```
 
 ## Linux {#linux}
 
-Connect needs a user systemd session and enables lingering so services survive logout. Disabling Connect leaves lingering enabled for other services. Find the unit in `~/.config/systemd/user/dayguild-connect.service`. Check for an active service after logging in.
+Connect enables the systemd user unit at `~/.config/systemd/user/dayguild-connect.service` and checks lingering so your user manager survives the last logout and starts at boot. If the machine requires administrator approval, follow the error message. Look for an active unit and `Linger=yes`.
 
 ```bash
 systemctl --user status dayguild-connect.service
+loginctl show-user "$(id -u)" -p Linger
 ```
 
-Without a user service manager, use a [private Docker worker](/docs/docker-runner/).
+On hosts without a systemd user manager, use the [Docker runner](/docs/docker-runner/).
 
-## Stop automatic startup {#stop-automatic-startup}
+## Stop the service {#stop-automatic-startup}
 
-Use **Disable background service** or run the following command as the same user.
+Use **Disable background service** or run the following command as the same user before moving or removing Connect.
 
 ```text
 @CLI@ autostart disable
 ```
 
-The service manager can retry a crash. It cannot wake a sleeping machine or restore revoked authorization. If startup fails, disable it and run `@CLI@ resume` in a terminal to see the error. See [connection fixes](/docs/connection-errors/).
+This stops the worker and removes its startup entry. Linux lingering stays enabled because other services can use it. The service manager can retry a crash but cannot restore revoked authorization. The pairing remains available for `@CLI@ resume`. To revoke access, [disconnect and unpair](/docs/uninstall/) while the worker is still online.

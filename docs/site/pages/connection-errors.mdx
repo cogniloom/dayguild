@@ -20,6 +20,6 @@ Pairing identifies your computer. The OpenAI sign-in expires separately. Return 
 
 ## Online yesterday, offline today {#online-yesterday-offline-today}
 
-1. Wake the paired computer. Check network connectivity and the [startup entry](/docs/autostart/). If needed, stop the supervised worker and use `@CLI@ resume` in a terminal.
-2. Look for “Dayguild Connect is running.” Allow time for a retry after a network interruption. The worker uses outbound HTTPS long polling. A proxy that closes quiet connections too quickly can interrupt the wait.
+1. Wake the paired computer. Check network connectivity and the [startup entry](/docs/autostart/). If needed, repair the service with `@CLI@ resume` in a terminal.
+2. Look for “Dayguild Connect is running in the background.” Allow time for a retry after a network interruption. The worker uses outbound HTTPS long polling. A proxy that closes quiet connections too quickly can interrupt the wait.
 3. Check connection again in Dayguild. If the credential was revoked, start a new pairing. If only assignments are waiting, check [the job state](/docs/assignment-errors/) before retrying.

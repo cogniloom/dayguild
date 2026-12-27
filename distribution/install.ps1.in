@@ -85,6 +85,13 @@ try {
     }
     if (($env:Path -split ';') -notcontains $bin) { $env:Path += ';' + $bin }
     Write-Host "Installed Dayguild Connect in $bin"
+    $profileFolder = if ('@CMD@' -eq 'dayguild-preview') { 'Dayguild Preview' } else { 'Dayguild.com' }
+    if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA "$profileFolder/current") -PathType Leaf) {
+        & (Join-Path $bin '@CMD@.exe') resume
+        if ($LASTEXITCODE -ne 0) { throw 'Installed Connect, but service setup failed. Fix the issue and run @CMD@ resume.' }
+    } else {
+        Write-Host 'Pairing installs a background task that survives logout. Windows may require administrator approval.'
+    }
     Write-Host 'Run @CMD@ to pair or resume. Run @CMD@ studio for Studio.'
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force

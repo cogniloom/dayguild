@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/cogniloom/dayguild/internal/codex"
 	"os"
 	"path/filepath"
 	"strconv"
+
+	"github.com/cogniloom/dayguild/internal/codex"
 )
 
 var executionUsage = errors.New("Use execution approve-for-me [1-4], execution bind PROJECT_ID FOLDER, execution unbind PROJECT_ID, execution autonomy on|off, execution status, or execution off")

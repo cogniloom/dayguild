@@ -1,6 +1,6 @@
 # Pair without a desktop
 
-Run a personal worker in a terminal and authorize it from a separate browser.
+Start the background service over SSH and approve the pairing from another device.
 
 ## Choose a private computer {#choose-a-private-computer}
 
@@ -14,13 +14,13 @@ After [installing Connect](/docs/install/), open a private terminal on the runne
 @CLI@ connect @APP@ --headless
 ```
 
-1. Keep the terminal open. Open the printed HTTPS link in a trusted browser on your phone or another computer. Check the hostname against `@APP@`.
+1. Keep the terminal open until pairing and service setup finish. Open the printed HTTPS link in a trusted browser on your phone or another computer. Check the hostname against `@APP@`.
 2. Sign in to Dayguild. Confirm the Guild and compare the eight digits with the terminal. Authorize only your own matching request within ten minutes.
-3. Complete the separate [ChatGPT authorization](/docs/pair/). Look for “Dayguild Connect is running in the background.” in the terminal and check the connection under Codex.
+3. Wait for “Dayguild Connect is running in the background.” You can then close SSH and complete the separate [ChatGPT authorization](/docs/pair/) in the browser. Under **Codex**, choose **Check connection**.
 
 ## Keep it running {#keep-it-running}
 
-Wait for the [background service](/docs/autostart/) to confirm startup before closing the terminal. For a manual restart, sign in as the same user and run the command below. It resumes without opening a browser.
+Once the [background service](/docs/autostart/) confirms startup, you can close SSH. For a manual restart, sign in as the same user and run the command below. It resumes without opening a browser.
 
 ```text
 @CLI@ resume

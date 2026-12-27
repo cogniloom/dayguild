@@ -65,8 +65,7 @@ Open a fresh terminal. These checks should return no command or startup entry. I
 
 ```text
 Get-Command @CLI@ -ErrorAction SilentlyContinue
-$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-Get-ScheduledTask -TaskName "Dayguild Connect $sid" -ErrorAction SilentlyContinue
+Get-ScheduledTask -TaskName ('Dayguild Connect ' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) -ErrorAction SilentlyContinue
 ```
 
 ### macOS and Linux

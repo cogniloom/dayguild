@@ -341,6 +341,9 @@ func TestGatewayHostPoolAndBrowserGuards(t *testing.T) {
 		if core.StatusOf(e) != 403 {
 			t.Fatalf("%s guard: %v", op, e)
 		}
+		if op == "users.save" && !strings.Contains(e.Error(), "Your guild") {
+			t.Fatalf("missing Guild membership guidance: %v", e)
+		}
 	}
 }
 func TestGatewayHandoffUsesOriginatingMember(t *testing.T) {

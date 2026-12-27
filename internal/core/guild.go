@@ -12,9 +12,10 @@ import (
 // GuildLimits is supplied by the subscription service. Enforcement is inside
 // Store.Write so REST, MCP, batch edits, scheduled work and approvals agree.
 type GuildLimits struct {
-	Portfolios int `json:"portfolios"`
-	Projects   int `json:"projects"`
-	Guests     int `json:"guests"`
+	Unlimited  bool `json:"unlimited,omitempty"`
+	Portfolios int  `json:"portfolios"`
+	Projects   int  `json:"projects"`
+	Guests     int  `json:"guests"`
 }
 type GuildDraft struct {
 	Meta
@@ -294,7 +295,7 @@ func (t *Tx) guildCommit() error {
 			}
 		}
 	}
-	if bases {
+	if bases && !t.store.guild.Unlimited {
 		ports, projects := 0, 0
 		for _, b := range all[Base](tx, "base") {
 			if b.Kind == "portfolio" {
@@ -307,7 +308,7 @@ func (t *Tx) guildCommit() error {
 			return &Problem{409, "Guild plan limit reached. Check the portfolio and project allowances."}
 		}
 	}
-	if users {
+	if users && !t.store.guild.Unlimited {
 		count := 0
 		for _, u := range all[User](tx, "user") {
 			if activeUser(u) {

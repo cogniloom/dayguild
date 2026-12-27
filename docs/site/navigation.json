@@ -3,7 +3,7 @@
     "quickstart": "Quickstart", "start": "Set up a project", "install": "Installation", "install-windows": "Windows", "install-mac": "macOS", "install-linux": "Linux", "verify-download": "Verify a download", "pair": "Pair your computer"
   },
   "Dayguild Connect": {
-    "configure": "Configuration", "commands": "Command reference", "file-locations": "Files and profiles", "environment": "Environment variables", "autostart": "Start at login", "headless": "Headless setup", "docker-runner": "Docker", "project-files": "Project file access", "update": "Update and roll back", "uninstall": "Uninstall"
+    "configure": "Configuration", "commands": "Command reference", "file-locations": "Files and profiles", "environment": "Environment variables", "autostart": "Background service", "headless": "Headless setup", "docker-runner": "Docker", "project-files": "Project file access", "update": "Update and roll back", "uninstall": "Uninstall"
   },
   "Dawn and agents": {
     "connect": "Connect Codex", "models": "Models and reasoning", "agents": "Profiles and handoffs", "review": "Review assignments", "conversations": "Conversations", "studio": "Dayguild Studio", "studio-commands": "Studio commands", "memory": "Rembero memory"

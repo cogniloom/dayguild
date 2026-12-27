@@ -27,5 +27,5 @@
 <path d="M313 101H225"/><path d="M563 101H649"/><path d="M128 286V219H362V143"/>
 <path d="M438 286V143"/><path d="M438 361V407"/><path d="M563 435H649"/>
 </g>
-<g font-size="17" fill="#704b30"><text x="33" y="404">No inbound runner port</text><text x="33" y="430">One claim at a time</text></g>
+<g font-size="17" fill="#704b30"><text x="33" y="404">No inbound runner port</text><text x="33" y="430">One claim by default</text></g>
 </g></svg>

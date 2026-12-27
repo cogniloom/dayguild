@@ -70,7 +70,7 @@ The first command downloads missing pinned `@openai/codex` archives from npm. Om
 | macOS Apple silicon | `codex-0.179.0-darwin-arm64.tgz` | `darwin-arm64.zip` |
 | Linux x86-64 | `codex-0.179.0-linux-x64.tgz` | `linux-amd64.tar.gz` |
 
-Run `python3 cmd/dayguild-worker/package.py INPUT_DIRECTORY OUTPUT_DIRECTORY` for all targets. Append target IDs such as `windows-amd64 windows-arm64` to build a subset. Set `DAYGUILD_RELEASE_ORIGIN` to the intended deployment before building. The script verifies pinned SHA-512 digests, packages the native CLI and required Windows helpers, pins the SHA-256 of both the CLI and its companion code mode host inside the launcher, and generates checksums. Distribute only the output archives and checksums. The Mac app must be signed with a Developer ID and notarized on a Mac before public distribution. Recompute the final archive checksum after signing. The CLI and code mode host must match their launcher pins. If re-signing either executable, update its pin during the build before signing the outer app.
+Run `python3 cmd/dayguild-worker/package.py INPUT_DIRECTORY OUTPUT_DIRECTORY` for all targets. Append target IDs such as `windows-amd64 windows-arm64` to build a subset. Set `DAYGUILD_RELEASE_ORIGIN` to the intended deployment before building. The script verifies pinned SHA-512 digests, packages the native CLI, code mode host and required Windows helpers, embeds SHA-256 pins for the CLI and host in the launcher, and generates checksums. Distribute only the output archives and checksums. The Mac app must be signed with a Developer ID and notarized on a Mac before public distribution. Recompute the final archive checksum after signing. The CLI and code mode host must each match the launcher's pin. If signing either executable, update its pin during the build before signing the outer app.
 
 Run `go test -race ./cmd/dayguild-worker` for offline link, retry, expiry, authorization failure, startup file and profile tests. Browser display is substituted during tests.
 
@@ -88,7 +88,7 @@ On Windows, open PowerShell in the extracted folder and run the following comman
 & ".\Dayguild Connect.exe" pair https://app.dayguild.com
 ```
 
-Check the displayed origin. Read the background usage disclosure, type `yes`, and paste the token at the hidden prompt. Return to Dayguild for your temporary device code and approve it at OpenAI only if you initiated the connection. The pairing token remains a private bearer credential after its initial display. For staging, macOS and Linux store it with permissions 0600 under `~/.local/share/dayguild/pair-ID/`. Windows restricts access to the current user and SYSTEM under `%LOCALAPPDATA%\Dayguild Preview\pair-ID\`. Production builds for `https://app.dayguild.com` use `~/.local/share/dayguild.com/` or `%LOCALAPPDATA%\Dayguild.com\`. Quit the previous worker and link again after upgrading from the old domain. The old profile stays in its original directory. Keep these folders private. Connect requires its own login before agents can use the tools in a matching local Codex profile.
+Check the displayed origin. Read the background usage disclosure, type `yes`, and paste the token at the hidden prompt. Return to Dayguild for your temporary device code and approve it at OpenAI only if you initiated the connection. The pairing token remains a private bearer credential after its initial display. For staging, macOS and Linux store it with permissions 0600 under `~/.local/share/dayguild/pair-ID/`. Windows restricts access to the current user and SYSTEM under `%LOCALAPPDATA%\Dayguild Preview\pair-ID\`. Production builds for `https://app.dayguild.com` use `~/.local/share/dayguild.com/` or `%LOCALAPPDATA%\Dayguild.com\`. Quit the previous worker and link again after upgrading from the old domain. The old profile stays in its original directory. Keep these folders private. Connect requires its own login before agents can use the tools in a matching local Codex profile. Use `dayguild tools paired` to keep the profiles separate.
 
 The service runs after logout. Use `./dayguild-worker autostart disable` to stop it. Run `./dayguild-worker resume` to restart the last pairing, or `./dayguild-worker resume pair-ID` for a specific profile. Sign out from Dayguild's Codex settings while the worker is running, wait for the logged-out state, then unpair to revoke future claims. Use a fresh pairing for a different account. A personal worker never needs an operator token or API key.
 
@@ -135,7 +135,7 @@ Run the offline tests with `go test -race ./internal/codex ./cmd/dayguild-worker
 
 ## Agent execution with Approve for me
 
-Use an updated, paired personal Connect worker. This is a local choice for each pairing. The installation starts with execution off. Check for active tasks first because changing the settings restarts the service. In a manual installation, substitute the worker executable for `dayguild`.
+Use an updated, paired personal Connect worker. This is a local choice for each pairing. The installation starts with execution off. Check for active tasks first because changing the settings restarts the service. The commands below use the installer’s `dayguild` launcher. For a manually extracted archive, replace `dayguild` with `./dayguild-worker` on macOS and Linux or `& ".\Dayguild Connect.exe"` in Windows PowerShell.
 
 ```sh
 dayguild execution approve-for-me
@@ -146,9 +146,15 @@ This enables assignments to edit local project files, run commands, test changes
 
 Each project gets its own initially empty folder under the user's Dayguild folder. In **Codex → Agent execution → Configure on this computer**, find the ID of an active project. Use `dayguild execution status PROJECT_ID` to print its folder. To work with an existing checkout, run `dayguild execution bind PROJECT_ID FOLDER` locally. Binding changes the folder used for future tasks and leaves existing files in place. Only choose a trusted project directory whose contents may be processed by Codex. Avoid directories with credentials, private data or unrelated work. Different projects cannot share overlapping directories. Use `dayguild execution unbind PROJECT_ID` to return to the project's managed folder.
 
-The default is four parallel sessions. Append a number from 1 to 4 to set the limit. Work in a given project runs in sequence. Dawn checks eligible blocked tasks when ordinary work runs out. Independent QA receives a fresh thread with a read-only project and temporary build space. Existing human reviews remain required. The background work, automatic closure and hiring controls are separate. Unconfirmed outcomes require reconciliation.
+The default is four parallel sessions. Append a number from 1 to 4 to set the limit, as in `dayguild execution approve-for-me 2`. Work in a given project runs in sequence. Dawn checks eligible blocked tasks when ordinary work runs out. Independent QA receives a fresh thread with a read-only project and temporary build space. Existing human reviews remain required. The background work, automatic closure and hiring controls are separate. Unconfirmed outcomes require reconciliation.
 
 Use `dayguild execution autonomy off` to pause automatic coordination and QA while keeping tools, or `dayguild execution autonomy on` to resume. Use `dayguild execution off` to remove local execution settings and mappings. It does not erase project files. Only the paired computer can enable execution. Hosted API-key workers, scoped tokens and older gateways do not support it.
+
+### Required human approval
+
+Keep Approve for me enabled. When Codex requires a person to authorize a command, open **Decisions** while the run is active. Review the command, working folder and reason, then choose **Approve once** or **Decline**. This sends your choice to the waiting Codex turn. The prompt can expire after three minutes of inactivity or when the run ends. Expiry never grants permission. Never include secrets in commands. The signed-in owner can see the command and working folder in Dayguild while approval is pending. Other projects can continue using available slots.
+
+For a supported connector, review a one-time tool request or a fixed-choice form in the live conversation. Declining lets the conversation continue. Complete sign-in and other verification in Codex. Connect declines URL, credential and broader filesystem or network permission requests.
 
 ## Optional project proposals
 
@@ -161,9 +167,3 @@ Matching assignment prompts include up to 12 explicitly named text files, 32 KiB
 Run `go test -race ./internal/codex -run TestSubscriptionPipeline` for a simulated device approval, connected status, model catalog, reply, blocked task, disconnect and signed-out check. For the real CLI protocol check use a network-disabled sandbox with Codex 0.179.0 on PATH and run `DAYGUILD_TEST_CLI=1 go test -count=1 -v ./internal/codex -run CLI`. That test expects the device-code request to fail at the network boundary and checks ephemeral key storage using a dummy sentinel. It cannot verify live approval or account eligibility.
 
 For full UI exercises against a disposable HTTPS test gateway only, compile `go build -buildvcs=false -o /tmp/dayguild-mockcli/codex ./internal/codex/testdata/fake` and prepend that directory to PATH for the worker process only. Use separate temporary state and a dedicated test pairing. The simulated code TEST-ONLY completes after four seconds without visiting any URL. This fake models a successful exchange and must never be installed on a real worker.
-
-### Required human approval
-
-Keep Approve for me enabled. When Codex requires a person to authorize a command, open **Decisions** while the run is active. Review the command, working folder and reason, then choose **Approve once** or **Decline**. This sends your choice to the waiting Codex turn. The prompt can expire after three minutes of inactivity or when the run ends. Expiry never grants permission. Never include secrets in commands. The signed-in owner can see the command and working folder in Dayguild while approval is pending. Other projects can continue using available slots.
-
-For a supported connector, review a one-time tool request or a fixed-choice form in the live conversation. Declining lets the conversation continue. Complete sign-in and other verification in Codex. Connect declines URL, credential and broader filesystem or network permission requests.

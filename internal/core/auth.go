@@ -169,8 +169,8 @@ func (s *Service) Bearer(token string) (Principal, error) {
 	return out, err
 }
 func (s *Service) AuthCommand(p Principal, op string, data json.RawMessage) (any, error) {
-	if s.Store.guild != nil && (op == "users.save") {
-		return nil, Forbidden()
+	if s.Store.guild != nil && op == "users.save" {
+		return nil, &Problem{403, "This Guild uses Dayguild accounts. The Guild owner can invite or remove members under Your guild → Members."}
 	}
 	if p.LinkedSession {
 		return nil, &Problem{403, "Sign in locally before managing credentials or accounts."}

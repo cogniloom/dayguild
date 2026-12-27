@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {activeBase, canPauseProject, pauseChanged, projectPauseUpdate} from '../public/assets/types.js';
+import {eligible} from '../public/assets/decisions.js';
 import {visibleGuildWork} from '../public/assets/guild-state.js';
 import {mountSharedWork} from '../public/assets/shared-work.js';
 
@@ -47,6 +48,12 @@ test('a pause removes cached questions and notices while preserving active work 
     assert.deepEqual(filtered.answeredDecisions.map(d=>d.id),['chat']);
     assert.deepEqual(filtered.notifications.map(n=>n.id),['personal']);
     assert.equal(visibleGuildWork(snapshot,new Set()).jobs.length,3);
+});
+
+test('an imported decision cannot be answered while its project is paused',()=>{
+    const decision={baseId:'atlas',status:'review',assignees:[],actions:['records.write']};
+    assert.equal(eligible(ctx,decision),false);
+    assert.equal(eligible(ctx,{...decision,baseId:'other'}),true);
 });
 
 test('paused project links never fall through to a different project or load its items',async t=>{

@@ -6,16 +6,22 @@ New to Connect? Start with the [installation guide](/docs/install/), then [pair 
 
 ## Use your ChatGPT subscription {#use-your-chatgpt-subscription}
 
+Pair only a computer you control. By default, Connect uses your local Codex profile when the account and workspace match. Dawn and background agents can use your connected apps, MCP servers, plugins and skills. Review their permissions before pairing. Select **Allow background work on assignments** only if you authorize new and existing assignments to start automatically and use your allowance. Leave it clear to check access first.
+
 1. [Download Dayguild Connect](/downloads/) for your operating system. Extract the full archive or use the installation script. The desktop builds are previews. Keep operating system protections enabled.
 2. Launch Connect and follow the pairing link. Sign in to your Dayguild account. Check the Guild and compare the digits in the browser with those on your computer. Only approve a pairing you started.
 3. Choose **Sign in with ChatGPT** when prompted and finish on OpenAI’s sign-in page using an account that includes Codex. Never send anyone a pairing or device code.
 4. Open **Codex** in Dayguild and choose **Check connection**. Confirm that your runner is online and the account is connected.
 
-Personal Connect uses tools from your local Codex profile by default when the signed-in account and workspace match the pairing. Connected apps, MCP servers, plugins and skills can be available in chats and background assignments. Check service permissions before enabling automatic work. Hosted API jobs and Docker workers do not inherit your desktop profile.
+## Check agent tools {#check-agent-tools}
+
+Run `@CLI@ tools status` on the paired computer. To use only the separate Connect profile, run `@CLI@ tools paired`. Restore the default with `@CLI@ tools profile`. Wait for active work to finish before switching profiles. Connect restarts the service. Start a new chat after switching.
+
+Docker workers do not inherit your desktop profile. Complete new app sign-ins in Codex. Sessions using your local profile may appear in Codex history. Signing out of Connect leaves your desktop login intact. [Local command execution](/docs/project-files/) is a separate permission and starts off.
 
 ## Use a hosted API key instead {#use-a-hosted-api-key-instead}
 
-If hosted mode is available in your Guild, select it in Codex and use the dedicated API key field. Hosted runs use your OpenAI API account and may incur separate charges. Keep keys out of tasks, chats, notes and migration files.
+If hosted mode is available in your Guild, select it in Codex and use the dedicated API key field. Hosted runs use your OpenAI API account and may incur separate charges. They have no access to your desktop profile or local project folders. Keep keys out of tasks, chats, notes and migration files.
 
 ## Set your defaults {#set-your-defaults}
 

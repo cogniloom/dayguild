@@ -4,13 +4,13 @@ Follow a task from assignment to review and decide whether it is safe to retry.
 
 ## There is no run {#there-is-no-run}
 
-Open the saved task and confirm it is assigned to the intended agent in the correct Guild. A newly imported task starts unassigned. Under **Codex**, check that the correct account is connected and that **Allow background work on assignments** is enabled and saved. Creating a profile alone does not start work.
+Open the saved task and confirm it is assigned to the intended agent in the correct Guild. Codex skips closed, archived, unassigned and human-only issues. The Guild owner’s worker picks up imported agent assignments without a run. A worker checks for missed assignments when it has no queued work. Under **Codex**, check that the correct account is connected and that **Allow background work on assignments** is enabled and saved. Creating a profile alone does not start work.
 
 Open Dawn’s assignment history and check whether an earlier run already exists. If needed, make a small test task with a distinct title and one clear deliverable. Leave automatic closing disabled so you can inspect the result.
 
 ## Queued or waiting {#queued-or-waiting}
 
-Each personal worker handles one claim at a time. Look for an earlier run still in progress or awaiting an answer. If the worker shows Offline, [restore the connection](/docs/connection-errors/). For **Waiting for you**, answer the question inside that run. Reassigning can create additional work.
+Personal workers handle one claim at a time by default. With [local execution](/docs/project-files/), up to four projects can run in parallel. Work in each project stays sequential. Look for an earlier run still in progress or awaiting an answer. If the worker shows Offline, [restore the connection](/docs/connection-errors/). For **Waiting for you**, open **Dawn** and choose an answer at the top of the page. That sends it to the waiting run. For an older decision in **Questions for you**, choosing an option also assigns it to Dawn.
 
 ## Blocked or failed {#blocked-or-failed}
 

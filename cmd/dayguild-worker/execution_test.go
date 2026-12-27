@@ -1,10 +1,11 @@
 package main
 
 import (
-	"github.com/cogniloom/dayguild/internal/codex"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/cogniloom/dayguild/internal/codex"
 )
 
 func TestLocalExecutionConfig(t *testing.T) {

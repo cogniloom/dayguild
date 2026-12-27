@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"github.com/cogniloom/dayguild/internal/codex"
 	"github.com/cogniloom/dayguild/internal/core"
+	"github.com/cogniloom/dayguild/internal/sqlite"
 	"net/http"
 	"time"
 )
@@ -23,7 +24,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 		if e = decodeBody(w, r, &c); e != nil {
 			return e
 		}
-		if !s.limit("live/"+p.ID, 24) {
+		if !s.exempt[p.ID] && !s.limit("live/"+p.ID, 24) {
 			return busy()
 		}
 		e = i.svc.GuildLive(p, c)
@@ -44,7 +45,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 		if e = decodeBody(w, r, &x); e != nil {
 			return e
 		}
-		if !s.limit("decision/"+p.ID, 60) {
+		if !s.exempt[p.ID] && !s.limit("decision/"+p.ID, 60) {
 			return busy()
 		}
 		j, err := i.svc.GuildHire(p, x)
@@ -60,7 +61,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 		if e = decodeBody(w, r, &x); e != nil {
 			return e
 		}
-		if !s.limit("decision/"+p.ID, 60) {
+		if !s.exempt[p.ID] && !s.limit("decision/"+p.ID, 60) {
 			return busy()
 		}
 		next, err := i.svc.GuildAnswerDecision(p, x)
@@ -73,7 +74,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 		if e = decodeBody(w, r, &x); e != nil {
 			return e
 		}
-		if !s.limit("work/"+p.ID, 18) {
+		if !s.exempt[p.ID] && !s.limit("work/"+p.ID, 18) {
 			return busy()
 		}
 		e = i.svc.GuildThread(p, x)
@@ -96,7 +97,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 			note = rec.memory
 		}
 		e = i.svc.SetGuildMemory(p, note)
-	case "memory-skip", "setup", "rename", "switch", "invite", "remove", "read", "preferences":
+	case "create", "memory-skip", "setup", "rename", "switch", "invite", "remove", "read", "preferences":
 		var x struct {
 			ID, Email, Name, Answer string
 			Step                    int
@@ -106,6 +107,25 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 			return e
 		}
 		switch op {
+		case "create":
+			if !s.exempt[p.ID] {
+				return core.Forbidden()
+			}
+			s.identity.Lock()
+			defer s.identity.Unlock()
+			gid := core.ID()
+			e = s.registry.Transaction(func(tx *sqlite.Conn) error {
+				if err := tx.Exec("INSERT INTO guilds(id,owner,name) VALUES(?,?,?)", gid, p.ID, "My Guild"); err != nil {
+					return err
+				}
+				return tx.Exec("INSERT INTO members(guild,account) VALUES(?,?)", gid, p.ID)
+			})
+			if e == nil {
+				e = s.session(w, r, gid, p.ID)
+			}
+			if e == nil {
+				e = i.svc.RevokeBrowserSession(p, p.SessionID)
+			}
 		case "setup":
 			e = i.svc.GuildSetup(p, x.Step, x.Answer, x.Back)
 			if e == nil && x.Step == 6 && !x.Back {
@@ -130,7 +150,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 				}
 			}
 		case "invite":
-			if !s.limit("invites/"+p.ID, 6) {
+			if !s.exempt[p.ID] && !s.limit("invites/"+p.ID, 6) {
 				return busy()
 			}
 			e = s.invite(r.Context(), p, x.Email)
@@ -160,7 +180,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 		if e = decodeBody(w, r, &x); e != nil {
 			return e
 		}
-		if (op == "pair" || op == "control" || op == "chat") && !s.limit("work/"+p.ID, 18) {
+		if (op == "pair" || op == "control" || op == "chat") && !s.exempt[p.ID] && !s.limit("work/"+p.ID, 18) {
 			return busy()
 		}
 		if op == "pair" && x.Mode == "byok" && s.c.HostToken == "" {

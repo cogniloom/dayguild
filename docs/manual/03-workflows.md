@@ -40,7 +40,7 @@ Choose **Codex → My Codex defaults**. The account connection determines the av
 
 1. Select the model. Select a reasoning effort supported by that model.
 2. Keep both checkboxes clear for an interactive test. Choose **Save defaults**. Reload Codex and confirm the selections survived.
-3. For automatic starts, enable **Allow background work on assignments** and save again. Task details will go to the runner and consume account usage.
+3. Select **Allow background work on assignments** only if you want automatic starts, then save. When enabled, Codex picks up new and existing open issues assigned to agents. Task details will go to the runner and consume account usage.
 4. Keep **Allow eligible tasks to close without my review** clear when a person must accept the result. Enabling this setting cannot bypass a required workflow transition.
 
 ### Validate the effective selection
@@ -49,7 +49,7 @@ For each field Dayguild considers a one-time choice, then the agent profile, the
 
 Open **Dawn** and ask a question. Press Enter to send, or Shift+Enter to add a line. Follow up in the same chat to keep the context. Choose **New chat** for a separate topic. Select an earlier chat in the sidebar to return to it. On a phone, open **Chats** first.
 
-Try “What is blocking the Atlas release?” and then “Which checks are still missing?” Dawn can look up project status and other permitted Guild records on demand. A project does not have to appear in the conversation first. For sales or deployment questions, ask Dawn to identify the source and what it could verify. A completed task alone cannot confirm a sale or a live deployment.
+Try “What is blocking our sample release?” and then “Which checks are still missing?” Dawn can look up project status and other permitted Guild records on demand. A project does not have to appear in the conversation first. For sales or deployment questions, ask Dawn to identify the source and what it could verify. A completed task alone cannot confirm a sale or a live deployment.
 
 ## Configure a role and test handoff
 
@@ -61,7 +61,7 @@ Under **Resources**, create the specialist as an agent. Open **Agent profiles**,
 
 ### Test one assignment
 
-1. Save a narrow instruction such as “Check the rollout plan for an owner, a date and a stop condition. Ask for missing information.”
+1. Save a narrow instruction such as “Check the rollout plan for an owner, a date and a stop condition. Record gaps and complete the rest of the review.”
 2. In a test project create an open task. Include the plan and an expected output. Add the agent as a new assignee and save.
 3. In **Dawn → Activity & assignments** find the task. Confirm that a run was created for the member who made the assignment. Saving the same assignee again does not create another assignment event.
 4. For a handoff, specify the specialist and the decision they own. Verify the resulting assignee and task comment. A repeated target, an unauthorized resource or a cycle can block the handoff.
@@ -86,17 +86,19 @@ For a connector prompt, review the tool and arguments or choose a listed answer.
 
 Background questions in **Decisions** explain what the agent tried and why it needs you. Agents may make one additional attempt to resolve a request internally within the existing turn limit. If that fails, the task history shows the blocker. Older handoff requests stay on the original task without an automatic answer or replay.
 
-For a compatible live run, open **Guide this run** to send a clarification. While a question is pending, answer that question first. The same run may be viewed on a phone while the worker remains on the paired computer.
+Open **Dawn**. A live question appears above the message box. Choose the button that says what you want to do. One click sends the answer to the waiting runner. If the question offers **Write a different answer**, enter your own wording and choose **Send answer**. For a form with several questions, complete the fields and choose **Send answers**.
+
+Older decisions appear under **Questions for you** and above the project view. Choosing an option saves your answer and assigns the decision to Dawn. Background work follows your existing runner settings. You can reopen the decision to see the response or choose **View details** for its history.
 
 ![Desktop request showing the two launch week options](figures/figure-answer.png)
 
-*Figure 7. Select an option for each question. The answer remains local until Send answers is selected.*
+*Figure 7. Choose a date to send it immediately.*
 
-![Phone layout with the selected Thursday option](figures/figure-answer-mobile.png)
+![Phone layout with two date buttons](figures/figure-answer-mobile.png)
 
 *Figure 8. The phone control sends the same structured answer.*
 
-Choose **Send answers** once. Wait for the run state to change. If another tab already answered, refresh and check the new prompt. Never supply a password, token or device code. **Interrupt run** stops an active turn. **Cancel** can also stop queued work. Review recorded activity before retrying.
+Wait for the run state to change. Answer any pending question before using **Guide this run** for further clarification. If another tab already answered, refresh and check the new prompt. Never supply a password, token or device code. **Interrupt run** stops an active turn. **Cancel** can also stop queued work. Review recorded activity before retrying.
 
 ## Manage a conversation
 
