@@ -14,6 +14,7 @@ import (
 var threadPattern = regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$")
 
 type guildConversation struct {
+	Runner                                         int `json:",omitempty"`
 	ID, RunnerID, Name, Goal, Updated, AccessStamp string
 	Archived                                       bool
 }
@@ -67,6 +68,7 @@ func (a *GuildPrivate) rememberThread(j *GuildJob, name string) {
 						return
 					}
 				}
+				c.Runner = j.Runner
 				c.RunnerID = j.ThreadID
 				a.ChatThread, a.LocalChat = c.RunnerID, ""
 			}
@@ -91,7 +93,7 @@ func (a *GuildPrivate) rememberThread(j *GuildJob, name string) {
 		name = j.Input
 	}
 	j.ConversationID = ID()
-	a.Conversations = append(a.Conversations, guildConversation{ID: j.ConversationID, RunnerID: j.ThreadID, Updated: Now(), Name: conversationName(name), AccessStamp: j.EvidenceDigest})
+	a.Conversations = append(a.Conversations, guildConversation{Runner: j.Runner, ID: j.ConversationID, RunnerID: j.ThreadID, Updated: Now(), Name: conversationName(name), AccessStamp: j.EvidenceDigest})
 }
 func (a *GuildPrivate) publicThreads() []map[string]any {
 	result := []map[string]any{}
@@ -476,12 +478,13 @@ func (s *Service) GuildLive(p Principal, c codex.Control) error {
 func (s *Service) GuildPoll(id, token, job, lease string) (*codex.Control, error) {
 	var c *codex.Control
 	err := s.Store.Read(func(t *Tx) error {
-		if _, err := t.worker(id, token); err != nil {
+		a, err := t.worker(id, token)
+		if err != nil {
 			return err
 		}
 		j, err := get[GuildJob](t, guildRun, job)
 		now := time.Now().Unix()
-		if err != nil || j.Owner != id || j.State != "running" || j.Lease == "" || j.Lease != lease || j.Until <= now || j.Deadline <= now {
+		if err != nil || j.Owner != id || j.Runner != a.runner || j.State != "running" || j.Lease == "" || j.Lease != lease || j.Until <= now || j.Deadline <= now {
 			return Conflict()
 		}
 		if _, err := j.actor(t); err != nil {

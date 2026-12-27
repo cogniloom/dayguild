@@ -11,6 +11,7 @@ import (
 )
 
 type GuildJob struct {
+	Runner                               int    `json:",omitempty"`
 	AgentMCP                             bool   `json:",omitempty"`
 	MCPAccessStamp                       string `json:",omitempty"`
 	InstallationID                       string `json:",omitempty"`
@@ -68,6 +69,7 @@ type GuildJob struct {
 	Turns                                                       int
 }
 type GuildAction struct {
+	AddRunner                                                               bool
 	ConversationID                                                          *string
 	PairBackground                                                          *bool
 	ID, Action, Mode, APIKey, Text, Model, Effort, ResourceID, Instructions string
@@ -223,11 +225,28 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 	var returned string
 	e := s.Store.Write(p, func(t *Tx) error {
 		a := t.personal(p.ID)
-		if operation == "connect" {
-			if a.Config.Paired || b.Mode != "byos" {
+		if operation == "connect" || operation == "pair" && b.AddRunner {
+			if b.Mode != "byos" || b.APIKey != "" || a.Config.Paired && a.Config.Mode != "byos" {
 				return Conflict()
 			}
 			operation = "pair"
+			if a.Config.Paired {
+				// Append before the replacement path can cancel work or reset threads.
+				if len(a.Runners) >= 32 {
+					return &Problem{429, "Personal runner limit reached."}
+				}
+				if len(a.Runners) == 0 {
+					a.Runners = []personalRunner{{Hash: a.WorkerHash, Connected: a.Config.Connected, Autonomy: a.Config.Autonomy, Recovery: a.Config.Recovery}}
+				}
+				returned = "worker." + s.TenantID + "." + p.ID + "." + Secret()
+				login := newGuildJob(p.ID, "login")
+				login.Runner = len(a.Runners)
+				a.Runners = append(a.Runners, personalRunner{Hash: HashToken(returned)})
+				if err := t.put(guildRun, login); err != nil {
+					return err
+				}
+				return t.put(guildPrivate, a)
+			}
 		}
 		now := time.Now().Unix()
 		live := 0
@@ -285,6 +304,7 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 			}
 			a.Config = GuildConfig{Models: []GuildModel{}}
 			a.WorkerHash = ""
+			a.Runners = nil
 			a.Hosts = nil
 			a.APIKey = ""
 			a.resetConversations()
@@ -334,6 +354,25 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				}
 				if b.Action == "login" && a.Config.Mode == "byok" && a.APIKey == "" {
 					return Bad("Pair your key again.")
+				}
+				if len(a.Runners) > 0 && b.Action != "discover" {
+					if live+len(a.Runners) > 32 {
+						return &Problem{429, "Personal worker queue is busy. Please wait."}
+					}
+					for i := range a.Runners {
+						if b.Action == "login" && a.Runners[i].Connected {
+							continue
+						}
+						if b.Action == "disconnect" {
+							a.Runners[i].Connected = false
+						}
+						j := newGuildJob(p.ID, b.Action)
+						j.Runner = i
+						if err := t.put(guildRun, j); err != nil {
+							return err
+						}
+					}
+					break
 				}
 				if e := enqueue(b.Action); e != nil {
 					return e
@@ -520,10 +559,52 @@ func (j *GuildJob) actor(t *Tx) (Principal, error) {
 func (t *Tx) worker(id, token string) (*GuildPrivate, error) {
 	a := t.personal(id)
 	u, _ := get[User](t, "user", id)
-	if !activeUser(u) || !a.Config.Paired || subtle.ConstantTimeCompare([]byte(a.WorkerHash), []byte(HashToken(token))) != 1 {
+	if !activeUser(u) || !a.Config.Paired {
+		return nil, Forbidden()
+	}
+	hash := []byte(HashToken(token))
+	for i, r := range a.Runners {
+		if subtle.ConstantTimeCompare([]byte(r.Hash), hash) == 1 {
+			a.runner = i
+			return a, nil
+		}
+	}
+	if subtle.ConstantTimeCompare([]byte(a.WorkerHash), hash) != 1 {
 		return nil, Forbidden()
 	}
 	return a, nil
+}
+
+// Evaluate local execution grants against the runner that owns this lease.
+// The member-wide summary reflects the last claim and is only for display.
+func (a *GuildPrivate) runnerAutonomy(slot int) bool {
+	if len(a.Runners) == 0 {
+		return slot == 0 && a.Config.Autonomy
+	}
+	return slot >= 0 && slot < len(a.Runners) && a.Runners[slot].Autonomy
+}
+func (a *GuildPrivate) runnerRecovery(slot int) string {
+	if len(a.Runners) == 0 {
+		return a.Config.Recovery
+	}
+	if slot < 0 || slot >= len(a.Runners) {
+		return ""
+	}
+	return a.Runners[slot].Recovery
+}
+
+func (a *GuildPrivate) acceptsJob(j *GuildJob) bool {
+	switch j.Kind {
+	case "login", "status", "disconnect":
+		return j.Runner == a.runner
+	}
+	if len(a.Runners) > 0 && !a.Runners[a.runner].Connected {
+		return false
+	}
+	if c := a.conversation(j.ConversationID); c != nil && c.RunnerID != "" {
+		return c.Runner == a.runner
+	}
+	return j.ThreadID == "" || j.Runner == a.runner
 }
 
 func (a *GuildPrivate) usageWindowFull(now int64) bool {
@@ -577,6 +658,13 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 		if e != nil {
 			return e
 		}
+		if len(a.Runners) > 0 {
+			r := &a.Runners[a.runner]
+			if r.Autonomy != options.Autonomy || r.Recovery != options.Recovery {
+				r.Autonomy, r.Recovery = options.Autonomy, options.Recovery
+				observed = true
+			}
+		}
 		if observed || now-a.Seen >= 15 || a.Config.Parallelism != options.Parallelism || a.Config.Autonomy != options.Autonomy || a.Config.Recovery != options.Recovery {
 			a.Config.Recovery = options.Recovery
 			a.Config.Parallelism = options.Parallelism
@@ -588,6 +676,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			}
 		}
 		queue := []*GuildJob{}
+		localRunning := 0
 		var running []codex.Job
 		jobs := all[GuildJob](t, guildRun)
 		for _, j := range jobs {
@@ -596,8 +685,11 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			}
 			if j.State == "running" {
 				if j.Until > now && j.Deadline > now {
+					if j.Runner == a.runner {
+						localRunning++
+					}
 					running = append(running, codex.Job{ID: j.ID, Kind: j.Kind, ThreadID: j.ThreadID, ProjectID: j.projectID(t)})
-					if len(running) >= limit || (j.Kind != "task" && j.Kind != "chat") {
+					if localRunning >= limit || (j.Kind != "task" && j.Kind != "chat") {
 						return nil
 					}
 					continue
@@ -606,7 +698,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 					return e
 				}
 			}
-			if j.State == "queued" && (j.AutonomyRole == "" || options.Autonomy) && !j.paused(t) &&
+			if j.State == "queued" && a.acceptsJob(j) && (j.AutonomyRole == "" || options.Autonomy) && !j.paused(t) &&
 				(j.RecoveryFrom == "" || options.Recovery == "ready") {
 				queue = append(queue, j)
 			}
@@ -616,7 +708,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			return nil
 		}
 		var receipts []codex.ReceiptCheck
-		if a.Config.Connected && a.Config.Background && !full {
+		if (len(a.Runners) == 0 || a.Runners[a.runner].Connected) && a.Config.Connected && a.Config.Background && !full {
 			if len(queue) == 0 {
 				queue, e = t.recoverAssignments(id, jobs, options.Autonomy)
 			}
@@ -644,7 +736,9 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			if checked >= claimBatchLimit {
 				break
 			}
-			if len(running) > 0 {
+			// A different computer can sign in without waiting for a long
+			// turn. Control jobs remain serialized for the shared device code.
+			if len(running) > 0 && !(j.Kind == "login" && localRunning == 0) {
 				if j.Kind != "task" && j.Kind != "chat" {
 					// Drain running work before changing accounts or threads.
 					return nil
@@ -735,6 +829,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				j.LastWorkedAt = Now()
 			}
 			j.Turns++
+			j.Runner = a.runner
 			j.InstallationID = options.Installation.ID
 			j.Lease = Secret()
 			j.Until = now + 45
@@ -798,7 +893,7 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 		}
 		j, e := get[GuildJob](t, guildRun, v.ID)
 		now := time.Now().Unix()
-		if e != nil || j.Owner != id || j.State != "running" || j.Lease == "" || j.Lease != v.Lease || j.Until <= now || j.Deadline <= now {
+		if e != nil || j.Owner != id || j.Runner != a.runner || j.State != "running" || j.Lease == "" || j.Lease != v.Lease || j.Until <= now || j.Deadline <= now {
 			return Conflict()
 		}
 		p, e := j.actor(t)
@@ -898,6 +993,20 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 			}
 			a.Config.Device = nil
 			a.Config.Connected = v.Connected && j.Kind != "disconnect"
+			if len(a.Runners) > 0 {
+				a.Runners[a.runner].Connected = a.Config.Connected
+				if !a.Config.Connected {
+					for _, r := range a.Runners {
+						if r.Connected {
+							a.Config.Connected = true
+							if e = t.put(guildPrivate, a); e != nil {
+								return e
+							}
+							return j.finish(t, "done", "Connection checked.")
+						}
+					}
+				}
+			}
 			if a.Config.Connected && a.BackgroundPreference != nil {
 				a.Config.Background = *a.BackgroundPreference
 			}
@@ -945,7 +1054,9 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 			if v.Uncertain {
 				state = "uncertain"
 			}
-			a.Config.Device = nil
+			if j.Kind == "login" {
+				a.Config.Device = nil
+			}
 			if e = t.put(guildPrivate, a); e != nil {
 				return e
 			}
@@ -1061,14 +1172,17 @@ func (j *GuildJob) apply(t *Tx, p Principal, outcome, handoff, msg string, appro
 	return j.finish(t, j.State, msg)
 }
 
-func (s *Service) VerifyGuildWorker(id, token, mode string) error {
-	return s.Store.Read(func(t *Tx) error {
+func (s *Service) GuildWorkerSlot(id, token, mode string) (int, error) {
+	slot := 0
+	err := s.Store.Read(func(t *Tx) error {
 		a, e := t.worker(id, token)
 		if e != nil || a.Config.Mode != mode {
 			return Forbidden()
 		}
+		slot = a.runner
 		return nil
 	})
+	return slot, err
 }
 
 // ExpireGuildLeases fences a lost worker even if no replacement connects.

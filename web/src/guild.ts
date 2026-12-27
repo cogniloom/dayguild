@@ -413,9 +413,9 @@ function deviceStatus(g:Guild) {
         <a class="btn primary" data-openai-device target="_blank" rel="noopener noreferrer" href="${esc(url)}">Sign in with ChatGPT ↗</a>`;
     if(a.device)return '<p role="alert">This verification URL is unavailable. Disconnect and start a new sign-in.</p>';
     if(!a.online)return '<p>Waiting for your computer. Open Dayguild Connect to start the background service. This page checks for updates automatically.</p>';
+    if(g.jobs.some(j=>j.kind==='login'&&['queued','running'].includes(j.state)))return '<p>Waiting for the runner to sign in…</p>';
     if(a.connected)return '<p>ChatGPT connected. Keep the computer awake while using Dawn. Wrong ChatGPT account? Disconnect here before signing in again.</p>'+link('Return to Dawn','#dawn');
-    return g.jobs.some(j=>j.kind==='login'&&['queued','running'].includes(j.state))?
-        '<p>Waiting for OpenAI to provide a device code…</p>':'<p>Disconnected or code expired. Choose Sign in with ChatGPT for a new code. Check your OpenAI account settings if device sign-in is unavailable.</p>';
+    return '<p>Disconnected or code expired. Choose Sign in with ChatGPT for a new code. Check your OpenAI account settings if device sign-in is unavailable.</p>';
 }
 
 function updatePairing(g:Guild) {
@@ -446,12 +446,20 @@ function codex(g:Guild,ctx:UIContext) {
         <span class="g-tag">${a.paired?(a.online?'Online':'Offline'):'Unpaired'}</span>${link('Connected hosts','#hosts')}</div>
         ${a.paired?`<p>${esc(a.mode.toUpperCase())} · ${a.connected?'Authorized':'Awaiting authorization'}</p>
             ${deviceStatus(g)}
-            <div class="g-line">${!a.connected&&!a.device&&!signingIn&&a.mode==='byos'?action('Sign in with ChatGPT','login'):''}
+            <div class="g-line">${(!a.connected||a.pendingSignIn)&&!a.device&&!signingIn&&a.mode==='byos'?action('Sign in with ChatGPT','login'):''}
             ${action('Check connection','status')}${a.connected||a.device?action('Disconnect','disconnect'):''}${action('Unpair','unpair')}</div>
             ${release?`<details><summary>Download Dayguild Connect 2 and Studio</summary>
             <p>Finish any active runs and quit Connect. Extract the new download into your private installation folder. Open Connect, then choose Check connection here. Your existing pairing stays on this computer. The updated runner lets agents use connected tools in the matching Codex profile, including for background work.</p>
             <div class="g-platforms">${release}</div></details>`:''}
-            ${a.mode==='byos'?`<details><summary>Advanced · Manual runner configuration</summary>${runnerInstructions(g)}</details>`:''}
+            ${a.mode==='byos'?`<details><summary>Add another runner</summary>
+            <p>Open Dayguild Connect on another computer you control and confirm its code. Existing runners stay paired. All runners share your background work setting.</p>
+            <div class="g-platforms">${platformSetup(g,false)}</div>
+            <details><summary>Advanced · Manual runner configuration</summary>${runnerInstructions(g)}
+            <form data-op="pair" autocomplete="off">
+            <input type="hidden" name="mode" value="byos">
+            <input type="hidden" name="addRunner" value="yes">
+            <label class="g-check"><input type="checkbox" required>I control this runner and authorize it to process my work.</label>
+            ${submit('Create additional pairing token')}</form></details></details>`:''}
             ${usageWindows(g)}`:
             `<p>Each member connects their own account. Messages, task context and instructions go to your runner and OpenAI. Usage applies to the account you choose.</p>
             ${connectSetup(g)}
@@ -801,8 +809,8 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
             if (op==='native') {nativeRequest(!nativeEnabled());return;}
             const warnings:Record<string,string> = {
                 'memory-clear':'Stop sending this note with future chats and tasks? Previous responses and task history will remain.',
-                remove:'Remove this member’s access to the guild?',disconnect:'Disconnect Codex and stop new work?',
-                unpair:'Revoke runner access? You will need a new pairing token.',approve:'Approve this result after reviewing the work?',
+                remove:'Remove this member’s access to the guild?',disconnect:'Disconnect Codex on all runners and stop new work?',
+                unpair:'Unpair all runners? Each computer will need to be paired again.',approve:'Approve this result after reviewing the work?',
                 retry:'Retry this run? Check for previous effects first. This consumes additional usage.',
                 switch:'Switch guilds and leave this workspace?',cancel:g.jobs.some(j=>j.id===id&&j.recovery)?'Stop automatic recovery for this assignment?':'Cancel this run?'
             };
@@ -883,7 +891,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                     const key=get('apiKey');
                     data.delete('apiKey');
                     if(mode==='byok')$<HTMLInputElement>('[name=apiKey]',form).value='';
-                    const result=await post(op,{mode,pairBackground:data.has('pairBackground'),...(mode==='byok'?{apiKey:key}:{})});
+                    const result=await post(op,{mode,...(data.has("addRunner")?{addRunner:true}:{pairBackground:data.has('pairBackground')}),...(mode==='byok'?{apiKey:key}:{})});
                     if(result.token && guild)pairingToken(result.token,g);
                     break;
                 }

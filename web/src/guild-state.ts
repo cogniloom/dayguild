@@ -46,7 +46,7 @@ export interface Guild {
     canCreateGuild?:boolean; limits:{unlimited?:boolean; portfolios:number; projects:number; guests:number};
     setup:{step:number; answers:string[]; question:string; done:boolean};
     assistant: Preference & {
-        connected:boolean; online:boolean; paired:boolean; mode:string;
+        pendingSignIn?:boolean; connected:boolean; online:boolean; paired:boolean; mode:string;
         background:boolean; autoClose:boolean; parallelism?:number; autonomy?:boolean; recovery?:'ready'|'unavailable'; device?:{url:string; code:string};
         liveSupported?:boolean; features?:{version:string;skills:string[];plugins:string[];apps:string[];mcp:string[];profiles:string[];providers:string[];features:string[];warnings:string[]};
         models:Model[]; rateLimits?:Partial<Record<"primary"|"secondary",{usedPercent:number;windowDurationMins?:number;resetsAt?:number}>>;

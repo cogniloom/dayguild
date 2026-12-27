@@ -183,7 +183,7 @@ func (t *Tx) recoverAutonomy(owner string, jobs []*GuildJob) ([]*GuildJob, error
 // QA runs with a separate prompt and fresh thread. No review operation
 // impersonates a member, answers a question or changes the auto-close grant.
 func (j *GuildJob) autonomousResult(t *Tx, p Principal, a *GuildPrivate, outcome, handoff, msg string) error {
-	if j.AutonomyRole != "" && !a.Config.Autonomy {
+	if j.AutonomyRole != "" && !a.runnerAutonomy(j.Runner) {
 		// Respect a local opt-out reported while this turn was in flight.
 		// Preserve the receipt without starting another pass or closing work.
 		if outcome == "complete" {
@@ -205,7 +205,7 @@ func (j *GuildJob) autonomousResult(t *Tx, p Principal, a *GuildPrivate, outcome
 			msg = "Independent QA\n" + msg + "\n\nSubmitted work\n" + prev.Text
 		}
 	} else if outcome == "complete" && j.AutonomyEnabled {
-		if r, _ := t.autonomyEligible(j, a); r != nil && a.Config.Autonomy {
+		if r, _ := t.autonomyEligible(j, a); r != nil && a.runnerAutonomy(j.Runner) {
 			j.Text = msg
 			_, err := t.startAutonomy(j, r, "qa", !a.Config.AutoClose)
 			return err

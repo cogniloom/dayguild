@@ -15,28 +15,40 @@ import (
 // waits. Each listener belongs to a verified Guild/member pairing.
 type wakeHub struct {
 	sync.Mutex
-	listeners map[string]chan struct{}
+	listeners map[string]map[int]chan struct{}
 }
 
-func (h *wakeHub) listen(key string) (chan struct{}, func()) {
+func (h *wakeHub) listen(key string, slot int) (chan struct{}, func()) {
 	h.Lock()
 	defer h.Unlock()
 	if h.listeners == nil {
-		h.listeners = make(map[string]chan struct{})
+		h.listeners = make(map[string]map[int]chan struct{})
 	}
-	if h.listeners[key] != nil {
+	if h.listeners[key] == nil {
+		h.listeners[key] = make(map[int]chan struct{})
+	}
+	if h.listeners[key][slot] != nil {
 		return nil, func() {}
 	}
 	ch := make(chan struct{}, 1)
-	h.listeners[key] = ch
-	return ch, func() { h.Lock(); delete(h.listeners, key); h.Unlock() }
+	h.listeners[key][slot] = ch
+	return ch, func() {
+		h.Lock()
+		delete(h.listeners[key], slot)
+		if len(h.listeners[key]) == 0 {
+			delete(h.listeners, key)
+		}
+		h.Unlock()
+	}
 }
 func (h *wakeHub) signal(key string) {
 	h.Lock()
 	defer h.Unlock()
-	select {
-	case h.listeners[key] <- struct{}{}:
-	default:
+	for _, ch := range h.listeners[key] {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -87,13 +99,14 @@ func (s *Server) waitForWork(w http.ResponseWriter, r *http.Request, guild, id, 
 	}
 	var wake chan struct{}
 	if wait {
-		if err = i.svc.VerifyGuildWorker(id, token, mode); err != nil {
+		slot, err := i.svc.GuildWorkerSlot(id, token, mode)
+		if err != nil {
 			release()
 			fail(w, err)
 			return
 		}
 		var unsubscribe func()
-		wake, unsubscribe = s.wake.listen(guild + "/" + id)
+		wake, unsubscribe = s.wake.listen(guild+"/"+id, slot)
 		if wake == nil {
 			if options.Installation.ID != "" {
 				err = i.svc.ObserveGuildHost(id, token, options.Installation)

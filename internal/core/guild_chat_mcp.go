@@ -57,7 +57,7 @@ func (j *GuildJob) mcpReader(t *Tx) (Principal, error) {
 	a := t.personal(p.ID)
 	if !a.Config.Paired || !a.Config.Connected || a.MemoryGeneration != j.MemoryGeneration ||
 		j.Kind == "chat" && a.activeConversationID() != j.ConversationID ||
-		j.Kind == "task" && (!a.Config.Background || j.AutonomyRole != "" && !a.Config.Autonomy) {
+		j.Kind == "task" && (!a.Config.Background || j.AutonomyRole != "" && !a.runnerAutonomy(j.Runner)) {
 		return Principal{}, Forbidden()
 	}
 	p.Role, p.TokenScope = "viewer", "read"

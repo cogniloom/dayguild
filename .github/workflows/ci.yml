@@ -1,5 +1,8 @@
 name: CI
 on:
+  schedule:
+    - cron: '17 5 * * 2'
+  merge_group:
   pull_request:
   push:
     branches: [main]
@@ -11,9 +14,34 @@ permissions:
 
 concurrency:
   group: verify-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.workflow == 'CI' && github.event_name != 'schedule' }}
 
 jobs:
+  review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+
+  docs-audit:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - run: npm audit --prefix docs/site --audit-level=high
+
   test:
     name: Server, web and push
     runs-on: ubuntu-24.04
@@ -25,11 +53,14 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.26.x'
+          check-latest: true
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
       - name: Verify generated pages, mobile configuration and Go formatting
         run: |
+          python3 scripts/version.py
+          python3 tests/release_version.py
           python3 comparisons/build.py
           npm ci --prefix docs/site --ignore-scripts --no-audit
           npm --prefix docs/site run publish-docs
@@ -44,7 +75,14 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev
           npm install --global --ignore-scripts --no-audit typescript@5.9.3
-          bash scripts/test.sh
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          actionlint -shellcheck=""
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          DAYGUILD_CI=1 bash scripts/test.sh
+      - name: Audit relay and screenshot dependencies
+        run: |
+          npm audit --prefix push --audit-level=high
+          npm audit --prefix docs/tools --audit-level=high
       - name: Test push relay
         working-directory: push
         run: |
@@ -69,6 +107,10 @@ jobs:
         with:
           version: '0.11.6'
       - run: ./accounts/test.sh
+      - name: Audit locked Python dependencies
+        run: |
+          uv export --directory accounts --locked --no-emit-project --format requirements-txt > "$RUNNER_TEMP/accounts.txt"
+          uvx pip-audit@2.10.1 --no-deps --disable-pip -r "$RUNNER_TEMP/accounts.txt"
 
   connect:
     name: Connect on ${{ matrix.os }}
@@ -85,5 +127,6 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.26.x'
+          check-latest: true
       - run: go test -mod=vendor -count=1 ./cmd/dayguild-worker ./internal/codex ./internal/studio
       - run: go build -mod=vendor -trimpath ./cmd/dayguild-worker

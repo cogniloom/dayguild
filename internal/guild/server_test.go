@@ -498,3 +498,55 @@ func TestGatewayTaskMetrics(t *testing.T) {
 	visitor := &testMember{t: t, s: s}
 	visitor.call(path+"?minutes=15", "", "", 401)
 }
+
+func TestMultiplePersonalRunners(t *testing.T) {
+	data := t.TempDir()
+	s := fixtureGateway(t, data)
+	defer func() { s.Close() }()
+	a := memberFixture(t, s, "a", "")
+	first := a.link(true)
+	a.reportHost(first, strings.Repeat("a", 32), "linux-amd64", "2.1.0", false, 204)
+	second := a.link(false)
+	if second == first {
+		t.Fatal("shared credentials")
+	}
+	a.reportHost(second, strings.Repeat("b", 32), "linux-amd64", "2.1.0", false, 204)
+	a.hosts(2)
+	if a.call("/guild/me", "", "", 200)["pairBackground"] != true {
+		t.Fatal("adding a runner changed background preference")
+	}
+	claim := func(token string, status int) map[string]any {
+		return a.call("/guild/worker/claim", `{"mode":"byos"}`, token, status)
+	}
+	a.call("/guild/chat", `{"text":"Open a conversation"}`, "", 200)
+	chat := claim(second, 200)
+	a.event(chat, first, `"type":"heartbeat"`, 409)
+	a.event(chat, second, `"type":"result","text":"Done","threadId":"native_second"`, 200)
+	s.Close()
+	s = fixtureGateway(t, data)
+	a.s = s
+	a.call("/guild/chat", `{"text":"Continue"}`, "", 200)
+	claim(first, 204)
+	more := claim(second, 200)
+	if more["threadId"] != "native_second" {
+		t.Fatal("lost native thread")
+	}
+	third := a.call("/guild/pair", `{"mode":"byos","addRunner":true}`, "", 200)["token"].(string)
+	login := claim(third, 200)
+	if login["kind"] != "login" {
+		t.Fatal("missing dedicated login")
+	}
+	a.event(login, third, `"type":"status","connected":false`, 200)
+	a.event(more, second, `"type":"result","text":"Continued","threadId":"native_second"`, 200)
+	claim(first, 204)
+	claim(second, 204)
+	a.call("/guild/thread", `{"action":"new"}`, "", 200)
+	a.call("/guild/chat", `{"text":"A fresh chat"}`, "", 200)
+	claim(third, 204)
+	a.event(claim(first, 200), first, `"type":"result","text":"Done"`, 200)
+	a.call("/guild/control", `{"action":"unpair"}`, "", 200)
+	for _, token := range []string{first, second, third} {
+		claim(token, 403)
+	}
+	a.hosts(0)
+}
