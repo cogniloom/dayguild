@@ -121,6 +121,7 @@ async function refresh(full = false, snapshot?: Boot): Promise<void> {
 function setContext(): void { ctx = { boot: boot!, baseId: base?.id || '', records: queryResult?.records || [], getQuery, refresh, refreshNavigation: async () => { await loadBoot(); drawSidebar(); }, openRecord: async (id?: string) => { await openRecordEditor(ctx, id); } }; }
 function navigate(hash: string): void { location.hash = hash; closeNavigation(); }
 function nav(label: string, target: string, ico: string): string { return `<button type="button" class="nav-item ${routeKey === target || pageName === target ? 'active' : ''}" data-nav="${esc(target)}" ${routeKey === target || pageName === target ? 'aria-current="page"' : ''}>${icon(ico)}<span class="nav-text">${esc(label)}</span>${target==='decisions'?`<span class="decision-count" data-decision-count ${guild&&decisionCount(guild)?'':'hidden'}>${guild?decisionCount(guild):''}</span>`:''}</button>`; }
+function homeRoute(): string { return guild ? 'dawn' : 'portfolio'; }
 function drawSidebar(): void {
     if (!boot || !root.querySelector('.sidebar'))
         return;
@@ -144,7 +145,7 @@ function drawSidebar(): void {
     access.push(['Account security', 'account', 'lock']);
     const bases = boot.bases.filter(b => !b.archived);
     const createBase = can(ctx, 'bases.write');
-    sidebar.innerHTML = `<div class="brand"><span class="brand-mark"><img src="/assets/dayguild-mark.svg" alt=""></span><span class="brand-name">Dayguild</span><small>${esc(boot.version.split('.').slice(0, 2).join('.'))}</small></div><button type="button" class="workspace-switch" data-nav="${guild?'guild':boot.workspacesEnabled?'workspaces':'portfolio'}"><span class="workspace-logo">${esc(initials(guild?.name || boot.workspaceName || "Dayguild").slice(0, 1))}</span><span><strong data-guild-name>${esc(guild?.name||boot.workspaceName||'Your workspace')}</strong><small>${guild?'Switch guild':'Workspace'}</small></span>${icon('down')}</button>
+    sidebar.innerHTML = `<a class="brand" href="#${homeRoute()}" aria-label="Dayguild home"><span class="brand-mark"><img src="/assets/dayguild-mark.svg" alt=""></span><span class="brand-name">Dayguild</span><small>${esc(boot.version.split('.').slice(0, 2).join('.'))}</small></a><button type="button" class="workspace-switch" data-nav="${guild?'guild':boot.workspacesEnabled?'workspaces':'portfolio'}"><span class="workspace-logo">${esc(initials(guild?.name || boot.workspaceName || "Dayguild").slice(0, 1))}</span><span><strong data-guild-name>${esc(guild?.name||boot.workspaceName||'Your workspace')}</strong><small>${guild?'Switch guild':'Workspace'}</small></span>${icon('down')}</button>
     <nav class="sidebar-scroll" aria-label="Workspace navigation">
         <div class="nav-section">
             ${guild ? nav('Dawn', 'dawn', 'dawn')+nav('Decisions','decisions','decisions') : ''}
@@ -180,6 +181,7 @@ function drawSidebar(): void {
             ${nav('Settings', 'settings', 'settings')}
         </div>
     </nav><a class="sidebar-about" href="/site">About Dayguild <span aria-hidden="true">↗</span></a><div class="sidebar-footer"><span class="comment-avatar">${esc(initials(boot.user.name))}</span><div class="user-info"><strong>${esc(boot.user.name)}</strong><small>${esc(boot.user.role)}</small></div>${iconButton('Sign out', 'logout', 'logout')}</div>`;
+    $('.brand', sidebar).addEventListener('click', closeNavigation);
     const scroll = $<HTMLElement>('.sidebar-scroll', sidebar);
     scroll.scrollTop = scrollTop;
     scroll.querySelector('[aria-current="page"]')?.scrollIntoView({block: 'nearest'});
@@ -211,7 +213,7 @@ function closeNavigation(): void { const wasOpen = root.querySelector('.app-shel
 async function route(): Promise<void> {
     if (!boot)
         return;
-    const requestedHash = decodeURIComponent(location.hash.slice(1) || (guild?'dawn':'portfolio'));
+    const requestedHash = decodeURIComponent(location.hash.slice(1) || homeRoute());
     const hash = requestedHash === 'dashboard' ? 'portfolio' : requestedHash;
     if (hash.startsWith('record/')) {
         const id = hash.split('/')[1];
