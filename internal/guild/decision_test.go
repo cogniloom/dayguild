@@ -12,10 +12,9 @@ func TestGatewayDecisionReply(t *testing.T) {
 	s := fixtureGateway(t, data)
 	defer func() { s.Close() }()
 	a := memberFixture(t, s, "a", "")
-	token := a.link()
-	a.call("/guild/config", `{"background":true}`, "", 200)
-	project := a.call("/api/v1/commands/bases.create", `{"kind":"project","name":"Festival","prefix":"FST"}`, "", 200)
-	saved := a.call("/api/v1/commands/records.save", fmt.Sprintf(`{"baseId":%q,"title":"Book venue","kind":"task","status":"backlog","priority":"normal","assignees":["dawn"]}`, project["id"]), "", 200)
+	token := a.link(true)
+	project := a.call("/guild/chat", `{"text":"Create a project called Festival"}`, "", 200)
+	saved := a.call("/api/v1/commands/records.save", fmt.Sprintf(`{"baseId":%q,"title":"Book venue","kind":"task","status":"backlog","priority":"normal","assignees":["dawn"]}`, project["projectId"]), "", 200)
 	a.call("/guild/invite", `{"email":"b@example.test"}`, "", 200)
 	b := memberFixture(t, s, "b", s.c.Mail.(*messageSink).invites[0])
 	claim := func(status int) map[string]any {

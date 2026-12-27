@@ -67,7 +67,7 @@ func TestAgentLaunchOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := Worker{Mode: "byos", State: t.TempDir(), URL: "https://example.test", Token: "pairing", Executable: exe, Execution: Execution{Root: t.TempDir(), Mode: "auto_review"}}
+	w := Worker{Mode: "byos", State: canonicalTempDir(t), URL: "https://example.test", Token: "pairing", Executable: exe, Execution: Execution{Root: canonicalTempDir(t), Mode: "auto_review"}}
 	if err = os.Mkdir(filepath.Join(w.State, "work"), 0700); err != nil {
 		t.Fatal(err)
 	}

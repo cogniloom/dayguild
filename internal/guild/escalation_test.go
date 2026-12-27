@@ -15,8 +15,7 @@ func TestLiveHandoffEscalation(t *testing.T) {
 			s := fixtureGateway(t, t.TempDir())
 			defer s.Close()
 			a := memberFixture(t, s, "a", "")
-			token := a.link()
-			a.call("/guild/config", `{"background":true}`, "", 200)
+			token := a.link(true)
 			claim := func(code int) map[string]any {
 				return a.call("/guild/worker/claim", `{"mode":"byos"}`, token, code)
 			}

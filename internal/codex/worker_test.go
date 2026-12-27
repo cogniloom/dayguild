@@ -375,7 +375,7 @@ func TestSubscriptionPipeline(t *testing.T) {
 }
 
 func TestScopedProposals(t *testing.T) {
-	w := Worker{State: t.TempDir(), Project: Project{ID: "base1", Path: t.TempDir(), Files: "plan.md,plan.md"}}
+	w := Worker{State: canonicalTempDir(t), Project: Project{ID: "base1", Path: canonicalTempDir(t), Files: "plan.md,plan.md"}}
 	path := filepath.Join(w.Project.Path, "plan.md")
 	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
 		t.Fatal(err)

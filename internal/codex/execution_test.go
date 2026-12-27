@@ -6,8 +6,18 @@ import (
 	"testing"
 )
 
+// Use actual directories even when the OS temporary root is a symlink.
+func canonicalTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestExecutionGrants(t *testing.T) {
-	state, root, mapped := t.TempDir(), t.TempDir(), t.TempDir()
+	state, root, mapped := canonicalTempDir(t), canonicalTempDir(t), canonicalTempDir(t)
 	w := Worker{Mode: "byos", State: state, Execution: Execution{Mode: "auto_review", Parallel: 2, Autonomy: true, Root: root, Projects: map[string]string{"known": mapped}}}
 	j := Job{Kind: "task", ProjectID: "known", ExecutionAllowed: true}
 	if got, e := w.workspace(j); e != nil || got != mapped || !w.autonomous() || w.parallelism() != 2 {

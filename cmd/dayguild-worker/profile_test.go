@@ -8,7 +8,11 @@ import (
 )
 
 func TestDefaultProfileAndLocalChoice(t *testing.T) {
-	w := codex.Worker{State: filepath.Join(t.TempDir(), "state")}
+	pair := filepath.Join(t.TempDir(), "pair-1")
+	if err := privateDirectory(pair); err != nil {
+		t.Fatal(err)
+	}
+	w := codex.Worker{State: filepath.Join(pair, "state")}
 	for _, tc := range []struct {
 		args []string
 		want bool

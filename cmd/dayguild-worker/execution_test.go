@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -9,14 +8,17 @@ import (
 )
 
 func TestLocalExecutionConfig(t *testing.T) {
-	home := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	for _, k := range []string{"ID", "PATH", "FILES"} {
 		t.Setenv("DAYGUILD_PROJECT_"+k, "")
 	}
 	pair := filepath.Join(home, "profiles", "pair-123")
-	if err := os.MkdirAll(pair, 0700); err != nil {
+	if err := privateDirectory(pair); err != nil {
 		t.Fatal(err)
 	}
 	w := codex.Worker{Mode: "byos", State: filepath.Join(pair, "state")}
@@ -38,7 +40,10 @@ func TestLocalExecutionConfig(t *testing.T) {
 	if err := configureExecution(&w, []string{"bind", "project-1", pair}); err == nil {
 		t.Fatal("mapped pairing data")
 	}
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := configureExecution(&w, []string{"bind", "project-1", dir}); err != nil {
 		t.Fatal(err)
 	}

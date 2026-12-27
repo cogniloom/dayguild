@@ -17,7 +17,7 @@ func TestGatewayDawnHiring(t *testing.T) {
 			s := fixtureGateway(t, data)
 			defer func() { s.Close() }()
 			owner := memberFixture(t, s, "a", "")
-			token := owner.link()
+			token := owner.link(true)
 			owner.call("/guild/invite", `{"email":"b@example.test"}`, "", 200)
 			guest := memberFixture(t, s, "b", s.c.Mail.(*messageSink).invites[0])
 			me := func() map[string]any { return owner.call("/guild/me", "", "", 200) }
@@ -38,9 +38,8 @@ func TestGatewayDawnHiring(t *testing.T) {
 			}
 			owner.call("/guild/hiring", `{"enabled":false,"version":0}`, "", 409)
 
-			owner.call("/guild/config", `{"background":true}`, "", 200)
-			project := owner.call("/api/v1/commands/bases.create", `{"kind":"project","name":"Festival","prefix":"FST"}`, "", 200)
-			saved := owner.call("/api/v1/commands/records.save", fmt.Sprintf(`{"baseId":%q,"title":"Check keyboard navigation","kind":"task","status":"backlog","priority":"normal","assignees":["dawn"]}`, project["id"]), "", 200)
+			project := owner.call("/guild/chat", `{"text":"Create a project called Festival"}`, "", 200)
+			saved := owner.call("/api/v1/commands/records.save", fmt.Sprintf(`{"baseId":%q,"title":"Check keyboard navigation","kind":"task","status":"backlog","priority":"normal","assignees":["dawn"]}`, project["projectId"]), "", 200)
 			record := func() map[string]any {
 				return owner.call("/api/v1/commands/records.get", fmt.Sprintf(`{"id":%q}`, saved["id"]), "", 200)["record"].(map[string]any)
 			}

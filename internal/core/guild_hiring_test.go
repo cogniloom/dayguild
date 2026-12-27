@@ -273,6 +273,22 @@ func TestGuildHiringWaitsForBackground(t *testing.T) {
 	}
 }
 
+func TestGuildHiringPausedProject(t *testing.T) {
+	s, r := hiringFixture(t, true)
+	x := pendingHire(t, s)
+	setGuildPause(t, s, r.BaseID, true)
+	if _, err := s.GuildHire(admin, x); err == nil {
+		t.Fatal("accepted a hire on a paused project")
+	}
+	if cards, _ := visibleDecisions(t, s, admin); len(cards) != 0 {
+		t.Fatal("showed a proposal for a paused project")
+	}
+	setGuildPause(t, s, r.BaseID, false)
+	if _, err := s.GuildHire(admin, x); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestGuildHiringOnePendingRequestPerRole(t *testing.T) {
 	s, r := hiringFixture(t, true)
 	x := pendingHire(t, s)
@@ -292,21 +308,5 @@ func TestGuildHiringOnePendingRequestPerRole(t *testing.T) {
 	}
 	if n, e := s.NextNotice(); e != nil || n != nil {
 		t.Fatalf("notice after decline %v %v", n, e)
-	}
-}
-
-func TestGuildHiringPausedProject(t *testing.T) {
-	s, r := hiringFixture(t, true)
-	x := pendingHire(t, s)
-	setGuildPause(t, s, r.BaseID, true)
-	if _, err := s.GuildHire(admin, x); err == nil {
-		t.Fatal("accepted a hire on a paused project")
-	}
-	if cards, _ := visibleDecisions(t, s, admin); len(cards) != 0 {
-		t.Fatal("showed a proposal for a paused project")
-	}
-	setGuildPause(t, s, r.BaseID, false)
-	if _, err := s.GuildHire(admin, x); err != nil {
-		t.Fatal(err)
 	}
 }
