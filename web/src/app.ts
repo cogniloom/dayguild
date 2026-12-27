@@ -135,7 +135,7 @@ function drawSidebar(): void {
             <div class="nav-children">${links.map(link => nav(...link)).join('')}</div>
         </details>`;
     };
-    const agents: Link[] = guild ? [['Codex', 'codex', 'bolt'], ['Agent profiles', 'specialists', 'robot']] : [];
+    const agents: Link[] = guild ? [['Codex', 'codex', 'bolt'], ['Connected hosts', 'hosts', 'monitor'], ['Agent profiles', 'specialists', 'robot']] : [];
     agents.push([guild ? 'Manual agents' : 'Agents', 'agents', 'users'], [guild ? 'Manual runs' : 'Agent runs', 'agent-runs', 'play']);
     const access: Link[] = [];
     if (!guild && boot.access?.identityManagement) access.push(['People & onboarding', 'people', 'users']);

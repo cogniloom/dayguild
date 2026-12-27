@@ -37,7 +37,7 @@ type entry struct {
 }
 
 func (s *server) discover(ctx context.Context) (*Features, error) {
-	f := &Features{Version: "Connect 2", Skills: []string{}, Plugins: []string{}, Apps: []string{}, MCP: []string{}, Profiles: []string{}, Providers: []string{}, Features: []string{}, Warnings: []string{}}
+	f := &Features{Version: "Connect " + ConnectVersion(), Skills: []string{}, Plugins: []string{}, Apps: []string{}, MCP: []string{}, Profiles: []string{}, Providers: []string{}, Features: []string{}, Warnings: []string{}}
 	if s.version != "" {
 		f.Version += " · Codex " + s.version
 	}

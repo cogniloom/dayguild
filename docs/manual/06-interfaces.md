@@ -65,6 +65,7 @@ Read `GET /api/auth/me` to initialize the client. A Guild write requires a valid
 | Route | Request or result |
 | --- | --- |
 | `GET /guild/me` | Active tenant, membership, setup, assistant status, personal jobs, notifications and profiles |
+| `GET /guild/hosts` | Personal installations and available releases for the member or, for the owner, the whole Guild |
 | `POST /guild/config` | `model`, `effort`, `background` and `autoClose` for this member |
 | `POST /guild/profile` | `resourceId`, `instructions`, `model` and `effort` for the selected agent |
 | `POST /guild/control` | `action` is login, status, disconnect, unpair or discover |

@@ -1,10 +1,13 @@
 """Build Dayguild Connect with pinned Codex npm archives."""
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-import argparse, gzip, urllib.request, base64, hashlib, os, plistlib, shutil, subprocess, tarfile, tempfile, zipfile
+import argparse, gzip, urllib.request, base64, hashlib, os, plistlib, re, shutil, subprocess, tarfile, tempfile, zipfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+CONNECT_VERSION = (ROOT / "internal/codex/connect.version").read_text().strip()
+if not re.fullmatch(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}", CONNECT_VERSION):
+    raise ValueError("Invalid Connect version")
 VERSION = "0.179.0"
 PINS = {
     "windows-amd64": ("win32-x64", "x86_64-pc-windows-msvc", "+5PWoSzczP4pq5IiBTSSyQme0kbpYBRYqKbpZ8lxkH3InEa93WlHhYEAJ/yWem1zE2/YboHeF4hgoSC8Aj+mdg=="),
@@ -94,7 +97,7 @@ def build(target):
         elif mac:
             shutil.copyfile(ROOT/"branding/Dayguild.icns",docs/"Dayguild.icns")
             with (app/"Contents/Info.plist").open("wb") as out:
-                plistlib.dump(dict(CFBundleName="Dayguild Connect",CFBundleIconFile="Dayguild.icns",CFBundleDisplayName="Dayguild Connect",CFBundleIdentifier="com.teraniq.dayguild.connect",CFBundleExecutable="dayguild-worker",CFBundleVersion="2",CFBundleShortVersionString="2.0",CFBundlePackageType="APPL",LSUIElement=True,LSMinimumSystemVersion="13.0"),out)
+                plistlib.dump(dict(CFBundleName="Dayguild Connect",CFBundleIconFile="Dayguild.icns",CFBundleDisplayName="Dayguild Connect",CFBundleIdentifier="com.teraniq.dayguild.connect",CFBundleExecutable="dayguild-worker",CFBundleVersion=CONNECT_VERSION,CFBundleShortVersionString=CONNECT_VERSION,CFBundlePackageType="APPL",LSUIElement=True,LSMinimumSystemVersion="13.0"),out)
             runner='"./Dayguild Connect.app/Contents/MacOS/dayguild-worker"'
         else:
             runner='"./dayguild-worker"'
@@ -145,6 +148,7 @@ def build(target):
         checksum = digest(output).hex()
         output.replace(dest/name)
         (dest/(name+".sha256")).write_text(checksum+"  "+name+"\n")
+        (dest/(name+".version")).write_text(CONNECT_VERSION+" "+checksum+"\n")
         print(name,checksum,flush=True)
 
 if __name__=="__main__":

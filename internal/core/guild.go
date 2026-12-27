@@ -93,6 +93,7 @@ func (s *Service) SetGuildMemory(p Principal, note *GuildMemory) error {
 }
 
 type GuildPrivate struct {
+	Hosts []connectHost `json:",omitempty"`
 	// Independent of runner heartbeats and reconnects. A settings change
 	// invalidates proposals from every prior generation, even after re-enabling.
 	HiringEnabled bool  `json:",omitempty"`

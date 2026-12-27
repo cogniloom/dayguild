@@ -5,6 +5,8 @@ dayguild \- pair and run a personal Dayguild Connect worker
 .B dayguild
 .RI [ \-\-headless ]
 .br
+.B dayguild version
+.br
 .B dayguild connect
 .RI [ https://origin ]
 .RI [ \-\-headless ]
@@ -32,6 +34,10 @@ The computer must be awake.
 With no arguments it resumes the current pairing or initiates a link.
 Enable background assignments separately under Codex in Dayguild.
 .SH COMMANDS
+.TP
+.B version
+Show the executable version, platform and current installation ID when available.
+Compare the ID with Connected hosts to identify the running service.
 .TP
 .B connect
 Request a fresh pairing. Check your account and compare the eight digits

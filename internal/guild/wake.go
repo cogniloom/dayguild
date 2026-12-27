@@ -2,6 +2,7 @@ package guild
 
 import (
 	"net/http"
+	"regexp"
 	"strconv"
 	"sync"
 	"time"
@@ -39,6 +40,23 @@ func (h *wakeHub) signal(key string) {
 	}
 }
 
+var installationID = regexp.MustCompile(`^[a-f0-9]{32}$`)
+var connectPlatform = regexp.MustCompile(`^[a-z0-9]{1,12}-[a-z0-9]{1,12}$`)
+
+func claimInstallation(h http.Header) core.GuildInstallation {
+	var report core.GuildInstallation
+	if ids := h.Values("X-Dayguild-Installation"); len(ids) == 1 && installationID.MatchString(ids[0]) {
+		report.ID = ids[0]
+		if versions := h.Values("X-Dayguild-Connect-Version"); len(versions) == 1 && validConnectVersion(versions[0]) {
+			report.Version = versions[0]
+		}
+		if platforms := h.Values("X-Dayguild-Platform"); len(platforms) == 1 && connectPlatform.MatchString(platforms[0]) {
+			report.Platform = platforms[0]
+		}
+	}
+	return report
+}
+
 func workerMCPOptions(r *http.Request) core.GuildClaimOptions {
 	supported := func(name string) bool {
 		return len(r.Header.Values(name)) == 1 && r.Header.Get(name) == "1"
@@ -48,6 +66,9 @@ func workerMCPOptions(r *http.Request) core.GuildClaimOptions {
 
 func (s *Server) waitForWork(w http.ResponseWriter, r *http.Request, guild, id, token, mode string) {
 	options := workerMCPOptions(r)
+	if mode == "byos" {
+		options.Installation = claimInstallation(r.Header)
+	}
 	if mode == "byos" && len(r.Header.Values("X-Dayguild-Parallelism")) == 1 {
 		value := r.Header.Get("X-Dayguild-Parallelism")
 		if n, err := strconv.Atoi(value); err == nil && n >= 1 && n <= codex.MaxParallelism && value == strconv.Itoa(n) {
@@ -74,7 +95,14 @@ func (s *Server) waitForWork(w http.ResponseWriter, r *http.Request, guild, id, 
 		var unsubscribe func()
 		wake, unsubscribe = s.wake.listen(guild + "/" + id)
 		if wake == nil {
+			if options.Installation.ID != "" {
+				err = i.svc.ObserveGuildHost(id, token, options.Installation)
+			}
 			release()
+			if err != nil {
+				fail(w, err)
+				return
+			}
 			fail(w, busy())
 			return
 		}

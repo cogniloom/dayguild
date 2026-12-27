@@ -15,6 +15,7 @@ Use these commands with an installation from Bash or PowerShell. A manual instal
 
 ```text
 dayguild
+dayguild version
 dayguild connect [https://origin] [--headless]
 dayguild pair https://origin
 dayguild resume [pair-ID]
@@ -28,6 +29,7 @@ dayguild studio
 | Form | Effect |
 | --- | --- |
 | No arguments | Loads the current profile. Without one it starts a browser pairing. An explicit environment mode changes this behavior. |
+| `version` | Shows the local Connect version, system and current installation ID when available. |
 | `connect` | Creates a fresh link. The public default origin is `https://app.dayguild.com`. Use a bare trusted HTTPS origin without a path, query or fragment. |
 | `--headless` | Prints a link for use in another browser. Can also be used with the automatic launcher. |
 | `pair` | Advanced interactive enrollment using a token created in Codex settings. Check the host, type `yes`, then enter the token at the hidden prompt. |
@@ -226,12 +228,16 @@ Proposed whole-file replacements land in `pair-…/state/proposal-….json`. The
 
 **Change window** · Record the working launcher path, login setting and the current assignment preference. Preserve the previous verified bundle. Make sure a person can review any interrupted work.
 
+### Identify the running copy
+
+Open **Agents & Codex → Connected hosts**. The owner sees all personal installations in the Guild. Other members see their own. Match the ID with `dayguild version`. Offline hosts retain their last reported version. **Update** opens the matching download and local installation steps. **Get Connect** lets you choose a system if an older worker cannot identify itself.
+
 ### Upgrade in place
 
 1. Under **Codex → My Codex defaults** pause automatic assignments and save. Check **Dawn → Activity & assignments**. Let active work finish.
 2. Run `dayguild autostart disable` using the existing launcher. Quit Studio and stop any legacy terminal worker.
 3. Download a fresh installer. Check its source. Run the platform installation steps as the original OS user. For manual installs, extract the complete new bundle in a separate directory.
-4. Confirm the selected path. Run `dayguild resume`. Verify **Online** and **Authorized** under Codex and request a small test response.
+4. Confirm the selected path. Run `dayguild resume`. Refresh **Connected hosts** and confirm the same installation reports the new version. Verify **Online** and **Authorized** under Codex and request a small test response.
 5. Run `dayguild tools status` before restoring the assignment preference. Verify the service after signing back in before retiring the previous version.
 
 ### What changes

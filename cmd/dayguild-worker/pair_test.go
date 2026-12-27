@@ -2,11 +2,64 @@ package main
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/cogniloom/dayguild/internal/codex"
 )
+
+func TestVersionDoesNotStartServiceOrPair(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("LocalAppData", home)
+	t.Setenv("PATH", home)
+	t.Setenv("DAYGUILD_MODE", "")
+	root, err := profileRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := "Dayguild Connect " + codex.ConnectVersion() + " (" + codex.ConnectPlatform + ")\n"
+	check := func(arg, want string) {
+		t.Helper()
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		stdout := os.Stdout
+		os.Stdout = writer
+		err = run(context.Background(), []string{arg})
+		os.Stdout = stdout
+		writer.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := io.ReadAll(reader); err != nil || string(got) != want {
+			t.Fatalf("unexpected %s output", arg)
+		}
+	}
+	check("--version", version)
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatal("created a profile for --version")
+	}
+	id, err := store(root, "https://example.test", "worker.secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, id, "state")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	installation := strings.Repeat("b", 32)
+	if err := os.WriteFile(filepath.Join(dir, ".dayguild-installation"), []byte(installation), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("version", version+"Installation "+installation+"\n")
+}
 
 func TestProfiles(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "dayguild")

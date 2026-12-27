@@ -28,6 +28,7 @@ type Worker struct {
 	Execution                                Execution
 	Project                                  Project
 	URL, Token, Mode, Key, State, Executable string
+	installationID                           string
 	client                                   *http.Client
 }
 
@@ -57,6 +58,13 @@ func (w *Worker) prepare() (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	if w.Mode == "byos" {
+		w.installationID, err = ensureInstallationID(w.State)
+		if err != nil {
+			lock.Close()
+			return nil, err
+		}
+	}
 	w.client = &http.Client{Timeout: 40 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return lock, nil
 }
@@ -83,6 +91,11 @@ func (w *Worker) post(ctx context.Context, path string, v any, j *Job) error {
 	}
 	if path == "claim" {
 		req.Header.Set("Prefer", "wait=25")
+		if w.Mode == "byos" && w.installationID != "" {
+			req.Header.Set("X-Dayguild-Installation", w.installationID)
+			req.Header.Set("X-Dayguild-Connect-Version", ConnectVersion())
+			req.Header.Set("X-Dayguild-Platform", ConnectPlatform)
+		}
 		if w.Mode == "byos" && w.Execution.Mode == "auto_review" {
 			// Older gateways reject unknown JSON fields. They can safely
 			// ignore these headers and continue issuing one lease at a time.

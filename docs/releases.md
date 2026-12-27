@@ -14,4 +14,6 @@ docker load -i dist/dayguild-server.tar.gz
 
 The output includes the server image, the static site, four Connect archives, PowerShell and Bash installers, and checksums. Site deployment serves the archives and their adjacent checksum files at `/downloads/files/`. The Connect packaging script checks the pinned upstream Codex archives before extracting executables. Set `CODEX_CACHE` to an existing archive cache to reuse downloads.
 
+Set the Connect version in `internal/codex/connect.version` for each release. Put each archive and its adjacent `.sha256` and `.version` files in the gateway downloads directory. The version file binds the release to the archive digest. Replace files atomically, publishing the version file last. **Connected hosts** only offers an update when the metadata matches the actual package. Check one installation after resuming its service before rolling out the other hosts.
+
 The Windows and macOS packages are unsigned previews. Keep platform protections enabled. [Native mobile builds](../mobile/README.md) require separate signing, association and notification configuration. Production rollout is a separate operation with staging checks.

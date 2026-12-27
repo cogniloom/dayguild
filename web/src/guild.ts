@@ -1,3 +1,4 @@
+import { mountHosts } from './guild-hosts.js';
 import {activityPanel,mountWorkActivity,updateWorkStatus} from './work-activity.js';
 import { mountDecisionInbox, decisionCount, updateDecisionBadges, rememberRecords, forgetDecision } from './decision-inbox.js';
 import { mountDecisions, pendingDecisions } from './decisions.js';
@@ -66,6 +67,7 @@ export const guildPages = {
     account:{name:'Account security',icon:'lock',description:'Manage how you sign in to Dayguild.'},
     guild:{name:'Your guild',icon:'users',description:'Members, invitations, account security and optional memory.'},
     codex:{name:'Codex',icon:'bolt',description:'Connect a runner and choose how assignments start.'},
+    hosts:{name:'Connected hosts',icon:'monitor',description:'Check Dayguild Connect 2 versions and get updates for each installation.'},
     specialists:{name:'Agent profiles',icon:'robot',description:'Set instructions and model preferences for each teammate.'},
     notifications:{name:'Notifications',icon:'bell',description:'Updates and delivery preferences.'}
 };
@@ -367,7 +369,7 @@ function members(g:Guild) {
         <p>${g.limits.unlimited?'No public beta plan limits':`Guild limits · ${esc(g.limits.portfolios)} portfolios · ${esc(g.limits.projects)} projects · ${esc(g.limits.guests)} guests`}</p>
         ${g.owner?`<form data-op="rename">${field('Guild name',`<input name="name" required value="${esc(g.name)}">`)}${submit('Rename guild')}</form>`:''}
         </article>
-        <article class="g-card"><h2>Members</h2>
+        <article class="g-card"><div class="g-line"><h2>Members</h2>${link('Connected hosts','#hosts')}</div>
         ${g.members.map(m=>`<div class="g-line"><strong>${esc(m.name)}</strong> ${esc(m.email)}<small>${esc(m.role)}</small>
         ${g.owner&&m.id!==g.userId&&m.role!=='owner'?action('Remove','remove',m.id):''}</div>`).join('')}
         ${g.owner?`<form data-op="invite">${field('Guest email','<input required type="email" name="email">')}${submit('Send invitation')}</form>`:''}
@@ -440,7 +442,7 @@ function codex(g:Guild,ctx:UIContext) {
     const signingIn = g.jobs.some(j=>j.kind==='login'&&['queued','running'].includes(j.state));
     return `<div class="g-stack">
         <article class="g-card"><div class="g-line"><h2>Connect Codex</h2>
-        <span class="g-tag">${a.paired?(a.online?'Online':'Offline'):'Unpaired'}</span></div>
+        <span class="g-tag">${a.paired?(a.online?'Online':'Offline'):'Unpaired'}</span>${link('Connected hosts','#hosts')}</div>
         ${a.paired?`<p>${esc(a.mode.toUpperCase())} · ${a.connected?'Authorized':'Awaiting authorization'}</p>
             ${deviceStatus(g)}
             <div class="g-line">${!a.connected&&!a.device&&!signingIn&&a.mode==='byos'?action('Sign in with ChatGPT','login'):''}
@@ -622,6 +624,11 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
     const current = await readGuild(signal);
     if (!current || signal.aborted) return;
     guild = current;
+    if(page==='hosts'){
+        updateBadge(current);
+        mountHosts(root,current,signal);
+        return;
+    }
     let review = page==='codex'&&connectPending()?await connectReview(current,ctx.boot.user.email,signal):'';
     const stage=page==='guild'?stagedNote(current):undefined;
     const note=await stage?.result;

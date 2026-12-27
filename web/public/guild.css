@@ -568,3 +568,75 @@
 @media(max-width:350px) {
   .chat-head [data-live-dawn] {display:none}
 }
+
+/* Connected hosts use one row per installation, including offline profiles. */
+.workspace-content.page-content:has(>.host-list) {padding-top:4px}
+.host-list {max-width:1180px;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow-wrap:anywhere;container-type:inline-size}
+.host-list header,.host-list footer,.host-tools {display:flex;align-items:center;gap:12px;padding:20px 24px}
+.host-list header,.host-list footer {justify-content:space-between}
+.host-list h2 {font-size:18px;letter-spacing:-.03em}
+.host-list header p {margin-top:5px;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.host-list [role=alert] {margin:0 24px 12px;color:var(--danger)}
+.host-list [hidden] {display:none}
+.host-list .btn {text-decoration:none}
+.host-tools {padding-top:0}
+.host-tools .search-box {width:auto;flex:1}
+.host-tools .search-box input,.host-tools select {font-size:13px;min-height:38px;border-color:var(--line-strong)}
+.host-tools .search-box .icon {top:11px}
+.host-tools select {width:auto}
+.host-list table {width:100%;border-collapse:collapse;table-layout:fixed;text-align:left;line-height:1.45}
+.host-list th,.host-list td {text-align:left;padding:17px 10px;border-block-start:1px solid var(--line);font-size:14px;font-weight:450}
+.host-list th:first-child {width:26%;padding-left:24px}
+.host-list th:last-child,.host-list td:last-child {width:145px;text-align:right;padding-right:24px}
+.host-list thead th {font-size:12px;padding-block:10px;font-weight:580;color:var(--muted);background:var(--subtle)}
+.host-list tbody tr:hover {background:color-mix(in srgb,var(--subtle) 35%,transparent)}
+.host-list table strong {font-weight:600}
+.host-list small {display:block;color:var(--muted);font-size:12px;margin-top:3px}
+.host-device {display:flex;gap:12px;align-items:center}
+.host-device small {font-family:ui-monospace,monospace;letter-spacing:.015em}
+.host-icon {display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:9px;color:var(--muted);background:var(--subtle)}
+.host-presence strong {display:flex;align-items:center;gap:7px;color:var(--muted)}
+.host-presence strong::before {content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.host-presence strong.online,.host-version .current {color:var(--success)}
+.host-version .available {color:var(--orange-ink);font-weight:600}
+.host-version strong {font-variant-numeric:tabular-nums}
+.host-action .btn {min-height:34px;min-width:88px}
+.host-list footer {border-top:1px solid var(--line);font-size:12px;color:var(--muted);line-height:1.65}
+.host-list footer a {display:inline-flex;align-items:center;gap:5px;flex:none;font-weight:600;text-decoration:none}
+.host-list footer a:hover {text-decoration:underline}
+.host-list footer .icon {width:15px}
+.host-list .empty-state {border-top:1px solid var(--line)}
+.host-details {display:grid;gap:14px;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+.host-details ol {padding-left:20px;margin:0}
+.host-details li+li {margin-top:8px}
+.host-downloads {display:grid;gap:8px}
+.host-downloads a {text-decoration:none;min-height:42px;white-space:normal}
+@container (max-width:850px) {
+  .host-list th:first-child {width:24%;padding-left:16px}
+  .host-list th:last-child,.host-list td:last-child {width:118px;padding-right:16px}
+  .host-icon {display:none}
+  .host-list td,.host-list th {font-size:13px;padding:14px 6px}
+}
+@container (max-width:660px) {
+  .host-list header,.host-list footer,.host-tools {padding:16px}
+  .host-list header {align-items:start}
+  .host-list header p {font-size:12px;line-height:1.55}
+  .host-list footer,.host-tools {flex-wrap:wrap}
+  .host-tools {padding-top:0;gap:8px}
+  .host-tools .search-box {flex:1 0 min(100%,260px)}
+  .host-tools .search-box input,.host-tools select {min-height:42px;font-size:16px}
+  .host-tools .search-box input::placeholder {font-size:13px}
+  .host-tools select {flex:auto}
+  .host-tools .search-box .icon {top:13px}
+  .host-list table,.host-list tbody {display:block}
+  .host-list thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .host-list tbody tr {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);align-items:center;gap:6px 12px;border-top:1px solid var(--line);padding:16px}
+  .host-list tbody :is(th,td,th:first-child,td:last-child) {width:auto;border:none;padding:0}
+  .host-icon {display:grid;width:30px;height:30px}
+  .host-device {gap:8px}
+  .host-member {grid-area:2/1/3/-1;color:var(--muted)}
+  .host-presence {grid-area:1/2;text-align:right!important}
+  .host-presence strong {justify-content:end}
+  .host-action,.host-version {margin-top:6px}
+  .host-list .btn {min-height:42px}
+}

@@ -56,6 +56,8 @@ type limit struct {
 	used int
 }
 type Server struct {
+	connectCache connectReleaseCache
+
 	insights *insights
 	wake     wakeHub
 	waits    chan struct{}
@@ -154,6 +156,7 @@ func New(c Config) (*Server, error) {
 		return nil, e
 	}
 	s.static = static.Handler()
+	s.connectReleases(s.availableDownloads())
 	if path := os.Getenv("DAYGUILD_INSIGHTS_SOCKET"); path != "" {
 		if e := s.startInsights(path); e != nil {
 			s.Close()
@@ -655,8 +658,31 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		if version := r.URL.Query().Get("version"); version != "" {
+			file, info := s.openConnectRelease(platform, version)
+			if file == nil {
+				fail(w, &core.Problem{Status: http.StatusConflict, Message: "This release changed. Refresh Connected hosts and try again."})
+				return
+			}
+			defer file.Close()
+			w.Header().Set("Content-Disposition", "attachment; filename="+downloads[platform])
+			http.ServeContent(w, r, platform, info.ModTime(), file)
+			return
+		}
 		w.Header().Set("Content-Disposition", "attachment; filename="+downloads[platform])
 		http.ServeFile(w, r, filepath.Join(s.c.Downloads, platform))
+		return
+	}
+	if path == "/guild/hosts" && r.Method == "GET" {
+		hosts, err := i.svc.GuildHosts(p)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		output(w, 200, map[string]any{
+			"guildId": p.TenantID, "userId": p.ID, "hosts": hosts,
+			"releases": s.connectReleases(s.availableDownloads()),
+		})
 		return
 	}
 	if path == "/guild/task-metrics" && r.Method == "GET" {

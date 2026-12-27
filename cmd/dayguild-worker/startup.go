@@ -16,6 +16,30 @@ import (
 // The service manager calls only background. Revocation and missing profiles
 // exit successfully so crash recovery cannot initiate a new browser session.
 func run(ctx context.Context, args []string) error {
+	if len(args) == 1 && (args[0] == "version" || args[0] == "--version") {
+		fmt.Printf("Dayguild Connect %s (%s)\n", codex.ConnectVersion(), codex.ConnectPlatform)
+		state := ""
+		switch os.Getenv("DAYGUILD_MODE") {
+		case "byos":
+			state = os.Getenv("DAYGUILD_STATE")
+		case "":
+			if root, err := profileRoot(); err == nil {
+				if w, err := load(root, ""); err == nil {
+					state = w.State
+				}
+			}
+		}
+		if filepath.IsAbs(state) {
+			id, err := codex.InstallationID(state)
+			if err != nil {
+				return err
+			}
+			if id != "" {
+				fmt.Println("Installation", id)
+			}
+		}
+		return nil
+	}
 	if len(args) == 1 && args[0] == "studio" {
 		root, err := profileRoot()
 		if err != nil {

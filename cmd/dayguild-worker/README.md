@@ -14,6 +14,8 @@ Local command execution requires its own permission. With execution enabled, cha
 
 ## Connect 2 and local Studio
 
+Run `dayguild version` (or `./dayguild-worker version` from the extracted Linux folder) to check that executable's Connect version and platform. When a personal profile has started on a compatible build, the command also prints its installation ID. You can compare the ID with the host list while the service is running. The service reports these three fields to the Guild during work polling. The ID is random and stays in the profile across upgrades. The Guild shows the version last reported by the running service, which may differ from a newly installed executable until you run `dayguild resume` when idle.
+
 Connect can stream projected progress and receive guidance and non-secret questions while it runs. Current personal runners manage Dawn conversations and goals. The [Studio guide](../../internal/studio/README.md) describes the separate interactive terminal included in the download. Studio uses its own profile and never accepts assignments over the network.
 
 Run the core integration fixtures with `DAYGUILD_TEST_NATIVE=1 go test -race -count=1 -run TestNative ./internal/codex`. Put the extracted bundle directory on PATH so the code mode host sits beside the pinned executable. The test requires an available loopback socket. It gives the actual App Server a temporary private profile, supplies local model responses and verifies a native user question, answer, resume, goal, rename, archive, restore, fork and compaction across separate processes. Keep the offline-only sign-in tests separate.
@@ -70,7 +72,9 @@ The first command downloads missing pinned `@openai/codex` archives from npm. Om
 | macOS Apple silicon | `codex-0.179.0-darwin-arm64.tgz` | `darwin-arm64.zip` |
 | Linux x86-64 | `codex-0.179.0-linux-x64.tgz` | `linux-amd64.tar.gz` |
 
-Run `python3 cmd/dayguild-worker/package.py INPUT_DIRECTORY OUTPUT_DIRECTORY` for all targets. Append target IDs such as `windows-amd64 windows-arm64` to build a subset. Set `DAYGUILD_RELEASE_ORIGIN` to the intended deployment before building. The script verifies pinned SHA-512 digests, packages the native CLI, code mode host and required Windows helpers, embeds SHA-256 pins for the CLI and host in the launcher, and generates checksums. Distribute only the output archives and checksums. The Mac app must be signed with a Developer ID and notarized on a Mac before public distribution. Recompute the final archive checksum after signing. The CLI and code mode host must each match the launcher's pin. If signing either executable, update its pin during the build before signing the outer app.
+Run `python3 cmd/dayguild-worker/package.py INPUT_DIRECTORY OUTPUT_DIRECTORY` for all targets. Append target IDs such as `windows-amd64 windows-arm64` to build a subset. Set `DAYGUILD_RELEASE_ORIGIN` to the intended deployment before building. The script verifies pinned SHA-512 digests, packages the native CLI, code mode host and required Windows helpers, embeds SHA-256 pins for the CLI and host in the launcher, and generates checksums.
+
+Bump `internal/codex/connect.version` for each Connect release independently of the bundled Codex CLI. Publish each archive with its `.sha256` and `.version` files in the server's downloads directory. The version file contains the Connect release number and the archive SHA-256 separated by one space. The Mac app must be signed with a Developer ID and notarized on a Mac before public distribution. Recompute the final archive checksum in both files after signing. The CLI and code mode host must each match the launcher's pin. If signing either executable, update its pin during the build before signing the outer app.
 
 Run `go test -race ./cmd/dayguild-worker` for offline link, retry, expiry, authorization failure, startup file and profile tests. Browser display is substituted during tests.
 

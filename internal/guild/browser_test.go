@@ -3,6 +3,8 @@ package guild
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +24,8 @@ import (
 func TestBrowserConnect(t *testing.T) {
 	runBrowserFixture(t, "connect")
 }
+
+func TestBrowserHosts(t *testing.T) { runBrowserFixture(t, "hosts") }
 
 func TestBrowserSite(t *testing.T) { runBrowserFixture(t, "site") }
 
@@ -71,6 +75,11 @@ func runBrowserFixture(t *testing.T, flow string) {
 				if e := os.WriteFile(filepath.Join(home, name), []byte("test fixture"), 0600); e != nil {
 					t.Fatal(e)
 				}
+				if flow == "hosts" {
+					sum := fmt.Sprintf("%x", sha256.Sum256([]byte("test fixture")))
+					releaseFile(t, filepath.Join(home, name+".version"), "2.1.0 "+sum+"\n")
+					releaseFile(t, filepath.Join(home, name+".sha256"), sum+"  "+name+"\n")
+				}
 			}
 			listener := httptest.NewUnstartedServer(nil)
 			origin := "http://" + listener.Listener.Addr().String()
@@ -83,6 +92,15 @@ func runBrowserFixture(t *testing.T, flow string) {
 				t.Fatal(e)
 			}
 			defer server.Close()
+			if flow == "hosts" {
+				owner := memberFixture(t, server, "x", "")
+				owner.call("/guild/invite", `{"email":"b@example.test"}`, "", 200)
+				guest := memberFixture(t, server, "b", server.c.Mail.(*messageSink).invites[0])
+				guest.reportHost(guest.link(), "de99ceb78d612735cc4c94fd634cce12", "darwin-arm64", "2.1.0", false, 204)
+				owner.call("/guild/invite", `{"email":"y@example.test"}`, "", 200)
+				waiting := memberFixture(t, server, "y", server.c.Mail.(*messageSink).invites[1])
+				waiting.call("/guild/pair", `{"mode":"byos"}`, "", 200)
+			}
 			// Only the test handler substitutes a synthetic verified identity. All
 			// sessions, CSRF checks, link codes and worker claims use the real service.
 			listener.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -223,6 +241,57 @@ const mobile=viewport==='mobile'
    await post('worker/event',{id:login.id,lease:login.lease,type:'status',connected:true},token)
    const finish=({id,lease},outcome,text)=>post('worker/event',{id,lease,type:'result',outcome,text},token)
    return {token,state,claim,finish}
+ }
+ const connectedHosts=async()=>{
+   const {token}=await connectStudio()
+   const report=async(id,platform,version)=>{
+     const response=await api.post('/guild/worker/claim',{data:{mode:'byos'},headers:{
+       Authorization:'Bearer '+token,'X-Dayguild-Installation':id,'X-Dayguild-Platform':platform,'X-Dayguild-Connect-Version':version
+     }})
+     assert.equal(response.status(),204)
+   }
+   const linux='39da7cf0ed6849a7a4fdc29a45a028a7'
+   await report(linux,'linux-amd64','2.0.4')
+   await report('a742e885bb1e479cb46cf81bb88d9389','windows-amd64','2.1.0')
+   await page.goto(base+'/#codex')
+   await page.getByRole('link',{name:'Connected hosts'}).click()
+   const list=page.locator('.host-list')
+   const rows=list.locator('tbody tr')
+   await list.getByText('4 hosts · 3 online · 1 update available').waitFor()
+   assert.equal(new URL(page.url()).hash,'#hosts')
+   assert.equal(await rows.count(),4)
+   assert.ok(await list.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+   await snapshot('connected-hosts')
+   const filter=list.getByLabel('Filter hosts')
+   await filter.selectOption('offline')
+   assert.equal(await rows.count(),1)
+   assert.match(await rows.innerText(),/Awaiting first check-in/)
+   await rows.getByRole('button',{name:/Get Connect/}).click()
+   const modal=page.locator('dialog[open]')
+   assert.equal(await modal.locator('a[download]').count(),4)
+   await modal.getByLabel('Close dialog').click()
+   await filter.selectOption('update')
+   assert.equal(await rows.count(),1)
+   await rows.getByRole('button',{name:/Update/}).click()
+   await modal.evaluate(el=>Promise.all(el.getAnimations().map(anim=>anim.finished)))
+   await snapshot('host-update')
+   const download=modal.getByRole('link',{name:/Download Linux/})
+   assert.equal(await download.getAttribute('href'),'/guild/download/linux-amd64.tar.gz?version=2.1.0')
+   const [file]=await Promise.all([page.waitForEvent('download'),download.click()])
+   assert.equal(file.suggestedFilename(),'Dayguild-Connect-Linux.tar.gz')
+   assert.equal(require('node:fs').readFileSync(await file.path(),'utf8'),'test fixture')
+   assert.match(await rows.innerText(),/v2.0.4/)
+   await report(linux,'linux-amd64','2.1.0')
+   if(mobile)await modal.getByRole('button',{name:'Refresh host status'}).click()
+   else await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+   await modal.waitFor({state:'hidden'})
+   await list.getByText('No matching hosts').waitFor()
+   await list.getByRole('button',{name:'Clear filters'}).click()
+   assert.equal(await rows.count(),4)
+   await list.getByLabel('Search hosts').fill(linux.slice(0,8))
+   assert.equal(await rows.count(),1)
+   assert.match(await rows.innerText(),/Up to date/)
+   assert.deepEqual(errors,[])
  }
  const dawnChat=async()=>{
    const {token,claim}=await connectStudio()
@@ -1005,6 +1074,7 @@ const mobile=viewport==='mobile'
    if(flow==='decision-inbox')return await decisionInbox()
    if(flow==='dawn')return await dawnProject()
    if(flow==='dawn-chat')return await dawnChat()
+   if(flow==='hosts')return await connectedHosts()
    if(flow==='membership')return await membership()
    await page.goto(base+'/#codex')
    const install=page.locator('.g-connect')

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cogniloom/dayguild/internal/codex"
 	"github.com/cogniloom/dayguild/web"
 )
 
@@ -99,6 +100,10 @@ func TestConnectProcess(t *testing.T) {
 	}
 	await("TEST-ONLY", 9*time.Second)
 	await("offline-test", 9*time.Second)
+	host := a.hosts(1)[0]
+	if !installationID.MatchString(host.ID) || host.Version != codex.ConnectVersion() || host.Platform != codex.ConnectPlatform || !host.Online {
+		t.Fatal("compiled worker did not report its installation and release")
+	}
 	a.call("/guild/chat", `{"text":"Confirm connection"}`, "", 200)
 	await("Simulated subscription reply", 4*time.Second)
 	a.call("/guild/control", `{"action":"discover"}`, "", 200)
@@ -156,5 +161,8 @@ func TestConnectProcess(t *testing.T) {
 	a.call("/guild/control", `{"action":"disconnect"}`, "", 200)
 	cmd, _ = start("resume")
 	await(`"kind":"disconnect","state":"done"`, 6*time.Second)
+	if a.hosts(1)[0].ID != host.ID {
+		t.Fatal("resuming created a different installation")
+	}
 	a.call("/guild/control", `{"action":"unpair"}`, "", 200)
 }

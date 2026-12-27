@@ -48,6 +48,14 @@ On native personal Connect, `personalTools` marks unscoped claims eligible for l
 
 Treat question labels, tool summaries, output and diffs as untrusted text. Do not copy raw reasoning, local credentials, secret questions or raw App Server messages into the web feed. The local Studio terminal has no network route from Dayguild.
 
+## Connected hosts
+
+Open **Agents & Codex → Connected hosts** (`#hosts`). A signed-in browser can read `GET /guild/hosts` for the current Guild. The owner sees every active member’s personal Connect installations. Other members see their own. The response includes `guildId`, `userId`, `hosts` and `releases`. Each row includes the member’s display name and ID, a random installation ID, platform, last reported Connect version, last contact in Unix seconds and online status. The online window is 45 seconds. API-key workers are excluded.
+
+A personal worker reports `X-Dayguild-Installation` (32 lowercase hex characters), `X-Dayguild-Platform` (OS and architecture) and `X-Dayguild-Connect-Version` (three numeric components) on an authenticated claim. The ID persists in the local profile. Neither credentials nor lease permissions depend on these fields. Repeated check-ins update the same member and installation. Each pairing can register up to 256 identities to bound its storage. Older pairings appear as one unversioned row until an identified worker checks in. Unpairing, replacing the credential or removing the member clears the pairing’s inventory.
+
+The releases map lists archive filenames with versions verified against the package and both adjacent metadata files. For an update, request `GET /guild/download/<archive>?version=<version>` from the same origin. A changed or unavailable version returns 409. The member installs the complete package locally and resumes their pairing when idle. Only a new worker report confirms the change. To roll back, resume the previous verified package with the same profile. No database migration or remote installation command is required.
+
 ## Local execution and automatic checks
 
 The paired personal worker advertises one through four slots via `X-Dayguild-Parallelism` and optionally sends `X-Dayguild-Autonomy: 1`. The current values are visible in `assistant.parallelism` and `assistant.autonomy`. Local binding configuration stays on the computer. A pending command approval can show the working directory to the member. A project task additionally needs an `executionAllowed` claim from the gateway. The worker always checks the effective Codex reviewer and filesystem policy before starting local work.

@@ -13,6 +13,7 @@ import (
 type GuildJob struct {
 	AgentMCP                             bool   `json:",omitempty"`
 	MCPAccessStamp                       string `json:",omitempty"`
+	InstallationID                       string `json:",omitempty"`
 	ChatMCP                              bool   `json:",omitempty"`
 	ChatMCPHash                          string `json:",omitempty"`
 	Recovery, RecoveryFrom, RecoveryPair string
@@ -284,6 +285,7 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 			}
 			a.Config = GuildConfig{Models: []GuildModel{}}
 			a.WorkerHash = ""
+			a.Hosts = nil
 			a.APIKey = ""
 			a.resetConversations()
 			a.Seen = 0
@@ -543,6 +545,7 @@ func (s *Service) GuildClaim(id, token, mode string) (map[string]any, error) {
 // Only an upgraded personal worker may advertise local execution limits.
 // Neither the task body nor a browser account preference sets this grant.
 type GuildClaimOptions struct {
+	Installation GuildInstallation
 	// A legacy runner can only expose project_status in an unscoped chat.
 	// Both tool protocols are independent of personal execution.
 	AgentMCP    bool
@@ -554,7 +557,10 @@ type GuildClaimOptions struct {
 
 func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildClaimOptions) (map[string]any, error) {
 	if mode != "byos" || options.Parallelism < 1 || options.Parallelism > codex.MaxParallelism {
-		options = GuildClaimOptions{ChatMCP: options.ChatMCP, AgentMCP: options.AgentMCP}
+		options.Parallelism, options.Autonomy = 0, false
+	}
+	if mode != "byos" {
+		options.Installation = GuildInstallation{}
 	}
 	if !options.Autonomy || (options.Recovery != "ready" && options.Recovery != "unavailable") {
 		options.Recovery = ""
@@ -567,7 +573,11 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			return Forbidden()
 		}
 		now := time.Now().Unix()
-		if now-a.Seen >= 15 || a.Config.Parallelism != options.Parallelism || a.Config.Autonomy != options.Autonomy || a.Config.Recovery != options.Recovery {
+		observed, e := a.observeHost(options.Installation, now)
+		if e != nil {
+			return e
+		}
+		if observed || now-a.Seen >= 15 || a.Config.Parallelism != options.Parallelism || a.Config.Autonomy != options.Autonomy || a.Config.Recovery != options.Recovery {
 			a.Config.Recovery = options.Recovery
 			a.Config.Parallelism = options.Parallelism
 			a.Config.Autonomy = options.Autonomy
@@ -725,6 +735,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				j.LastWorkedAt = Now()
 			}
 			j.Turns++
+			j.InstallationID = options.Installation.ID
 			j.Lease = Secret()
 			j.Until = now + 45
 			j.Deadline = now + 920
@@ -798,6 +809,14 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 		t.silent = j.privateFeed()
 		j.Until = now + 45
 		a.Seen = now
+		// During a long task the worker sends events instead of claims.
+		// Refresh only the installation holding this validated lease.
+		for i := range a.Hosts {
+			if a.Hosts[i].ID == j.InstallationID {
+				a.Hosts[i].LastSeen = now
+				break
+			}
+		}
 		if len(v.Text) > 128<<10 || len(v.Error) > 512 || len(v.Models) > 256 || len(v.ThreadID) > 128 || len(v.TurnID) > 128 {
 			return Bad("Invalid worker event.")
 		}
