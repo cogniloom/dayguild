@@ -80,7 +80,7 @@ ${item.launch} ${paired?'resume':`connect ${esc(globalThis.location?.origin)} --
         <pre>${item.launch} resume</pre>`}`;
 }
 
-export function platformSetup(g:Guild) {
+export function platformSetup(g:Guild,paired=!!g.assistant?.paired) {
     const windows=windowsBundles.filter(([file])=>g.downloads?.includes(file));
     const win=windows.length?platform('Windows','File Explorer',`
         <p>Check Settings → System → About → System type to choose x64 or ARM64.</p>
@@ -89,7 +89,7 @@ export function platformSetup(g:Guild) {
         Connect registers a startup task, which may require administrator approval. This preview is unsigned. If Windows blocks it, leave security protections in place.</p>`):'';
     return win+unixBundles.filter(item=>g.downloads?.includes(item.file)).map(item=>
         platform(item.label,item.shell,`<div class="g-line">${download(item.file,item.label,item.filename)}</div>
-        <p>${item.desktop}</p>${terminalInstall(item,!!g.assistant?.paired)}`)).join('');
+        <p>${item.desktop}</p>${terminalInstall(item,paired)}`)).join('');
 }
 
 export function tokenSetup(g:Guild) {
@@ -127,7 +127,7 @@ export async function connectReview(g:Guild,email:string,signal:AbortSignal) {
         <aside class="g-card"><h3>Wrong account or guild?</h3>
         <p>Cancel this request. Switch guilds or sign out and sign back in to the right account, then open Connect again.</p>
         <p>Never approve a request you didn’t start, even if someone sends you a matching code.</p></aside>`;
-    if(g.assistant.paired)return card('<p>A runner is already paired. To replace it, cancel this request, unpair the existing runner in Codex and reopen Dayguild Connect.</p>');
+    if(g.assistant.paired&&g.assistant.mode!=='byos')return card('<p>Unpair your hosted API-key runner in Codex before connecting a personal computer.</p>');
     let code='';
     if(validId.test(current)){
         try {
@@ -144,8 +144,9 @@ export async function connectReview(g:Guild,email:string,signal:AbortSignal) {
         <form data-op="approve-link" autocomplete="off">
         <label class="g-check"><input name="match" required type="checkbox">I opened Connect and these codes match.</label>
         <p>By connecting, you authorize this computer to process your requests. Connect runs as a background service after logout and reboot. OpenAI receives messages and task context. Dayguild receives results and temporary sign-in codes. Your computer keeps login and thread data. All agents, including background workers, can use your connected apps, MCP servers, plugins and skills. Connect uses the local Codex profile by default when your account and workspace match.</p>
+        ${g.assistant.paired?`<p>This adds another runner. Your existing runners stay paired. Background work is ${g.pairBackground?'on':'off'} for this account and can be changed in Codex.</p>`:`
         <label class="g-check"><input name="pairBackground" type="checkbox" ${g.pairBackground!==false?'checked':''}>Allow background work on assignments</label>
-        <small>Codex will use your ChatGPT allowance for new and existing open issues assigned to agents. You can turn this off in Codex settings.</small>
+        <small>Codex will use your ChatGPT allowance for new and existing open issues assigned to agents. You can turn this off in Codex settings.</small>`}
         <button type="submit" class="btn primary">Authorize and connect</button></form>`);
 }
 export async function approveConnect(data:FormData) {

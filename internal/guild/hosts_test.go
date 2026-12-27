@@ -73,7 +73,7 @@ func TestGatewayConnectHostsScope(t *testing.T) {
 	first, second := strings.Repeat("1", 32), strings.Repeat("2", 32)
 	guest.reportHost(token, first, "linux-amd64", "2.0.1", false, 204)
 	// Another installation checks in while the first owns the long poll.
-	_, release := s.wake.listen(guest.p.TenantID + "/" + guest.p.ID)
+	_, release := s.wake.listen(guest.p.TenantID+"/"+guest.p.ID, 0)
 	guest.reportHost(token, second, "linux-amd64", "2.0.2", true, 429)
 	release()
 	guest.reportHost(token, first, "linux-amd64", "2.1.0", false, 204)
@@ -126,4 +126,22 @@ func TestGatewayConnectHostReportsAndRotation(t *testing.T) {
 	}
 	a.call("/guild/control", `{"action":"unpair"}`, "", 200)
 	a.hosts(0)
+}
+
+func TestIndependentRunnerWaits(t *testing.T) {
+	s := fixtureGateway(t, t.TempDir())
+	defer s.Close()
+	a := memberFixture(t, s, "a", "")
+	first, second := a.link(), a.link()
+	key := a.p.TenantID + "/" + a.p.ID
+	ch, release := s.wake.listen(key, 0)
+	defer release()
+	a.reportHost(first, strings.Repeat("a", 32), "linux-amd64", "2.1.0", true, 429)
+	a.call("/guild/chat", `{"text":"Wake another runner"}`, "", 200)
+	a.reportHost(second, strings.Repeat("b", 32), "linux-amd64", "2.1.0", true, 200)
+	select {
+	case <-ch:
+	default:
+		t.Fatal("first runner missed wake")
+	}
 }

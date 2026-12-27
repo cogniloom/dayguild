@@ -43,6 +43,7 @@ type GuildDevice struct {
 	Code string `json:"code"`
 }
 type GuildConfig struct {
+	PendingSignIn bool            `json:"pendingSignIn,omitempty"`
 	Recovery      string          `json:"recovery,omitempty"`
 	Parallelism   int             `json:"parallelism,omitempty"`
 	Autonomy      bool            `json:"autonomy,omitempty"`
@@ -92,8 +93,19 @@ func (s *Service) SetGuildMemory(p Principal, note *GuildMemory) error {
 	})
 }
 
+type personalRunner struct {
+	Autonomy  bool
+	Recovery  string
+	Hash      string
+	Connected bool
+}
+
+// Runners is populated on the second pairing. Index zero is the original
+// worker, including for conversations and leases stored before this upgrade.
 type GuildPrivate struct {
-	Hosts []connectHost `json:",omitempty"`
+	Runners []personalRunner `json:",omitempty"`
+	runner  int              // selected by authentication, never persisted
+	Hosts   []connectHost    `json:",omitempty"`
 	// Independent of runner heartbeats and reconnects. A settings change
 	// invalidates proposals from every prior generation, even after re-enabling.
 	HiringEnabled bool  `json:",omitempty"`
@@ -592,6 +604,11 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 		a := t.personal(p.ID)
 		now := time.Now().Unix()
 		a.Config.Online = a.Seen > now-45
+		for _, r := range a.Runners {
+			if !r.Connected {
+				a.Config.PendingSignIn = true
+			}
+		}
 		if a.DeviceUntil < time.Now().Unix() {
 			a.Config.Device = nil
 		}

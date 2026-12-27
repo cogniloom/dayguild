@@ -181,7 +181,9 @@ test('guild startup distinguishes legacy, SSO, onboarding and guest runner acces
         assert.ok(paired.includes('/guild/download/windows-arm64.zip'));
         assert.match(paired,/unsigned/);
         assert.ok(paired.includes('bash install.sh &amp;&amp; "$HOME/.local/bin/dayguild" resume'));
-        assert.doesNotMatch(paired,/--headless/);
+        assert.doesNotMatch(paired.split('Add another runner')[0],/--headless/);
+        assert.match(paired,/Add another runner[\s\S]*--headless/);
+        assert.match(paired,/name="addRunner"/);
         value.assistant.device.url='https://untrusted.example/';
         assert.doesNotMatch(await render('codex'),/untrusted.example|test-code/);
         assert.match(await render('specialists'),/Save profile/);
@@ -300,7 +302,11 @@ test('Connect resumes after SSO, strips fragments, requests consent and posts no
         assert.equal(requests,2);
         location.hash='#connect='+id;
         resumed.captureConnect();
-        assert.match(await resumed.connectReview({...g,assistant:{paired:true}},'member',signal),/already paired/);
+        const extra=await resumed.connectReview({...g,assistant:{paired:true,mode:'byos'}},'member',signal);
+        assert.match(extra,/0123 4567/);
+        assert.match(extra,/approve-link/);
+        assert.doesNotMatch(extra,/name="pairBackground"/);
+        assert.doesNotMatch(await resumed.connectReview({...g,assistant:{paired:true,mode:'byok'}},'member',signal),/approve-link/);
         globalThis.fetch=async()=>Response.json({code:'<img>'});
         assert.match(await resumed.connectReview(g,'member',signal),/expired/);
         globalThis.fetch=async()=>Response.json({}, {status:410});

@@ -65,7 +65,7 @@ func (j *GuildJob) needsReceipt(now int64) bool {
 func (t *Tx) recoveryRecord(j *GuildJob, a *GuildPrivate) *Record {
 	if j == nil || j.Owner != a.ID || j.Kind != "task" || j.Turns != 1 || j.NoReplay || j.Lease != "" ||
 		len(j.LiveReplies) > 0 || j.InternalRequest != "" || j.LastCheckpoint != "" ||
-		j.RecoveryPair != "" && j.RecoveryPair != a.recoveryPair() ||
+		j.RecoveryPair != "" && j.RecoveryPair != a.recoveryPairFor(j.Runner) ||
 		!j.noToolActivity() ||
 		!(j.State == "failed" || j.State == "uncertain" || j.State == "blocked") {
 		return nil
@@ -90,7 +90,7 @@ func (s *Service) GuildRecovery(id, token string, results []codex.ReceiptResult)
 	}
 	return s.Store.Write(Principal{}, func(t *Tx) error {
 		a, e := t.worker(id, token)
-		if e != nil || !a.Config.Autonomy || a.Config.Recovery != "ready" || !a.Config.Background || !a.Config.Connected || a.Config.Mode != "byos" {
+		if e != nil || !a.runnerAutonomy(a.runner) || a.runnerRecovery(a.runner) != "ready" || !a.Config.Background || !a.Config.Connected || a.Config.Mode != "byos" {
 			return Forbidden()
 		}
 		latest := decisionCandidates(all[GuildJob](t, guildRun))
@@ -98,7 +98,7 @@ func (s *Service) GuildRecovery(id, token string, results []codex.ReceiptResult)
 		t.silent = true
 		for _, result := range results {
 			j, e := get[GuildJob](t, guildRun, result.ID)
-			if e != nil || j.Owner != id || j.receiptCheck() != result.ReceiptCheck || !j.needsReceipt(now) {
+			if e != nil || j.Owner != id || j.Runner != a.runner || j.receiptCheck() != result.ReceiptCheck || !j.needsReceipt(now) {
 				continue
 			}
 			current := latest[decisionAssignment{j.RecordID, j.AgentID}]
@@ -160,7 +160,7 @@ func (t *Tx) recoverRuntime(a *GuildPrivate, jobs []*GuildJob, now int64) (*Guil
 		}
 	}
 	for _, j := range decisionCandidates(jobs) {
-		if j.Owner == a.ID && (j.safeFailure() && j.RecoverAt <= now || j.needsReceipt(now)) {
+		if j.Owner == a.ID && j.Runner == a.runner && (j.safeFailure() && j.RecoverAt <= now || j.needsReceipt(now)) {
 			candidates = append(candidates, j)
 		}
 	}
@@ -198,7 +198,19 @@ func (t *Tx) recoverRuntime(a *GuildPrivate, jobs []*GuildJob, now int64) (*Guil
 	return nil, checks
 }
 
-func (a *GuildPrivate) recoveryPair() string { return HashToken("dayguild-recovery/" + a.WorkerHash) }
+func (a *GuildPrivate) recoveryPair() string {
+	return a.recoveryPairFor(a.runner)
+}
+func (a *GuildPrivate) recoveryPairFor(slot int) string {
+	hash := a.WorkerHash
+	if len(a.Runners) > 0 {
+		if slot < 0 || slot >= len(a.Runners) {
+			return ""
+		}
+		hash = a.Runners[slot].Hash
+	}
+	return HashToken("dayguild-recovery/" + hash)
+}
 
 // Keep private runner identifiers and local evidence out of the web feed.
 // A waiting retry is not counted as executing.
@@ -207,7 +219,7 @@ func (t *Tx) recoveryStatus(j *GuildJob, a *GuildPrivate, now int64) string {
 		return j.Recovery
 	}
 	if j.safeFailure() {
-		if a.Config.Recovery != "ready" || !a.Config.Online || !a.Config.Autonomy || t.recoveryRecord(j, a) == nil || a.usageWindowFull(now) {
+		if a.runnerRecovery(j.Runner) != "ready" || !a.Config.Online || !a.runnerAutonomy(j.Runner) || t.recoveryRecord(j, a) == nil || a.usageWindowFull(now) {
 			return "held"
 		}
 		return "waiting"
@@ -215,8 +227,8 @@ func (t *Tx) recoveryStatus(j *GuildJob, a *GuildPrivate, now int64) string {
 	if j.Recovery == codex.ReceiptUnknown && j.RecoveryChecks >= 3 {
 		return "unverified"
 	}
-	if (a.Config.Recovery == "ready" && j.needsReceipt(now) || j.Recovery == recoveryCheck || j.Recovery == codex.ReceiptUnknown) && t.recoveryRecord(j, a) != nil {
-		if a.Config.Recovery != "ready" || !a.Config.Online || !a.Config.Autonomy || a.usageWindowFull(now) {
+	if (a.runnerRecovery(j.Runner) == "ready" && j.needsReceipt(now) || j.Recovery == recoveryCheck || j.Recovery == codex.ReceiptUnknown) && t.recoveryRecord(j, a) != nil {
+		if a.runnerRecovery(j.Runner) != "ready" || !a.Config.Online || !a.runnerAutonomy(j.Runner) || a.usageWindowFull(now) {
 			return "held"
 		}
 		return "checking"
