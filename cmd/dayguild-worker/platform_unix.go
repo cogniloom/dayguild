@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -21,8 +23,6 @@ func workerSignals() []os.Signal {
 	syscall.Umask(0077)
 	return []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT}
 }
-
-func platformLaunch(context.Context, []string) (bool, int) { return false, 0 }
 
 func findCodex() (string, error) { return exec.LookPath(codexName) }
 
@@ -101,82 +101,159 @@ func pairingToken(ctx context.Context) (string, error) {
 	return readLine(ctx, tty)
 }
 
-func startup(action string) error {
+func manageService(ctx context.Context, self string, refresh bool) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	self, err := os.Executable()
-	if err != nil {
-		return err
+	uid := strconv.Itoa(os.Getuid())
+	if runtime.GOOS == "darwin" {
+		return macService(ctx, home, uid, self, refresh)
 	}
-	self, err = filepath.EvalSymlinks(self)
-	if err != nil {
-		return err
+	if runtime.GOOS != "linux" {
+		return errors.New("Dayguild Connect requires Linux with systemd, macOS or Windows")
 	}
-	path, body, err := startupFile(runtime.GOOS, home, self)
-	if err != nil {
-		return err
-	}
-	switch action {
-	case "enable":
-		root, err := profileRoot()
+	return linuxService(home, uid, self, refresh, func(program string, args ...string) (string, error) {
+		out, err := exec.CommandContext(ctx, "/usr/bin/"+program, args...).CombinedOutput()
 		if err != nil {
+			return "", fmt.Errorf("%s %s: %w (%s)", program, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+		return strings.TrimSpace(string(out)), nil
+	})
+}
+
+func linuxService(home, uid, self string, refresh bool, run func(string, ...string) (string, error)) error {
+	ctl := func(args ...string) error {
+		_, err := run("systemctl", append([]string{"--user"}, args...)...)
+		return err
+	}
+	path := filepath.Join(home, ".config", "systemd", "user", unit)
+	if self == "" {
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			return nil
+		}
+		if err := ctl("disable", "--now", unit); err != nil {
 			return err
 		}
-		if _, err := load(root, ""); err != nil {
+		if err := os.Remove(path); err != nil {
 			return err
 		}
+		return ctl("daemon-reload")
+	}
+	_, body, err := startupFile("linux", home, self, "", uid)
+	if err != nil {
+		return err
+	}
+	if err := ctl("show", "--property=Version"); err != nil {
+		return fmt.Errorf("a systemd user session is required. Check your SSH login or use the Docker runner: %w", err)
+	}
+	// A user unit alone is torn down on last logout. Lingering is account-wide,
+	// so never revoke it when uninstalling this one service.
+	linger := func() bool {
+		value, err := run("loginctl", "show-user", uid, "--property=Linger", "--value")
+		return err == nil && value == "yes"
+	}
+	if !linger() {
+		fmt.Println("Enabling systemd lingering for this user so services survive logout.")
+		if _, err := run("loginctl", "enable-linger", uid); err != nil || !linger() {
+			return fmt.Errorf("ask an administrator to enable lingering with loginctl enable-linger %s", uid)
+		}
+	}
+	old, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if string(old) != body {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return err
 		}
-		file, err := os.CreateTemp(filepath.Dir(path), "dayguild-")
-		if err != nil {
+		if err := writePrivate(path, []byte(body)); err != nil {
 			return err
 		}
-		_, err = file.WriteString(body)
-		closeErr := file.Close()
-		if err != nil {
-			return err
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		if err := os.Rename(file.Name(), path); err != nil {
-			return err
-		}
-		if runtime.GOOS == "linux" {
-			if exec.Command("/usr/bin/systemctl", "--user", "daemon-reload").Run() != nil || exec.Command("/usr/bin/systemctl", "--user", "enable", "dayguild-connect.service").Run() != nil {
-				_ = os.Remove(path)
-				return errors.New("A per-user systemd session is required for automatic startup")
+		refresh = true
+	}
+	if err := ctl("daemon-reload"); err != nil {
+		return err
+	}
+	if err := ctl("enable", unit); err != nil {
+		return err
+	}
+	action := "start"
+	if refresh {
+		action = "restart"
+	}
+	if err := ctl(action, unit); err != nil {
+		return err
+	}
+	return ctl("is-active", "--quiet", unit)
+}
+
+// The system domain survives both SSH and GUI logout. Only the fixed
+// launchd configuration is installed as root. The worker runs as its owner.
+func macService(ctx context.Context, home, uid, self string, refresh bool) error {
+	account, err := user.Current()
+	if err != nil {
+		return err
+	}
+	if uid == "0" || account.Uid != uid || account.Username == "" || account.HomeDir != home {
+		return errors.New("Run Dayguild Connect as your regular user with your normal home directory")
+	}
+	label := macLabel + "." + uid
+	target := "system/" + label
+	path := "/Library/LaunchDaemons/" + label + ".plist"
+	old, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	// Retire the login-only agent from earlier installations.
+	agent := filepath.Join(home, "Library", "LaunchAgents", macLabel+".plist")
+	if _, err := os.Lstat(agent); err == nil {
+		domain := "gui/" + uid + "/" + macLabel
+		if exec.CommandContext(ctx, "/bin/launchctl", "print", domain).Run() == nil {
+			if err := exec.CommandContext(ctx, "/bin/launchctl", "bootout", domain).Run(); err != nil {
+				return err
 			}
 		}
-		fmt.Println("Automatic startup enabled at your next login.")
-	case "disable":
-		if runtime.GOOS == "linux" {
-			_ = exec.Command("/usr/bin/systemctl", "--user", "disable", "--now", "dayguild-connect.service").Run()
-		} else {
-			_ = exec.Command("/bin/launchctl", "bootout", fmt.Sprintf("gui/%d/com.teraniq.dayguild.connect", os.Getuid())).Run()
-		}
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(agent); err != nil {
 			return err
 		}
-		fmt.Println("Automatic startup disabled. Stop any foreground worker separately.")
-	default:
-		return usage
+	}
+	// target and path contain only constants and the decimal OS uid.
+	script := "set -e\nif /bin/launchctl print " + target + " >/dev/null 2>&1; then /bin/launchctl bootout " + target + "; fi\n"
+	if self == "" {
+		if old == nil {
+			return nil
+		}
+		script += "/bin/rm -f " + path
+	} else {
+		_, body, err := startupFile("darwin", home, self, account.Username, uid)
+		if err != nil {
+			return err
+		}
+		if !refresh && string(old) == body && exec.CommandContext(ctx, "/bin/launchctl", "print", target).Run() == nil {
+			return nil
+		}
+		// Avoid installing from a user-writable temporary path. The only
+		// variable data in this shell literal is XML-escaped, including quotes.
+		script += "tmp=$(/usr/bin/mktemp " + path + ".XXXXXXXX)\n" +
+			"/usr/bin/printf '%s' '" + strings.ReplaceAll(body, "'", "'\\''") + "' > \"$tmp\"\n" +
+			"/usr/bin/plutil -lint \"$tmp\" >/dev/null\n/bin/chmod 644 \"$tmp\"\n/bin/mv -f \"$tmp\" " + path + "\n" +
+			"/bin/launchctl enable " + target + "\n/bin/launchctl bootstrap system " + path
+	}
+	var cmd *exec.Cmd
+	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("DAYGUILD_HEADLESS") == "1" {
+		cmd = exec.CommandContext(ctx, "/usr/bin/sudo", "/bin/sh", "-c", script)
+		cmd.Stdin = os.Stdin
+	} else {
+		cmd = exec.CommandContext(ctx, "/usr/bin/osascript", "-e", `on run argv
+do shell script (item 1 of argv) with administrator privileges
+end run`, script)
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("administrator approval is required to manage the Dayguild LaunchDaemon: %w", err)
 	}
 	return nil
 }
 
-func confirmStartup(ctx context.Context) bool {
-	var prompt *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		prompt = exec.CommandContext(ctx, "/usr/bin/osascript", "-e", `display dialog "Start Dayguild Connect whenever you sign in to this Mac? This lets authorized work use your Codex allowance in the background. Keep the app in its current location." with title "Dayguild Connect" buttons {"Not now", "Start at login"} default button 1 cancel button 1`)
-	case "linux":
-		prompt = exec.CommandContext(ctx, "/usr/bin/zenity", "--question", "--title=Dayguild Connect", "--default-cancel", "--ok-label=Start at login", "--cancel-label=Not now", "--text=Start Dayguild Connect whenever you log in? Authorized work can use your Codex allowance in the background. Keep this folder in place.")
-	default:
-		return false
-	}
-	return prompt.Run() == nil
-}
+func processAlive(pid int) bool { return syscall.Kill(pid, 0) == nil }

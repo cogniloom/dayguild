@@ -97,6 +97,20 @@ export function composeAnswer(d:Entry,drafts:Draft[]){
         return text;
     });
 }
+export function approvalCard(a:NonNullable<NonNullable<Run['question']>['approval']>){
+    return `<section class="di-part">
+        <h2 tabindex="-1">Allow this command once?</h2>
+        <p class="di-help">Codex requires your approval. Check the full command and folder before allowing it to run with additional access.</p>
+        <strong>Command</strong><pre dir="ltr" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(a.command)}</pre>
+        <strong>Working folder</strong><pre dir="ltr" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(a.cwd)}</pre>
+        ${a.environmentId?`<p>Environment · ${esc(a.environmentId)}</p>`:''}
+        ${a.reason?`<p class="di-context">Reason from Codex · ${esc(a.reason)}</p>`:''}
+        <p class="di-help">Only this request is covered. If the run expires, nothing is approved.</p>
+        <div class="di-options">
+          <button type="button" class="di-option" data-choice="0"><span>${icon('circle')}</span><strong>Decline</strong>${icon('arrow')}</button>
+          <button type="button" class="di-option" data-choice="1"><span>${icon('checkCircle')}</span><strong>Approve once</strong>${icon('arrow')}</button>
+        </div><p class="di-error" role="alert"></p></section>`;
+}
 export function hireCard(d:Entry,background:boolean){
     if(!d.hire||d.answer)return '';
     const {name,role,reason}=d.hire;
@@ -219,7 +233,7 @@ export function mountDecisionInbox(root:HTMLElement,ctx:UIContext,initial:Guild,
         for(const el of box.querySelectorAll<HTMLElement>('[data-tab]'))el.setAttribute('aria-pressed',String(el.dataset.tab===tab));
         const rows=items.map(d=>`<button type="button" class="di-row" data-item="${esc(d.id)}" aria-current="${d===active}">
                 ${face(d)}<span class="di-row-copy"><span><b>${esc(d.agentName)}</b> · ${esc(stamp(d.answeredAt||d.at))}</span>
-                <strong>${esc(d.question)}</strong><small>${d.hire?'<b>Virtual hire · </b>':d.live&&!answered?'<b>Live · </b>':!answered&&!d.choices?.length?'<b>Input needed · </b>':''}${esc(join(d.projectName,d.key))}</small></span></button>`).join('');
+                <strong>${esc(d.question)}</strong><small>${d.live?.question?.approval?'<b>Codex approval · </b>':d.hire?'<b>Virtual hire · </b>':d.live&&!answered?'<b>Live · </b>':!answered&&!d.choices?.length?'<b>Input needed · </b>':''}${esc(join(d.projectName,d.key))}</small></span></button>`).join('');
         const listContent=rows||`<p class="di-none">${query?'No matching questions.':answered?'Your recent replies will appear here.':followup?'No follow-ups.':'You’re all caught up.'}</p>`;
         if(previousRows!==listContent){
             previousRows=listContent;
@@ -265,6 +279,8 @@ export function mountDecisionInbox(root:HTMLElement,ctx:UIContext,initial:Guild,
             <small>${esc(d.answeredAt?new Date(d.answeredAt).toLocaleString():'')}</small></article>
             <div class="di-after">${esc(delivery)}
             ${d.followupId&&g.jobs.some(j=>j.id===d.followupId)?`<a href="#dawn/run/${encodeURIComponent(d.followupId)}">View run in Dawn ${icon('arrow')}</a>`:''}</div>`;
+        }else if(d.live?.question?.approval){
+            pane.innerHTML=heading+approvalCard(d.live.question.approval);
         }else if(d.hire){
             pane.innerHTML=heading+hireCard(d,g.assistant.background);
         }else{
@@ -341,7 +357,7 @@ export function mountDecisionInbox(root:HTMLElement,ctx:UIContext,initial:Guild,
                 answers=composeAnswer(d,edits.map(e=>edits.length===1?{...e,choice}:e));
                 if(d.live){
                     const {turnRef,id,question}=d.live;
-                    await request('/guild/live','POST',{id,turnRef,kind:'decision',requestId:question!.requestId,
+                    await request('/guild/live','POST',{id,turnRef,kind:question?.approval?'approval':'decision',requestId:question!.requestId,
                         answers:Object.fromEntries(question!.questions.map((q,i)=>[q.id,[answers[i]]]))});
                 }else if(d.record){
                     const saved=await command<ComputedRecord>('records.save',answerUpdate(d.record,answers[0]));
@@ -363,7 +379,7 @@ export function mountDecisionInbox(root:HTMLElement,ctx:UIContext,initial:Guild,
                 records=records.map(record=>record.id===d.record!.id?d.record!:record);
                 rememberRecords(g,ctx,records);
             }
-            message.textContent=d.hire?answers[0]+(refreshFailed?'. Refresh to see the new agent.':'.'):
+            message.textContent=d.live?.question?.approval?'Decision queued for Codex.':d.hire?answers[0]+(refreshFailed?'. Refresh to see the new agent.':'.'):
                 receipt?.waitingForBackground?'Answer saved. Waiting for background access.':
                 d.live?'Reply queued for '+d.agentName+'.':d.record?'Answer saved and assigned to Dawn.':'Answer saved for '+d.agentName+'.';
             sending=false;

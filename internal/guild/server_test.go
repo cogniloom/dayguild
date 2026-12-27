@@ -108,7 +108,7 @@ func (a *testMember) event(job map[string]any, token, body string, status int) {
 	a.t.Helper()
 	a.call("/guild/worker/event", fmt.Sprintf(`{"id":%q,"lease":%q,%s}`, job["id"], job["lease"], body), token, status)
 }
-func (a *testMember) link() string {
+func (a *testMember) link(background ...bool) string {
 	a.t.Helper()
 	an := testMember{s: a.s, t: a.t}
 	x := an.call("/guild/link/start", "{}", "", 200)
@@ -123,6 +123,9 @@ func (a *testMember) link() string {
 	}
 	a.call("/guild/link/approve", poll, "", 400)
 	approve := fmt.Sprintf(`{"id":%q,"consent":true}`, id)
+	if len(background) > 0 {
+		approve = fmt.Sprintf(`{"id":%q,"consent":true,"pairBackground":%t}`, id, background[0])
+	}
 	a.call("/guild/link/approve", approve, "", 200)
 	a.call("/guild/link/approve", approve, "", 410)
 	token := an.call("/guild/link/poll", poll, secret, 200)["token"].(string)
@@ -411,4 +414,84 @@ func TestGatewayHandoffUsesOriginatingMember(t *testing.T) {
 	b.call("/guild/job", fmt.Sprintf(`{"action":"approve","id":%q}`, next["id"]), "", 200)
 	a.call(claim, mode, ta, 204)
 	b.call(claim, mode, tb, 204)
+}
+
+func TestGatewayPrivateResponsePolicy(t *testing.T) {
+	s := fixtureGateway(t, t.TempDir())
+	defer s.Close()
+	a := memberFixture(t, s, "a", "")
+	for _, path := range []string{"/guild/me", "/guild/unknown"} {
+		headers := a.req(path, "", "", false).Header()
+		for name, value := range map[string]string{"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Permissions-Policy": "camera=(), microphone=(), geolocation=()"} {
+			if headers.Get(name) != value {
+				t.Errorf("%s %s: %q", path, name, headers.Get(name))
+			}
+		}
+	}
+}
+
+func TestGatewayBackgroundChoiceAndOptOut(t *testing.T) {
+	s := fixtureGateway(t, t.TempDir())
+	defer s.Close()
+	a := memberFixture(t, s, "a", "")
+	for step, answer := range []string{"Guild", "Campaign", "Audience", "Launch", "Writer", "Reviewed", "confirm"} {
+		a.call("/guild/setup", fmt.Sprintf(`{"step":%d,"answer":%q}`, step, answer), "", 200)
+	}
+	a.link(true)
+	assertSettings := func(want bool) {
+		t.Helper()
+		config := a.call("/guild/me", "", "", 200)["assistant"].(map[string]any)
+		if config["background"] != want || config["autoClose"] != false {
+			t.Fatalf("background=%v autoClose=%v", config["background"], config["autoClose"])
+		}
+	}
+	assertSettings(true)
+	a.call("/guild/config", `{"background":false}`, "", 200)
+	a.call("/guild/control", `{"action":"unpair"}`, "", 200)
+	token := a.link()
+	assertSettings(false)
+	i, done, err := s.acquire(a.p.TenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	boot, err := i.svc.Bootstrap(a.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var base string
+	for _, b := range boot["bases"].([]*core.Base) {
+		if b.Kind == "project" {
+			base = b.ID
+		}
+	}
+	raw, _ := json.Marshal(core.Record{BaseID: base, Kind: "task", Status: "backlog", Priority: "normal", Title: "Check dispatch", Assignees: []string{"dawn"}})
+	if _, err = i.svc.Execute(a.p, "records.save", raw); err != nil {
+		t.Fatal(err)
+	}
+	claim := func(code int) map[string]any { return a.call("/guild/worker/claim", `{"mode":"byos"}`, token, code) }
+	claim(204)
+	a.call("/guild/config", `{"background":true}`, "", 200)
+	job := claim(200)
+	a.event(job, token, `"type":"result","outcome":"complete","text":"Done"`, 200)
+	claim(204)
+	assertSettings(true)
+}
+
+func TestGatewayTaskMetrics(t *testing.T) {
+	s := fixtureGateway(t, t.TempDir())
+	defer s.Close()
+	a := memberFixture(t, s, "a", "")
+	const path = "/guild/task-metrics"
+	for _, query := range []string{"", "?minutes=1&minutes=5", "?minutes=1.5", "?minutes=0", "?minutes=1441"} {
+		a.call(path+query, "", "", 400)
+	}
+	for _, query := range []string{"?minutes=1", "?minutes=1440"} {
+		out := a.call(path+query, "", "", 200)
+		if len(out) != 4 || out["created"] != 0.0 || out["worked"] != 0.0 || out["completed"] != 0.0 || out["asOf"] == nil {
+			t.Fatalf("unexpected metrics: %v", out)
+		}
+	}
+	visitor := &testMember{t: t, s: s}
+	visitor.call(path+"?minutes=15", "", "", 401)
 }

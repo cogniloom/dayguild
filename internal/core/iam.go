@@ -848,6 +848,9 @@ func (s *Service) AccessSummaryOutside(t *Tx, p Principal) map[string]any {
 // Revalidate under the same store lock as the data operation to close revocation
 // races. Zero-version principals are reserved for trusted in-process jobs/tests.
 func (t *Tx) validatePrincipal(p Principal) error {
+	if p.guildMCP != nil {
+		return t.validateGuildMCP(p)
+	}
 	if p.UserVersion == 0 {
 		return nil
 	}

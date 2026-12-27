@@ -9,16 +9,18 @@ export interface Preference {model: string; effort: string}
 export interface MemoryNote {project:string;topic:string;revision:number;body:string}
 export interface MemoryPreview extends MemoryNote {guildId:string;previewId:string}
 export interface Run {
-    id:string; kind:string; state:string; agentId:string; recordId:string; projectId?:string; input:string; text:string; at:string;
-    working?:boolean; followup?:boolean; handoffName?:string; waitingForBackground?:boolean;
-    updatedAt?:string; queuePosition?:number;
+    id:string; kind:string; state:string; agentId:string; recordId:string; input:string; text:string; at:string;
+    recovery?:'checking'|'waiting'|'held'|'limit'|'unverified'|'stopped'; recoveryCount?:number; recoverAt?:number;
+    autonomyRole?:'qa'|'dawn'; working?:boolean; followup?:boolean; superseded?:boolean; handoffName?:string; waitingForBackground?:boolean;
+    projectId?:string; projectName?:string; projectCreated?:boolean; updatedAt?:string; queuePosition?:number;
     conversationId?:string; turnRef?:string; interactive?:boolean; pending?:string;
+    model?:string; effort?:string;
     activity?:{
         status:string;message?:string;plan?:{step:string;status:string}[];diff?:string;
         usage?:{input:number;output:number;cached:number;total:number;context:number};
         items?:{id:string;type:string;status:string;label:string}[];
     };
-    question?:{requestId:string;questions:{id:string;header:string;question:string;isOther:boolean;options?:{label:string;description:string}[]}[]};
+    question?:{requestId:string;approval?:{command:string;cwd:string;reason?:string;environmentId?:string};questions:{id:string;header:string;question:string;isOther:boolean;options?:{label:string;description:string}[]}[]};
 }
 export interface Decision {
     id:string;version:number;recordId:string;recordVersion:number;key:string;title:string;
@@ -40,19 +42,43 @@ export interface Guild {
     id:string; name:string; owner:boolean; userId:string; ledgerUrl:string;
     guilds:{id:string; name:string}[];
     members:{id:string; name:string; email:string; role:string}[];
-    limits:{portfolios:number; projects:number; guests:number};
+    pairBackground?:boolean;
+    canCreateGuild?:boolean; limits:{unlimited?:boolean; portfolios:number; projects:number; guests:number};
     setup:{step:number; answers:string[]; question:string; done:boolean};
     assistant: Preference & {
         connected:boolean; online:boolean; paired:boolean; mode:string;
-        background:boolean; autoClose:boolean; device?:{url:string; code:string};
+        background:boolean; autoClose:boolean; parallelism?:number; autonomy?:boolean; recovery?:'ready'|'unavailable'; device?:{url:string; code:string};
         liveSupported?:boolean; features?:{version:string;skills:string[];plugins:string[];apps:string[];mcp:string[];profiles:string[];providers:string[];features:string[];warnings:string[]};
         models:Model[]; rateLimits?:Partial<Record<"primary"|"secondary",{usedPercent:number;windowDurationMins?:number;resetsAt?:number}>>;
     };
     profiles:(Preference & {resourceId:string; instructions:string})[];
-    threads?:{id:string;name:string;active:boolean;archived:boolean;goal?:string;updated:string}[];
+    threads?:{id:string;name:string;active:boolean;archived:boolean;local?:boolean;goal?:string;updated:string}[];
     jobs:Run[];
+    jobCounts?:{task:Record<string,number>;chat:Record<string,number>};
+    assignmentCounts?:Record<string,number>;
     notifications:{id:string; projectId?:string; title:string; body:string; at:string; read:boolean}[];
     pushKey:string; pushEnabled:boolean; emailEnabled:boolean;
+}
+
+// Current assignments are counted across the full Guild history by the server.
+// The recent job list can omit a task or contain several attempts at it.
+export function assignmentSummary(g:Guild) {
+    const counts=g.assignmentCounts;
+    if(!counts)return '';
+    const labels={blocked:'blocked',review:'awaiting review',uncertain:'uncertain',failed:'failed'};
+    return Object.entries(labels).filter(([key])=>counts[key]>0)
+        .map(([key,label])=>counts[key].toLocaleString()+' '+label).join(' · ');
+}
+
+export function usageWait(g:Guild) {
+    const limits=g.assistant.rateLimits;
+    if(!limits)return '';
+    const now=Date.now()/1000;
+    const full=[limits.primary,limits.secondary].filter(w=>w&&w.usedPercent>=100&&(w.resetsAt==null||w.resetsAt>now));
+    if(!full.length)return '';
+    const reset=new Date(Math.max(...full.map(w=>w?.resetsAt??NaN))*1000);
+    return 'Codex usage limit reached. '+(Number.isFinite(+reset)?'Waiting for reset at '+reset.toLocaleString()+'. ':'')+
+        'Use Check connection in Codex to refresh limits.';
 }
 
 export function visibleGuildWork(g:Guild, paused:ReadonlySet<string>):Guild {

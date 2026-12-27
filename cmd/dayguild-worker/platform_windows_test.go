@@ -5,15 +5,10 @@ import (
 	"testing"
 )
 
-func TestLoginCommand(t *testing.T) {
-	self := `C:\Users\Me\Tools & Apps\Dayguild Connect.exe`
-	cmd, err := loginCommand(self)
-	if err != nil || cmd != `"C:\Users\Me\Tools & Apps\Dayguild Connect.exe" login` {
-		t.Fatal(cmd, err)
-	}
-	for _, path := range []string{"relative.exe", self + "\n", self + `" connect`, self + strings.Repeat("x", 260)} {
-		if _, err := loginCommand(path); err == nil {
-			t.Error("accepted invalid path")
+func TestWindowsTask(t *testing.T) {
+	for _, part := range []string{"-Verb RunAs", "$identity.User.Value -ne $sid", "-AtStartup", "-LogonType S4U", "-RunLevel Limited", "-Argument 'background'", "-ExecutionTimeLimit ([TimeSpan]::Zero)", "-MultipleInstances IgnoreNew", "Start-ScheduledTask", "Stop-ScheduledTask", "Unregister-ScheduledTask"} {
+		if !strings.Contains(taskScript, part) {
+			t.Errorf("missing %s", part)
 		}
 	}
 }

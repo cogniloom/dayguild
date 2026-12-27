@@ -13,7 +13,16 @@ import (
 func resolveExecutable(name string) (string, error) { return winutil.ResolveExecutable(name) }
 
 func (w *Worker) startProcess(c *exec.Cmd) (func(), error) {
-	c.Env = winutil.Environment(w.State)
+	if w.profileHome != "" {
+		c.Env = append(c.Env, "HOME="+w.profileHome, "USERPROFILE="+w.profileHome, "CODEX_HOME="+filepath.Join(w.profileHome, ".codex"))
+		for _, key := range []string{"SystemRoot", "WINDIR", "APPDATA", "LOCALAPPDATA", "PATH", "TEMP", "TMP"} {
+			if v := os.Getenv(key); v != "" {
+				c.Env = append(c.Env, key+"="+v)
+			}
+		}
+	} else {
+		c.Env = append(winutil.Environment(w.State), c.Env...)
+	}
 	return winutil.Start(c)
 }
 

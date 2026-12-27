@@ -106,15 +106,41 @@ func TestDesktopLink(t *testing.T) {
 
 func TestStartupFiles(t *testing.T) {
 	for _, platform := range []string{"darwin", "linux"} {
-		path, body, err := startupFile(platform, t.TempDir(), filepath.Join(t.TempDir(), "test & app", "dayguild-worker"))
+		path, body, err := startupFile(platform, t.TempDir(), filepath.Join(t.TempDir(), "test & app", "dayguild-worker"), "member", "501")
 		if err != nil || !strings.Contains(path, "dayguild") || !strings.Contains(body, "background") || strings.Contains(body, "Bearer ") {
 			t.Fatal(platform)
 		}
 		if platform == "darwin" {
+			if path != "/Library/LaunchDaemons/com.teraniq.dayguild.connect.501.plist" ||
+				!strings.Contains(body, "<key>UserName</key><string>member</string>") ||
+				!strings.Contains(body, "<key>RunAtLoad</key><true/>") ||
+				!strings.Contains(body, "<key>SuccessfulExit</key><false/>") ||
+				!strings.Contains(body, "test &amp; app") {
+				t.Fatal(path, body)
+			}
 			if err := xml.Unmarshal([]byte(body), new(any)); err != nil {
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+func TestCodeHostRequired(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte("bundled helper fixture")
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	path := filepath.Join(dir, "codex-code-mode-host"+filepath.Ext(codexName))
+	if verifyCodeHost(dir, digest) == nil {
+		t.Fatal("missing host accepted")
+	}
+	if err := os.WriteFile(path, data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyCodeHost(dir, digest); err != nil {
+		t.Fatal(err)
+	}
+	if verifyCodeHost(dir, strings.Repeat("0", 64)) == nil {
+		t.Fatal("changed host accepted")
 	}
 }
 
@@ -138,5 +164,79 @@ func TestBundledExecutable(t *testing.T) {
 	}
 	if _, err := bundledExecutable(dir, strings.Repeat("0", 64)); err == nil {
 		t.Fatal("incorrect digest accepted")
+	}
+}
+
+func TestServiceReadinessRequiresValidExclusiveProfile(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "profiles")
+	id, err := store(root, "https://example.org", "worker.example.token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := load(root, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Executable, err = os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // prepare the state, but never contact a server
+	marker := filepath.Join(root, "service-ready")
+	bad := w
+	bad.URL = "http://example.org"
+	if err := serveBackground(ctx, root, bad); err == nil {
+		t.Fatal("accepted invalid worker")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("premature readiness")
+	}
+	if err := serveBackground(ctx, root, w); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(marker)
+	var record serviceRecord
+	if err != nil || json.Unmarshal(data, &record) != nil || record.State != w.State || record.PID != os.Getpid() || strings.Contains(string(data), w.Token) {
+		t.Fatal("incorrect readiness marker")
+	}
+}
+
+func TestBundleRecoveryAfterReplacement(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, codexName)
+	helper := filepath.Join(dir, "codex-code-mode-host"+filepath.Ext(codexName))
+	old, prior := bundledDigest, bundledHostDigest
+	defer func() { bundledDigest, bundledHostDigest = old, prior }()
+	bundledDigest = fmt.Sprintf("%x", sha256.Sum256([]byte("binary")))
+	bundledHostDigest = fmt.Sprintf("%x", sha256.Sum256([]byte("helper")))
+	write := func(path, text string) {
+		if err := os.WriteFile(path, []byte(text), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(exe, "binary")
+	write(helper, "helper")
+	ready := bundleHealth(exe)
+	if !ready() {
+		t.Fatal("valid bundle rejected")
+	}
+	if err := os.Rename(helper, helper+".backup"); err != nil {
+		t.Fatal(err)
+	}
+	if ready() {
+		t.Fatal("broken bundle claimed work")
+	}
+	write(helper, "wrong-version")
+	if ready() {
+		t.Fatal("unverified replacement accepted")
+	}
+	write(helper, "helper")
+	if !ready() {
+		t.Fatal("failed to resume after repair")
+	}
+	write(exe, "different-version")
+	if ready() {
+		t.Fatal("changed CLI accepted")
 	}
 }

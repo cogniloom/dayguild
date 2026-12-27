@@ -42,13 +42,35 @@ case "$file" in
   *.zip) /usr/bin/ditto -x -k "$scratch/$file" "$scratch/new" ;;
   *) tar -xzf "$scratch/$file" -C "$scratch/new" ;;
 esac
-[[ -x "$scratch/new/$program" && -x "$scratch/new/${program%/*}/codex" ]] || fail 'Incomplete Connect bundle.'
+# Verify all three executables, including on same-version reinstalls.
+parts=("$program" "${program%/*}/codex" "${program%/*}/codex-code-mode-host")
+for part in "${parts[@]}"; do
+  [[ -f "$scratch/new/$part" && -x "$scratch/new/$part" && ! -L "$scratch/new/$part" ]] || fail 'Incomplete Connect bundle.'
+done
+dayguild_release_matches() {
+  local part
+  [[ -d "$1" && -O "$1" && ! -L "$1" ]] || return 1
+  for part in "${parts[@]}"; do
+    [[ -f "$1/$part" && -x "$1/$part" && ! -L "$1/$part" ]] || return 1
+    cmp -s "$scratch/new/$part" "$1/$part" || return 1
+  done
+}
 release="$root/release-$expected"
-if [[ ! -e "$release" && ! -L "$release" ]]; then
+if [[ -L "$link" ]]; then
+  current=$(readlink "$link")
+  case "$current" in
+    "$release"-repair.????????/bundle/"$program") release=${current%/"$program"} ;;
+  esac
+fi
+if [[ ! -e "$release" && ! -L "$release" && "$release" == "$root/release-$expected" ]]; then
   mv "$scratch/new" "$release"
-else
-  [[ ! -L "$release" && -O "$release" ]] && cmp -s "$scratch/new/$program" "$release/$program" &&
-    cmp -s "$scratch/new/${program%/*}/codex" "$release/${program%/*}/codex" || fail "An existing installation was modified. Check $release."
+elif ! dayguild_release_matches "$release"; then
+  # The old service may still have the damaged files open. Keep them intact
+  # and point the command at a fresh copy from the verified download.
+  repair=$(mktemp -d "$root/release-$expected-repair.XXXXXXXX")
+  release="$repair/bundle"
+  mv "$scratch/new" "$release"
+  printf 'Restored Dayguild Connect in a new folder. Previous files were preserved.\n'
 fi
 ln -s "$release/$program" "$scratch/command"
 mv -f "$scratch/command" "$link"

@@ -6,6 +6,7 @@ import {resolveModel,trustedUrl} from '../public/assets/guild-state.js';
 import {nativeReady,nativeEnabled,nativeSignOut} from '../public/assets/guild-native.js';
 import {session} from '../public/assets/api.js';
 import {ssoEntry} from '../public/assets/guild.js';
+import {chatFormat} from '../public/assets/chat-format.js';
 
 const original={window:globalThis.window,document:globalThis.document,fetch:globalThis.fetch};
 afterEach(()=>Object.assign(globalThis,original));
@@ -20,6 +21,12 @@ test('task, profile, and workspace precedence resolve independently without repl
     assert.equal(resolveModel(models,{model:'removed',effort:''}).unavailable,true);
     assert.equal(resolveModel(models,{model:'small',effort:'high'}).unavailable,true);
     assert.equal(resolveModel(models).effort,'low');
+    assert.equal(resolveModel(models,{model:'large',effort:''}).effort,'medium');
+    const custom=[{...models[0],defaultEffort:'high',efforts:['high','low','minimal']}];
+    assert.equal(resolveModel(custom).effort,'high');
+    assert.equal(resolveModel(custom,{model:'',effort:'minimal'}).effort,'minimal');
+    assert.equal(resolveModel([{...custom[0],efforts:['low','none']}]).unavailable,true);
+    assert.equal(resolveModel([{...models[0],efforts:['low','none']}]).effort,'low');
     assert.equal(resolveModel([]).unavailable,false);
 });
 
@@ -152,6 +159,20 @@ test('guild startup distinguishes legacy, SSO, onboarding and guest runner acces
         assert.ok(downloads.includes('/guild/download/darwin-arm64'));
         assert.ok(downloads.includes('./dayguild-worker pair https://test.example'));
         assert.ok(downloads.includes('&amp; ".\\Dayguild Connect.exe" pair https://test.example'));
+        // Public releases publish archives only, without standalone Unix workers.
+        value.downloads=value.downloads.filter(name=>name.includes('.'));
+        globalThis.location={origin:'https://app.dayguild.com'};
+        const publicPage=await render('codex');
+        assert.match(publicPage,/background service/);
+        assert.match(publicPage,/close the terminal or SSH session/);
+        assert.doesNotMatch(publicPage,/Keep (?:this window|the app or terminal) open/);
+        assert.ok(publicPage.includes('curl -fsS https://dayguild.com/install.sh'));
+        assert.ok(publicPage.includes('bash install.sh &amp;&amp; "$HOME/.local/bin/dayguild" --headless'));
+        assert.ok(publicPage.includes('"$HOME/.local/bin/dayguild" resume'));
+        assert.ok(publicPage.includes('"./Dayguild Connect.app/Contents/MacOS/dayguild-worker" pair https://app.dayguild.com'));
+        assert.ok(publicPage.includes('"./Dayguild Connect/dayguild-worker" pair https://app.dayguild.com'));
+        assert.doesNotMatch(publicPage.split('Manual setup on a private VM')[0],/Codex CLI|chmod 700|go build/);
+        assert.match(await render('dawn'),/dayguild.com\/install.sh/);
         value.assistant={paired:true,online:true,mode:'byos',device:{url:'https://auth.openai.com/codex/device',code:'test-code'}};
         const paired=await render('codex');
         assert.ok(paired.includes('href="https://auth.openai.com/codex/device"'));
@@ -159,10 +180,32 @@ test('guild startup distinguishes legacy, SSO, onboarding and guest runner acces
         assert.ok(paired.includes('test-code'));
         assert.ok(paired.includes('/guild/download/windows-arm64.zip'));
         assert.match(paired,/unsigned/);
+        assert.ok(paired.includes('bash install.sh &amp;&amp; "$HOME/.local/bin/dayguild" resume'));
+        assert.doesNotMatch(paired,/--headless/);
         value.assistant.device.url='https://untrusted.example/';
         assert.doesNotMatch(await render('codex'),/untrusted.example|test-code/);
         assert.match(await render('specialists'),/Save profile/);
         assert.match(await render('notifications'),/Mark as read/);
+        value.jobs=Array.from({length:77},(_,i)=>({...value.jobs[0],id:'job-'+i}));
+        value.jobs.push({id:'receipt',kind:'chat',state:'done',projectId:'project1',projectName:danger,
+            at:'2026-01-01',text:'Saved project',input:'New project'});
+        const receipt=await render('dawn');
+        assert.ok(receipt.includes('href="#base/project1"'));
+        assert.ok(receipt.indexOf('data-run="receipt"')<receipt.indexOf('data-panel="assignments"'));
+        assert.equal((receipt.match(/data-expand-run=/g)||[]).length,77);
+        assert.equal((receipt.match(/data-run="/g)||[]).length,1);
+        assert.match(receipt,/Task runs · 77/);
+        const earlier={...value.jobs[0],id:'earlier',superseded:true};
+        value.jobs=[earlier,{...earlier,id:'review',state:'review'},{...earlier,id:'pending'}];
+        value.decisions=[{id:'pending'}];
+        value.assignmentCounts={blocked:1};
+        const history=await render('dawn');
+        assert.match(history,/data-panel="attention"><summary>Blocked<span>1<\/span>/);
+        assert.match(history,/href="#decisions\/pending"/);
+        assert.match(history,/data-panel="history"><summary>Past assignments<span>2<\/span>/);
+        assert.match(history,/data-run="earlier"/);
+        assert.doesNotMatch(history,/data-op="retry"|data-guild-action="approve"|I have work ready/);
+        assert.match(history,/Task runs · 3 total/);
     } finally {globalThis.location=previous;}
 });
 
@@ -171,11 +214,29 @@ test('Connect only exposes enabled bundles with fixed local paths',async()=>{
     const g={downloads:['darwin-arm64.zip','linux-amd64','https://other.invalid/app','../bad']};
     const primary=api.connectSetup(g);
     assert.ok(primary.includes('href="/guild/download/darwin-arm64.zip"'));
-    assert.doesNotMatch(primary,/linux-amd64|other.invalid|bad|terminal|chmod/);
-    const advanced=api.downloads(g,true);
+    assert.doesNotMatch(primary,/linux-amd64|other.invalid|bad|chmod/);
+    const advanced=api.standaloneDownloads(g);
     assert.ok(advanced.includes('href="/guild/download/linux-amd64"'));
     assert.doesNotMatch(advanced,/darwin/);
     assert.doesNotMatch(api.connectSetup({}),/href=/);
+});
+
+test('Connect shows terminal steps only for the available platform on a private site',async()=>{
+    const api=await import('../public/assets/guild-connect.js');
+    const previous=globalThis.location;
+    globalThis.location={origin:'https://test.example'};
+    try{
+        const mac=api.connectSetup({downloads:['darwin-arm64.zip']});
+        assert.match(mac,/Finder or Terminal/);
+        assert.ok(mac.includes('ditto -x -k Dayguild-Connect-macOS.zip'));
+        assert.ok(mac.includes('"./Dayguild Connect.app/Contents/MacOS/dayguild-worker" connect https://test.example --headless'));
+        assert.doesNotMatch(mac,/Linux|Windows|install.sh|chmod/);
+        const linux=api.connectSetup({downloads:['linux-amd64.tar.gz']});
+        assert.ok(linux.includes('tar -xzf Dayguild-Connect-Linux.tar.gz'));
+        assert.ok(linux.includes('"./Dayguild Connect/dayguild-worker" connect https://test.example --headless'));
+        assert.ok(linux.includes('"./Dayguild Connect/dayguild-worker" resume'));
+        assert.doesNotMatch(linux,/macOS|Windows|install.sh|chmod/);
+    }finally{globalThis.location=previous;}
 });
 
 test('Connect resumes after SSO, strips fragments, requests consent and posts no comparison code',async()=>{
@@ -209,7 +270,7 @@ test('Connect resumes after SSO, strips fragments, requests consent and posts no
             }
             assert.equal(path,'/guild/link/approve');
             assert.equal(init.headers['X-CSRF-Token'],'csrf-for-test');
-            assert.deepEqual(JSON.parse(init.body),{id,consent:true});
+            assert.deepEqual(JSON.parse(init.body),{id,consent:true,pairBackground:false});
             return Response.json({ok:true});
         };
         const fetchLink=globalThis.fetch;
@@ -221,7 +282,8 @@ test('Connect resumes after SSO, strips fragments, requests consent and posts no
         assert.match(html,/person@example.test/);
         assert.doesNotMatch(html,/<test>/);
         const data=new FormData();
-        assert.equal((html.match(/type="checkbox"/g)||[]).length,1);
+        assert.match(html,/name="pairBackground" type="checkbox" checked/);
+        assert.equal((html.match(/type="checkbox"/g)||[]).length,2);
         await assert.rejects(resumed.approveConnect(data));
         assert.equal(requests,1);
         data.set('match','on');
@@ -316,6 +378,12 @@ test('Dayguild security is independent of optional project memory and the plugin
     assert.doesNotMatch(invitation,/Download plugin/);
     data.memoryChoice='skipped';
     assert.doesNotMatch(await render('dawn'),/super brain/);
+    data.owner=false;
+    const security=await render('account');
+    assert.match(security,/Passkeys and two-factor authentication/);
+    assert.match(security,/Set up authenticator/);
+    assert.match(security,/href="https:\/\/account\.example\.test\/settings"[^>]*>Open account security/);
+    assert.doesNotMatch(security,/notes\.example|type="password"/);
     const later=await render('guild');
     assert.ok(later.includes('href="https://account.example.test/settings"'));
     assert.ok(later.includes('href="https://notes.example.test/dayguild/connect"'));
@@ -330,6 +398,7 @@ test('Dayguild security is independent of optional project memory and the plugin
     data.ledgerUrl='javascript:alert(1)';
     assert.ok((await render('guild')).includes('href="https://account.example.test/settings"'));
     data.accounts='data:text/plain,redirect';
+    assert.doesNotMatch(await render('account'),/href=|data:text/);
     assert.doesNotMatch(await render('guild'),/javascript:|data:text|Account security/);
 });
 
@@ -434,7 +503,7 @@ test('live status, plan, transcript, usage and diffs are rendered as text',()=>{
     assert.match(result,/1 of 2 complete/);
     assert.match(result,/file change/);
     assert.match(result,/g-added">\+&lt;new&gt;/);
-    assert.match(result,/92 tokens used/);
+    assert.match(result,/92 tokens in this thread/);
     assert.doesNotMatch(result,/<script>|<file>|<draft>|<old>/);
 });
 
@@ -488,7 +557,8 @@ test('personal runner discovery gates conversation controls and escapes every la
     assert.match(chatTools(g),/thread-resume/);
     assert.doesNotMatch(chatTools(g),/three/);
     g.assistant.mode='byok';
-    assert.equal(chatTools(g),'');
+    assert.match(chatTools(g),/thread-resume/);
+    assert.doesNotMatch(chatTools(g),/Manage chats|three/);
     assert.doesNotMatch(runnerTools(g),/thread-fork|Open Dayguild Studio/);
     assert.match(runnerTools(g),/hosted runner/);
     g.assistant.rateLimits={primary:{usedPercent:41,windowDurationMins:300},secondary:{usedPercent:100,windowDurationMins:10080}};
@@ -506,7 +576,150 @@ test('Connect offers each available Windows ZIP and never a standalone Windows w
         assert.ok(html.includes('Windows · '+label));
         assert.match(html,/Extract All.*Dayguild Connect\.exe/);
         assert.match(html,/unsigned/);
-        assert.equal(api.downloads(g,true),'');
+        assert.equal(api.standaloneDownloads(g),'');
     }
     assert.doesNotMatch(api.connectSetup({downloads:['darwin-arm64.zip']}),/Windows/);
+});
+
+
+test('Runner activity explains queue position, input, handoffs and totals independently of history length',async()=>{
+    const {queueReason,runLabel,runOverview}=await import('../public/assets/guild-runs.js');
+    const running={id:'a',kind:'task',input:'<script>title</script>',state:'running',question:{questions:[]}};
+    const queued={id:'b',kind:'chat',state:'queued',queuePosition:2};
+    const g={jobs:[running,queued],assistant:{connected:true,online:true},jobCounts:{task:{running:1,blocked:46,handed_off:27,review:2,uncertain:2}}};
+    assert.equal(runLabel(queued),'Queued · #2');
+    assert.equal(runLabel({kind:'chat',state:'done'}),'Reply');
+    assert.match(queueReason(g,queued),/needs your answer/);
+    const html=runOverview(g);
+    assert.match(html,/Task runs · 78/);
+    assert.match(html,/Answer question/);
+    assert.doesNotMatch(html,/<script>/);
+    assert.equal(runLabel({state:'handed_off',handoffName:'Research'}),'Handed off to Research');
+    delete running.question;
+    assert.match(queueReason(g,queued),/in progress/);
+    g.assistant.online=false;
+    assert.match(queueReason(g,queued),/come online/);
+});
+
+test('idle activity separates current assignments from historical attempts',async()=>{
+    const {runOverview}=await import('../public/assets/guild-runs.js');
+    const {nowMarkup}=await import('../public/assets/work-activity.js');
+    const g={jobs:[],assistant:{paired:true,online:true,connected:true,background:true},
+        assignmentCounts:{blocked:3,review:2,uncertain:1},jobCounts:{task:{blocked:52,review:4,uncertain:3}}};
+    for(const html of [runOverview(g),nowMarkup(g,{})]){
+        assert.match(html,/Current assignments · 3 blocked · 2 awaiting review · 1 uncertain/);
+        assert.doesNotMatch(html,/52 blocked/);
+    }
+    assert.match(runOverview(g),/task comment/);
+    assert.match(runOverview(g),/Task runs · 59 total/);
+    g.assistant.background=false;
+    assert.match(nowMarkup(g,{}),/Background work is off/);
+    assert.match(runOverview(g),/Background work is off/);
+    delete g.assignmentCounts;
+    assert.doesNotMatch(runOverview(g),/Current assignments/);
+});
+
+test('queued tasks explain exhausted usage windows and ignore expired limits',async()=>{
+    const {queueReason,runOverview}=await import('../public/assets/guild-runs.js');
+    const {nowMarkup}=await import('../public/assets/work-activity.js');
+    const queued={id:'a',kind:'task',state:'queued',queuePosition:1};
+    const g={jobs:[queued],assignmentCounts:{blocked:4},assistant:{paired:true,online:true,connected:true,background:true}};
+    const now=Math.floor(Date.now()/1000);
+    const limits=g.assistant.rateLimits={primary:{usedPercent:100,resetsAt:now-120},secondary:{usedPercent:100,resetsAt:now+3600}};
+    for(const html of [runOverview(g),nowMarkup(g,{}),queueReason(g,queued)]){
+        assert.match(html,/Waiting for reset/);
+        assert.doesNotMatch(html,/Current assignments/);
+    }
+    delete limits.secondary.resetsAt;
+    assert.match(queueReason(g,queued),/Check connection/);
+    assert.doesNotMatch(queueReason(g,queued),/Invalid Date|Waiting for reset/);
+    limits.secondary.usedPercent=40;
+    assert.doesNotMatch(runOverview(g),/usage limit/);
+});
+
+test('live activity separates sessions, distinct tasks, chats, waits and queued runs',async()=>{
+    const {liveWork,nowMarkup,validMinutes}=await import('../public/assets/work-activity.js');
+    const task={id:'a',kind:'task',agentId:'agent',recordId:'record',input:'<script>title</script>',working:true,state:'running'};
+    const waiting={...task,id:'ask',question:{requestId:'q'},working:false};
+    const g={jobs:[task,{...task,id:'other'},waiting,{...task,id:'expired',working:false},
+        {...task,id:'maintenance',kind:'login'},{...task,id:'chat',kind:'chat',input:'private chat text'},
+        {...task,state:'queued',working:false},{...task,state:'review',working:false}],assistant:{}};
+    const summary=liveWork(g);
+    assert.equal(summary.tasks,1);
+    assert.deepEqual(summary.active.map(j=>j.id),['a','other','chat']);
+    assert.equal(summary.queued,1);
+    assert.equal(summary.waiting,waiting);
+    const markup=nowMarkup(g,{boot:{resources:[{id:'agent',name:'A & B'}]}});
+    assert.match(markup,/A &amp; B/);
+    assert.match(markup,/Dawn/);
+    assert.doesNotMatch(markup,/private chat text|<script>/);
+    assert.match(markup,/&lt;script&gt;/);
+    for(const n of [1,37,1440])assert.equal(validMinutes(n),true);
+    for(const n of [0,1.5,NaN,1441,Infinity])assert.equal(validMinutes(n),false);
+});
+
+test('Connect reports local execution, parallel capacity and assigned review roles',async()=>{
+    const {queueReason,executionSettings,runLabel}=await import('../public/assets/guild-runs.js');
+    const {nowMarkup}=await import('../public/assets/work-activity.js');
+    const assistant={connected:true,paired:true,online:true,mode:'byos',background:true,parallelism:2,autonomy:true};
+    const run={kind:'task',agentId:'agent',working:true,state:'running',input:'Example'};
+    const g={jobs:[{...run,id:'one',autonomyRole:'qa'},{...run,id:'two',autonomyRole:'dawn'}],assistant};
+    const panel=executionSettings(g);
+    assert.match(panel,/Approve for me/);
+    assert.match(panel,/Up to 2 sessions/);
+    assert.match(panel,/Dawn checks stalled tasks/);
+    assert.match(nowMarkup(g,{}),/Independent QA/);
+    assert.match(nowMarkup(g,{}),/Dawn/);
+    assert.match(queueReason(g,{kind:'task',state:'queued'}),/All 2 sessions are busy/);
+    assert.equal(runLabel({state:'submitted'}),'Submitted for QA');
+    assistant.autonomy=false;
+    assert.match(queueReason(g,{kind:'task',state:'queued',autonomyRole:'qa'}),/paused/);
+    assistant.mode='byok';
+    assert.equal(executionSettings(g),'');
+});
+
+test('Dawn explains automatic recovery, damaged installs and inconclusive receipts',async()=>{
+ const {runOverview,runLabel,recoveryHint,queueReason}=await import('../public/assets/guild-runs.js');
+ const j={id:'a',kind:'task',state:'uncertain',recovery:'waiting',recoveryCount:1};
+ const g={jobs:[j],assignmentCounts:{uncertain:1},assistant:{mode:'byos',recovery:'ready',background:true,online:true,connected:true,paired:true}};
+ assert.equal(runLabel(j),'Retry scheduled');
+ assert.match(runOverview(g),/Automatic retry 2 of 3/);
+ assert.match(recoveryHint({...j,recovery:'unverified'}),/withheld/);
+ assert.match(recoveryHint({...j,recovery:'limit'}),/reached the limit/);
+ g.assistant.recovery='unavailable';
+ assert.match(runOverview(g),/Reinstall Connect/);
+ assert.match(queueReason(g,{...j,state:'queued'}),/Reinstall Connect/);
+});
+
+test('Dawn formats project comparisons, next steps and follow-up questions',()=>{
+    const body=chatFormat([
+        '# Progress','Here are the open checks.','Two items need evidence.','',
+        '| Project | Priority | Status |','|---|:---|---:|',
+        '| **Atlas** | Release | Check `PLAY-8` |',
+        '| Harbor | Sales | Orders \\| returns |',
+        '3. Check receipts','4. Verify the release','- Keep the owner updated','',
+        '**Which should we do first?**'
+    ].join('\r\n'));
+    assert.match(body,/<h3>Progress<\/h3><p>Here are the open checks\.<br>Two items need evidence\.<\/p>/);
+    assert.match(body,/<table><thead><tr><th scope="col">Project<\/th>/);
+    assert.match(body,/<tbody><tr><td><strong>Atlas<\/strong><\/td><td>Release<\/td><td>Check <code>PLAY-8<\/code><\/td>/);
+    assert.ok(body.includes('<td>Orders | returns</td></tr></tbody></table>'));
+    assert.ok(body.includes('<ol start="3"><li>Check receipts</li><li>Verify the release</li></ol><ul><li>Keep the owner updated</li></ul>'));
+    assert.ok(body.endsWith('<p><strong>Which should we do first?</strong></p>'));
+});
+
+test('Dawn leaves HTML, links and code inert and preserves malformed and large input',()=>{
+    const html=chatFormat([
+        '**<script>alert(1)</script>** [tap](javascript:alert(1)) ![x](https://example.test/)',
+        'Project | <img src=x onerror=alert()>','--- | ---','<svg> | `**literal**`',
+        'extra | cells | here','```html','  </code><a href="x">','a | b','--- | ---'
+    ].join('\n'));
+    assert.doesNotMatch(html,/<(?:script|svg|img|a)\b|href="|javascript:"/i);
+    assert.ok(html.includes('<strong>&lt;script&gt;alert(1)&lt;/script&gt;</strong>'));
+    assert.ok(html.includes('<code>**literal**</code>'));
+    assert.ok(html.includes('<p>extra | cells | here</p>'));
+    assert.ok(html.endsWith('<code>  &lt;/code&gt;&lt;a href=&quot;x&quot;&gt;\na | b\n--- | ---</code></pre>'));
+    assert.equal(chatFormat('a | b\n--- | x'),'<p>a | b<br>--- | x</p>');
+    for(const text of ['**x**'.repeat(500),'x'.repeat(34000)])
+        assert.equal(chatFormat(text+'<script>'),'<pre tabindex="0">'+text+'&lt;script&gt;</pre>');
 });

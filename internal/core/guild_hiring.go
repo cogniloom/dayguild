@@ -47,7 +47,7 @@ func (s *Service) GuildHiring(p Principal, enabled bool, version int64) error {
 }
 
 func (j *GuildJob) canProposeHire(p Principal, a *GuildPrivate) bool {
-	return hiringOwner(p) && j.Owner == p.ID && j.AgentID == "dawn" && j.Kind == "task" &&
+	return hiringOwner(p) && j.Owner == p.ID && j.workerRole() == "dawn" && j.Kind == "task" &&
 		j.TokenID == "" && j.TokenScope == "" && len(j.Trail) < 6 &&
 		a.HiringEnabled && j.HiringVersion > 0 && j.HiringVersion == a.HiringVersion
 }
@@ -149,7 +149,7 @@ func (s *Service) GuildHire(p Principal, x GuildHireAction) (*GuildJob, error) {
 	err := s.Store.Write(p, func(t *Tx) error {
 		var e error
 		j, e = get[GuildJob](t, guildRun, x.ID)
-		if e != nil || j.Owner != p.ID || j.Kind != "task" || j.AgentID != "dawn" {
+		if e != nil || j.Owner != p.ID || j.Kind != "task" || j.workerRole() != "dawn" {
 			return Missing()
 		}
 		if j.Hire == nil || j.SourceVersion != x.RecordVersion || !t.canRecord(p, j.RecordID, true) || t.hasFieldRestrictions(p) {
@@ -172,7 +172,7 @@ func (s *Service) GuildHire(p Principal, x GuildHireAction) (*GuildJob, error) {
 		j.Decision = &guildDecisionReply{GuildDecisionPrompt: *prompt, ID: j.ID, Version: j.Version, FollowupID: j.ID,
 			RecordVersion: j.SourceVersion, Answer: answer, AskedAt: j.UpdatedAt, AnsweredAt: Now()}
 		if x.Action == "decline" {
-			j.State, j.Text = "declined", "Virtual hire declined. The task remains with Dawn."
+			j.State, j.Text = "declined", "Virtual hire declined. The assignment is unchanged."
 			return t.put(guildRun, j)
 		}
 		id := ID()

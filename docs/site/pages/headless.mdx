@@ -16,11 +16,11 @@ After [installing Connect](/docs/install/), open a private terminal on the runne
 
 1. Keep the terminal open. Open the printed HTTPS link in a trusted browser on your phone or another computer. Check the hostname against `@APP@`.
 2. Sign in to Dayguild. Confirm the Guild and compare the eight digits with the terminal. Authorize only your own matching request within ten minutes.
-3. Complete the separate [ChatGPT authorization](/docs/pair/). Look for “Dayguild Connect is running.” in the terminal and check the connection under Codex.
+3. Complete the separate [ChatGPT authorization](/docs/pair/). Look for “Dayguild Connect is running in the background.” in the terminal and check the connection under Codex.
 
 ## Keep it running {#keep-it-running}
 
-Closing a remote terminal can end its foreground worker. Use [start at login](/docs/autostart/) where supported. For a manual restart, sign in as the same user and run the command below. It resumes without opening a browser.
+Wait for the [background service](/docs/autostart/) to confirm startup before closing the terminal. For a manual restart, sign in as the same user and run the command below. It resumes without opening a browser.
 
 ```text
 @CLI@ resume

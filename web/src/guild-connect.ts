@@ -36,40 +36,87 @@ const windowsBundles=[
     ['windows-amd64.zip','Windows · x64'],
     ['windows-arm64.zip','Windows · ARM64']
 ];
-const bundles=[
-    ...windowsBundles,
-    ['darwin-arm64.zip','macOS · Apple silicon'],
-    ['linux-amd64.tar.gz','Linux · x86-64']
+const unixBundles=[
+    {file:'darwin-arm64.zip',label:'macOS · Apple silicon',shell:'Finder or Terminal',
+        folder:'Dayguild Connect.app',launch:'"./Dayguild Connect.app/Contents/MacOS/dayguild-worker"',
+        filename:'Dayguild-Connect-macOS.zip',extract:'/usr/bin/ditto -x -k Dayguild-Connect-macOS.zip .',
+        desktop:'Double-click the ZIP in Finder, then open <strong>Dayguild Connect.app</strong>. This preview is unsigned. Approve installation of the background service as an administrator. If macOS blocks the app, leave Gatekeeper enabled.'},
+    {file:'linux-amd64.tar.gz',label:'Linux · x86-64',shell:'Desktop or terminal',
+        folder:'Dayguild Connect',launch:'"./Dayguild Connect/dayguild-worker"',
+        filename:'Dayguild-Connect-Linux.tar.gz',extract:'tar -xzf Dayguild-Connect-Linux.tar.gz',
+        desktop:'Extract the archive and open <strong>Start Dayguild Connect</strong> in the Dayguild Connect folder. Keep the files together. Connect uses systemd and enables lingering for your user so it can run after logout.'}
 ];
-export function hasWindows(g:Guild) {
-    return windowsBundles.some(([file])=>g.downloads?.includes(file));
+
+// Use fixed filenames only. A server capability is never a URL.
+function download(file:string,label:string,filename=file) {
+    return `<a class="btn${filename==='dayguild-worker'?'':' primary'}" href="/guild/download/${file}" download="${filename}">
+        ${icon('download')}${label}</a>`;
 }
-export function windowsSetup(g:Guild) {
-    if(!hasWindows(g))return '';
-    return `<p><strong>Windows</strong> · Check Settings → System → About → System type to choose x64 or ARM64.
-        Use Extract All, then open <strong>Dayguild Connect.exe</strong> in the extracted folder.
-        This preview is unsigned. If Windows blocks it, leave security protections in place.</p>`;
-}
-export function downloads(g:Guild, manual=false) {
-    // Use fixed filenames only. A server capability is never a URL.
-    return bundles.map(([bundle,label])=>{
-        if(manual&&bundle.startsWith('windows-'))return '';
-        const file=manual?bundle.split('.')[0]:bundle;
-        if(!g.downloads?.includes(file))return '';
-        return `<a class="btn${manual?'':' primary'}" href="/guild/download/${file}" download="${manual?'dayguild-worker':file}">
-            ${icon('download')}${label}</a>`;
+export function standaloneDownloads(g:Guild) {
+    return unixBundles.map(({file,label})=>{
+        const name=file.split('.')[0];
+        return g.downloads?.includes(name)?download(name,label,'dayguild-worker'):'';
     }).join('');
 }
+function platform(label:string,method:string,content:string) {
+    return `<details class="g-platform"><summary>${label} <small>${method}</small></summary>
+        <div class="g-stack">${content}</div></details>`;
+}
+
+function terminalInstall(item:typeof unixBundles[number],paired:boolean) {
+    // Only the public app uses the production installer and profile.
+    if(globalThis.location?.origin==='https://app.dayguild.com')return `
+        <p><strong>Or install from the terminal</strong></p>
+        <p>Start in an empty folder. Download and review the installer, then press Q to exit.</p>
+        <pre>curl -fsS https://dayguild.com/install.sh -o install.sh &amp;&amp; less install.sh</pre>
+        <p>If you trust the script, install and start Connect as your regular user, without sudo.</p>
+        <pre>bash install.sh &amp;&amp; "$HOME/.local/bin/dayguild" ${paired?'resume':'--headless'}</pre>
+        ${paired?'':`<p>Open the link printed in the terminal. To restart after pairing, run</p>
+        <pre>"$HOME/.local/bin/dayguild" resume</pre>`}`;
+    return `<p><strong>Terminal</strong> · Save the download in an empty folder. Open a terminal there and run</p>
+        <pre>${item.extract} &amp;&amp;
+${item.launch} ${paired?'resume':`connect ${esc(globalThis.location?.origin)} --headless`}</pre>
+        ${paired?'':`<p>Open the printed link in your browser. To restart from the same folder, run</p>
+        <pre>${item.launch} resume</pre>`}`;
+}
+
+export function platformSetup(g:Guild) {
+    const windows=windowsBundles.filter(([file])=>g.downloads?.includes(file));
+    const win=windows.length?platform('Windows','File Explorer',`
+        <p>Check Settings → System → About → System type to choose x64 or ARM64.</p>
+        <div class="g-line">${windows.map(([file,label])=>download(file,label)).join('')}</div>
+        <p>Use Extract All, then open <strong>Dayguild Connect.exe</strong> in the extracted folder.
+        Connect registers a startup task, which may require administrator approval. This preview is unsigned. If Windows blocks it, leave security protections in place.</p>`):'';
+    return win+unixBundles.filter(item=>g.downloads?.includes(item.file)).map(item=>
+        platform(item.label,item.shell,`<div class="g-line">${download(item.file,item.label,item.filename)}</div>
+        <p>${item.desktop}</p>${terminalInstall(item,!!g.assistant?.paired)}`)).join('');
+}
+
+export function tokenSetup(g:Guild) {
+    const origin=esc(location.origin);
+    const windows=windowsBundles.some(([file])=>g.downloads?.includes(file));
+    const unix=unixBundles.filter(item=>g.downloads?.includes(item.file));
+    if(!windows&&!unix.length)return '';
+    return `<p>Extract the Connect download without opening the app. Run the command for your system, check the address and type <strong>yes</strong>. Paste the token only at the hidden prompt.</p>
+        ${windows?platform('Windows','PowerShell',`<p>Open PowerShell in the extracted folder.</p>
+        <pre>&amp; ".\\Dayguild Connect.exe" pair ${origin}</pre>
+        <p>To resume, reopen Dayguild Connect.exe.</p>`):''}
+        ${unix.map(({label,launch,folder})=>platform(label,'Terminal',`
+        <p>Open a terminal where you extracted the archive, one level above <strong>${folder}</strong>.</p>
+        <pre>${launch} pair ${origin}</pre>
+        <p>To resume later, run</p><pre>${launch} resume</pre>`)).join('')}
+        <p>Wait for the background service to start. You can then close the terminal and return here to sign in with ChatGPT.</p>`;
+}
+
 export function connectSetup(g:Guild) {
-    const links=downloads(g);
-    if(!links)return `<p>Dayguild Connect downloads are unavailable on this server. You can finish workspace setup and connect later.</p>`;
+    const platforms=platformSetup(g);
+    if(!platforms)return `<p>Dayguild Connect downloads are unavailable on this server. You can finish workspace setup and connect later.</p>`;
     return `<section class="g-stack g-connect">
         <h3>Download Dayguild Connect</h3>
-        <p>Use your ChatGPT subscription on a computer you control. Keep the app open while Dawn works.</p>
-        <div class="g-line">${links}</div>
-        ${windowsSetup(g)}
-        <ol><li>Extract the download and open Dayguild Connect.</li>
-        <li>Compare the eight digits in the app and browser. Confirm only if both match.</li>
+        <p>Choose your system. Connect includes Codex and uses your ChatGPT subscription. All agents can use your connected tools, including those in a matching local Codex profile.</p>
+        <div class="g-platforms">${platforms}</div>
+        <ol><li>Start Connect on a computer you control. Pairing installs a background service. Once it starts, you can close the terminal or SSH session.</li>
+        <li>Compare the eight digits shown by Connect and your browser. Confirm only if both match.</li>
         <li>Follow the OpenAI link and enter the separate ChatGPT sign-in code.</li></ol>
         </section>`;
 }
@@ -96,13 +143,14 @@ export async function connectReview(g:Guild,email:string,signal:AbortSignal) {
         <p>If the digits differ, cancel now. This code is only for comparing your screens.</p>
         <form data-op="approve-link" autocomplete="off">
         <label class="g-check"><input name="match" required type="checkbox">I opened Connect and these codes match.</label>
-        <p>By connecting, you authorize this computer to process your requests. OpenAI receives messages and task context. Dayguild receives results and temporary sign-in codes. Your computer keeps login and thread data.</p>
-        <small>Requests use your ChatGPT allowance. Background assignments stay off until you enable them in Codex.</small>
+        <p>By connecting, you authorize this computer to process your requests. Connect runs as a background service after logout and reboot. OpenAI receives messages and task context. Dayguild receives results and temporary sign-in codes. Your computer keeps login and thread data. All agents, including background workers, can use your connected apps, MCP servers, plugins and skills. Connect uses the local Codex profile by default when your account and workspace match.</p>
+        <label class="g-check"><input name="pairBackground" type="checkbox" ${g.pairBackground!==false?'checked':''}>Allow background work on assignments</label>
+        <small>Codex will use your ChatGPT allowance for new and existing open issues assigned to agents. You can turn this off in Codex settings.</small>
         <button type="submit" class="btn primary">Authorize and connect</button></form>`);
 }
 export async function approveConnect(data:FormData) {
     const id=current;
     if(!validId.test(id)||!data.has('match'))throw new Error('Review the code and consent before pairing.');
-    await request('/guild/link/approve','POST',{id,consent:true});
+    await request('/guild/link/approve','POST',{id,consent:true,pairBackground:data.has('pairBackground')});
     if(current===id)clearConnect();
 }

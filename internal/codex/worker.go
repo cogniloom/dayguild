@@ -13,12 +13,19 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
 
 type Worker struct {
+	// Native Connect selects the matching local account. An API request
+	// can never set a home directory or enroll a hosted runner.
+	UseCodexProfile                          bool
+	profileHome                              string
+	RuntimeReady                             func() bool
 	uid                                      uint32
+	Execution                                Execution
 	Project                                  Project
 	URL, Token, Mode, Key, State, Executable string
 	client                                   *http.Client
@@ -30,6 +37,9 @@ var errLease = errors.New("Worker lease lost")
 var errGateway = errors.New("Dayguild gateway unavailable")
 
 func (w *Worker) prepare() (*os.File, error) {
+	if err := w.ValidateExecution(); err != nil {
+		return nil, err
+	}
 	if w.Project != (Project{}) && (w.Mode != "byos" || w.Project.validate() != nil) {
 		return nil, errProject
 	}
@@ -67,8 +77,23 @@ func (w *Worker) post(ctx context.Context, path string, v any, j *Job) error {
 	req.Header.Set("Authorization", "Bearer "+w.Token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Cache-Control", "no-store")
+	if path == "claim" || path == "host/claim" {
+		req.Header.Set("X-Dayguild-Chat-MCP", "1")
+		req.Header.Set("X-Dayguild-Agent-MCP", "1")
+	}
 	if path == "claim" {
 		req.Header.Set("Prefer", "wait=25")
+		if w.Mode == "byos" && w.Execution.Mode == "auto_review" {
+			// Older gateways reject unknown JSON fields. They can safely
+			// ignore these headers and continue issuing one lease at a time.
+			req.Header.Set("X-Dayguild-Parallelism", strconv.Itoa(w.parallelism()))
+			if w.autonomous() {
+				req.Header.Set("X-Dayguild-Autonomy", "1")
+				if mode := w.recoveryMode(); mode != "" {
+					req.Header.Set("X-Dayguild-Recovery", mode)
+				}
+			}
+		}
 	}
 	res, err := w.client.Do(req)
 	if err != nil {
@@ -83,7 +108,19 @@ func (w *Worker) post(ctx context.Context, path string, v any, j *Job) error {
 	}
 	if j != nil && res.StatusCode != 204 {
 		data, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-		if err != nil || len(data) >= 1<<20 || json.Unmarshal(data, j) != nil || j.ID == "" || j.Lease == "" {
+		if err != nil || len(data) >= 1<<20 || json.Unmarshal(data, j) != nil {
+			return errGateway
+		}
+		if len(j.ReceiptChecks) > 0 {
+			if path != "claim" || j.ID != "" || j.Lease != "" || j.Kind != "" {
+				return errGateway
+			}
+			if err := w.reportReceipts(ctx, j.ReceiptChecks); err != nil {
+				return errGateway
+			}
+			return nil
+		}
+		if j.ID == "" || j.Lease == "" {
 			return errGateway
 		}
 	} else {
@@ -179,20 +216,82 @@ func (w *Worker) handle(parent context.Context, j Job) {
 	if err != nil {
 		e.Type = "error"
 		e.Error = err.Error()
+		// turn/start is the point of no return. A worker transport fault
+		// is retryable without a native receipt only before that boundary.
+		e.RuntimeFailure = j.RecoveryEnabled && (errors.Is(err, errServer) || errors.Is(err, errTimeout) || errors.Is(err, errGateway))
 	}
-	if w.event(parent, j, e) != nil {
-		log.Print("Could not confirm terminal event. Check lease state before retrying.")
+	// A transient outage may outlast one event delivery. Resend only the
+	// same terminal receipt, under the same lease, never the model turn.
+	delivery, end := context.WithTimeout(parent, 32*time.Second)
+	defer end()
+	for {
+		err := w.event(delivery, j, e)
+		if err == nil {
+			return
+		}
+		if err != errGateway || delivery.Err() != nil {
+			break
+		}
+		select {
+		case <-delivery.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
 	}
+	log.Print("Could not confirm terminal event. Check lease state before retrying.")
 }
 
 func (w *Worker) Serve(ctx context.Context) error {
+	return w.ServeReady(ctx, nil)
+}
+
+// ServeReady signals the launcher only after validation and exclusive state acquisition.
+func (w *Worker) ServeReady(ctx context.Context, ready func() error) error {
 	lock, err := w.prepare()
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
+	if ready != nil {
+		if err := ready(); err != nil {
+			return err
+		}
+	}
+	return w.dispatch(ctx, w.parallelism(), w.handle)
+}
+
+// Keep a single long poll per pairing. Concurrent work holds the state
+// lock until every process exits, including on revocation and shutdown.
+func (w *Worker) dispatch(parent context.Context, limit int, handle func(context.Context, Job)) error {
+	if w.Mode != "byos" || limit < 1 || limit > MaxParallelism {
+		limit = 1
+	}
+	ctx, cancel := context.WithCancel(parent)
+	running := make(map[string]Job, limit)
+	done := make(chan string, limit)
+	defer func() {
+		cancel()
+		for len(running) > 0 {
+			delete(running, <-done)
+		}
+	}()
 	delay := time.Second
 	for ctx.Err() == nil {
+		select {
+		case lease := <-done:
+			delete(running, lease)
+			continue
+		default:
+		}
+		if len(running) == limit {
+			select {
+			case <-ctx.Done():
+				return nil
+			case lease := <-done:
+				delete(running, lease)
+				continue
+			}
+		}
 		var j Job
 		started := time.Now()
 		err := w.post(ctx, "claim", object{"mode": w.Mode}, &j)
@@ -208,8 +307,17 @@ func (w *Worker) Serve(ctx context.Context) error {
 				delay = 0
 			}
 			if j.ID != "" {
-				w.handle(ctx, j)
-				continue
+				// Cancellation may release a server lease before the previous
+				// local process has actually exited. Fence its workspace here too.
+				if w.waitForWorkspace(ctx, j, running, done) {
+					running[j.Lease] = j
+					go func() {
+						defer func() { done <- j.Lease }()
+						handle(ctx, j)
+					}()
+					continue
+				}
+				delay = time.Second
 			}
 		}
 		select {

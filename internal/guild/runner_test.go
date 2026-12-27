@@ -51,7 +51,8 @@ func TestConnectProcess(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		t.Cleanup(cancel)
 		cmd := exec.CommandContext(ctx, filepath.Join(root, "dayguild-worker"), args...)
-		cmd.Env = []string{"PATH=" + root, "HOME=" + root, "DAYGUILD_HEADLESS=1", "SSL_CERT_FILE=" + filepath.Join(root, "ca.pem")}
+		// The fixture owns the process lifecycle, never install an OS service.
+		cmd.Env = []string{"PATH=" + root, "HOME=" + root, "DAYGUILD_HEADLESS=1", "DAYGUILD_CONTAINER=1", "SSL_CERT_FILE=" + filepath.Join(root, "ca.pem")}
 		cmd.Dir = root
 		pipe, err := cmd.StdoutPipe()
 		if err != nil {
@@ -70,10 +71,13 @@ func TestConnectProcess(t *testing.T) {
 			_ = cmd.Wait()
 		}
 	}()
+	if !sc.Scan() || !strings.Contains(sc.Text(), "container") || !strings.Contains(sc.Text(), "allowance") {
+		t.Fatal("missing container usage disclosure")
+	}
 	if !sc.Scan() {
 		t.Fatal("missing connection URL")
 	}
-	_, id, ok := strings.Cut(sc.Text(), "/#connect=")
+	id, ok := strings.CutPrefix(sc.Text(), "Open "+origin+"/#connect=")
 	if !ok || len(id) != 32 || !sc.Scan() {
 		t.Fatal("unexpected connection URL")
 	}
@@ -150,7 +154,7 @@ func TestConnectProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.call("/guild/control", `{"action":"disconnect"}`, "", 200)
-	cmd, _ = start("background")
+	cmd, _ = start("resume")
 	await(`"kind":"disconnect","state":"done"`, 6*time.Second)
 	a.call("/guild/control", `{"action":"unpair"}`, "", 200)
 }

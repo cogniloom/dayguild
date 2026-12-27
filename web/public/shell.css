@@ -12,6 +12,24 @@
 @media(max-width:700px){.login-story{flex-shrink:0;overflow:visible}.login-story h1{margin-bottom:0}.login-form-wrap{flex-shrink:0}.app-shell.menu-open .mobile-backdrop{touch-action:none}.global-header .icon-btn{min-width:36px;min-height:36px}}
 
 .oauth-login-status{display:flex;align-items:center;gap:12px;min-height:64px;padding:16px;border:1px solid var(--line);border-radius:12px;color:var(--text);font-size:14px;line-height:1.5}.oauth-login-dot{width:10px;height:10px;flex-shrink:0;border-radius:50%;background:var(--orange-ink)}.login-box .login-subtitle{line-height:1.6}
+
+.workspace-switch>span:nth-child(2){min-width:0}
+.workspace-switch strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.workspace-logo,.workspace-switch>.icon{flex-shrink:0}
+.sidebar-scroll{overflow-x:hidden;overscroll-behavior:contain}
+.sidebar-scroll .nav-section{margin:0 0 10px}
+.nav-section+.nav-section{border-top:1px solid var(--line-strong);padding-top:8px}
+.sidebar-scroll .nav-label{margin:2px 0 4px;font-size:10px;min-height:20px}
+.nav-group>summary{cursor:pointer;list-style:none}
+.nav-group>summary::-webkit-details-marker{display:none}
+.nav-item .nav-arrow{width:13px;height:13px;color:var(--muted)}
+.nav-group[open]>summary .nav-arrow{transform:rotate(90deg)}
+.nav-group[open]>summary{font-weight:650}
+.nav-group:not([open]):has(.active)>summary{color:var(--orange-ink);background:var(--orange-soft)}
+.nav-children{margin:2px 0 6px 18px;border-left:1px solid var(--line-strong);padding-left:6px}
+.nav-children .nav-item{gap:7px;min-height:32px;padding:6px 7px}
+.nav-children .icon{width:15px;height:15px}
+.sidebar-scroll .sidebar-empty{margin:0;padding:2px 10px 4px}
 .project-status{font-size:10px;font-weight:600;color:var(--muted);padding:2px 5px;border:1px solid var(--line-strong);border-radius:5px}
 .empty-state[data-project-paused]>.icon{color:var(--orange-ink)}
 .page-heading:has([data-action=pause-project]) .heading-copy{overflow-wrap:anywhere}
@@ -23,3 +41,4 @@
   .heading-actions:has([data-action=pause-project]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
   .heading-actions:has([data-action=pause-project]) .btn{width:100%;margin:0;min-height:40px}
 }
+@media(max-width:700px){.sidebar-scroll .nav-item{min-height:42px}.sidebar-scroll .nav-label button{width:32px;height:32px}}

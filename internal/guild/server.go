@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -476,6 +477,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
 	if s.secure() {
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
@@ -499,6 +501,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	budget := 300
 	if path == "/mcp" || path == "/mcp/" {
 		budget = 100
+	} else if path == "/guild/worker/live" || path == "/guild/worker/event" {
+		// Parallel turns each poll controls and deliver progress and lease
+		// heartbeats. Keep this traffic separate from browser/claim quotas.
+		budget = 160 * codex.MaxParallelism
 	}
 	if !s.limit("address/"+host+"/"+fmt.Sprint(budget), budget) {
 		fail(w, busy())
@@ -557,6 +563,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if e := s.pollLink(w, r); e != nil {
 			fail(w, e)
 		}
+		return
+	}
+	if path == "/guild/worker/mcp" {
+		s.chatMCP(w, r)
 		return
 	}
 	if strings.HasPrefix(path, "/guild/worker/") {
@@ -642,6 +652,25 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, filepath.Join(s.c.Downloads, platform))
 		return
 	}
+	if path == "/guild/task-metrics" && r.Method == "GET" {
+		values := r.URL.Query()["minutes"]
+		if len(values) != 1 {
+			fail(w, core.Bad("Choose a time window in minutes."))
+			return
+		}
+		minutes, err := strconv.Atoi(values[0])
+		if err != nil {
+			fail(w, core.Bad("Choose a whole number of minutes."))
+			return
+		}
+		metrics, err := i.svc.GuildTaskMetrics(p, minutes)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		output(w, 200, metrics)
+		return
+	}
 	if path == "/guild/me" && r.Method == "GET" {
 		v, e := i.svc.GuildView(p)
 		if e != nil {
@@ -691,7 +720,12 @@ func (s *Server) worker(w http.ResponseWriter, r *http.Request) {
 		fail(w, unauthorized())
 		return
 	}
-	if !s.limit("worker/"+parts[1]+"/"+parts[2], 160) {
+	key, budget := "worker/"+parts[1]+"/"+parts[2], 160
+	if r.URL.Path == "/guild/worker/event" || r.URL.Path == "/guild/worker/live" {
+		key += "/activity"
+		budget *= codex.MaxParallelism
+	}
+	if !s.limit(key, budget) {
 		fail(w, busy())
 		return
 	}
@@ -711,6 +745,15 @@ func (s *Server) worker(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	switch r.URL.Path {
+	case "/guild/worker/recovery":
+		var reports []codex.ReceiptResult
+		if e = decodeBody(w, r, &reports); e == nil {
+			e = i.svc.GuildRecovery(parts[2], token, reports)
+			if e == nil {
+				output(w, 204, nil)
+				return
+			}
+		}
 	case "/guild/worker/live":
 		var v struct{ ID, Lease string }
 		if e = decodeBody(w, r, &v); e == nil {
@@ -730,6 +773,12 @@ func (s *Server) worker(w http.ResponseWriter, r *http.Request) {
 		if e = decodeBody(w, r, &v); e == nil {
 			e = i.svc.GuildEvent(parts[2], token, v)
 			if e == nil {
+				// A parallel worker may already be waiting for a project or
+				// management slot. A terminal event releases that reservation.
+				switch v.Type {
+				case "result", "error", "status", "features", "thread":
+					s.wake.signal(parts[1] + "/" + parts[2])
+				}
 				output(w, 200, map[string]bool{"ok": true})
 				return
 			}

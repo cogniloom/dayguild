@@ -18,10 +18,17 @@ dayguild \- pair and run a personal Dayguild Connect worker
 .B dayguild autostart
 .BR enable " | " disable
 .br
+.B dayguild tools
+.BR status " | " paired " | " profile
+.br
+.B dayguild execution
+.BR status " | " approve-for-me " | " off
+.br
 .B dayguild studio
 .SH DESCRIPTION
 A personal worker initiates HTTPS requests to the configured Guild gateway.
-It can process one assignment at a time and requires an awake computer.
+Pairing and resume start a background service that survives logout and reboot.
+The computer must be awake.
 With no arguments it resumes the current pairing or initiates a link.
 Enable background assignments separately under Codex in Dayguild.
 .SH COMMANDS
@@ -41,11 +48,20 @@ Never pass a credential on the command line.
 Use an existing profile without launching a browser.
 .TP
 .B autostart enable
-Register the current executable for the next OS login. Pair first.
+Start the service now and on reboot. Pair first.
 .TP
 .B autostart disable
 Remove the startup entry and stop the supervised worker.
-Stop foreground processes separately with Ctrl+C.
+.TP
+.B tools
+Use status to inspect connected tools. Agents use the matching local Codex
+profile by default. Select paired to restrict them to Connect, or profile to
+restore the default. Change settings only when idle.
+.TP
+.B execution
+Local execution starts off. Use status to inspect settings, approve-for-me
+to enable commands and project edits with automatic review, or off to
+remove execution settings and project mappings.
 .TP
 .B studio
 Open an interactive client of the local Codex App Server in a separate

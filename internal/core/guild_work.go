@@ -11,16 +11,38 @@ import (
 )
 
 type GuildJob struct {
+	AgentMCP                             bool   `json:",omitempty"`
+	MCPAccessStamp                       string `json:",omitempty"`
+	ChatMCP                              bool   `json:",omitempty"`
+	ChatMCPHash                          string `json:",omitempty"`
+	Recovery, RecoveryFrom, RecoveryPair string
+	RecoveryCount, RecoveryChecks        int
+	RecoverAt                            int64
+	StartPending, NoReplay               bool
+
+	CanApprove                       bool                 `json:"canApprove,omitempty"`
+	AutonomyEnabled                  bool                 `json:"autonomyEnabled,omitempty"`
+	AutonomyRole                     string               `json:"autonomyRole,omitempty"`
+	AutonomyFrom                     string               `json:"autonomyFrom,omitempty"`
+	RequireReview                    bool                 `json:"requireReview,omitempty"`
+	Coordinated                      bool                 `json:"coordinated,omitempty"`
+	PriorTurns                       int                  `json:"priorTurns,omitempty"`
+	EvidenceFrom                     string               `json:"evidenceFrom,omitempty"`
+	EvidenceDigest                   string               `json:"evidenceDigest,omitempty"`
+	AwaitEvidence                    bool                 `json:"awaitEvidence,omitempty"`
 	Hire                             *GuildHireProposal   `json:"hire,omitempty"`
 	HiringVersion                    int64                `json:"hiringVersion,omitempty"`
 	RequireReason                    bool                 `json:"requireReason,omitempty"`
 	InternalRequest                  string               `json:"internalRequest,omitempty"`
+	LastWorkedAt                     string               `json:"lastWorkedAt,omitempty"`
 	LiveReplies                      []guildDecisionReply `json:"liveReplies,omitempty"`
 	Decision                         *guildDecisionReply  `json:"decision,omitempty"`
 	DecisionFrom                     string               `json:"decisionFrom,omitempty"`
 	HandoffFrom                      string               `json:"handoffFrom,omitempty"`
 	HandoffTargets                   []string             `json:"handoffTargets"`
 	LastCheckpoint                   string               `json:"lastCheckpoint,omitempty"`
+	ProjectCreated                   bool                 `json:"projectCreated,omitempty"`
+	ProjectID                        string               `json:"projectId,omitempty"`
 	HandoffID                        string               `json:"handoffId,omitempty"`
 	WaitingForBackground             bool                 `json:",omitempty"`
 	ConversationID, LastAck, TurnRef string
@@ -45,6 +67,8 @@ type GuildJob struct {
 	Turns                                                       int
 }
 type GuildAction struct {
+	ConversationID                                                          *string
+	PairBackground                                                          *bool
 	ID, Action, Mode, APIKey, Text, Model, Effort, ResourceID, Instructions string
 	Background, AutoClose                                                   bool
 }
@@ -92,6 +116,9 @@ func (j *GuildJob) finish(t *Tx, state, msg string) error {
 	if e := t.put(guildRun, j); e != nil {
 		return e
 	}
+	if (j.safeFailure() || j.Recovery == recoveryCheck) && t.recoveryRecord(j, t.personal(j.Owner)) != nil {
+		return nil
+	}
 	if j.Kind == "task" && j.State == "blocked" {
 		if t.isDecisionFollowup(j) {
 			return nil
@@ -106,7 +133,7 @@ func (j *GuildJob) finish(t *Tx, state, msg string) error {
 	}
 	// Routine work is visible in activity. A configured review or an
 	// uncertain result still needs attention.
-	if j.Kind == "task" && (state == "handed_off" || state == "done") {
+	if j.Kind == "task" && (state == "handed_off" || state == "done" || state == "submitted") {
 		return nil
 	}
 	if j.Kind == "task" || j.Kind == "chat" {
@@ -161,43 +188,62 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 		}
 		now := time.Now().Unix()
 		live := 0
+		statusPending, threadPending := false, false
 		for _, j := range all[GuildJob](t, guildRun) {
 			if j.Owner != p.ID || !j.live() || j.State == "review" {
 				continue
 			}
 			if j.State == "running" && j.Until <= now {
-				if e := j.finish(t, "uncertain", "Worker stopped responding. Verify the last result before retrying."); e != nil {
+				if e := j.expireLease(t, "Worker stopped responding. Verify the last result before retrying."); e != nil {
 					return e
 				}
 				continue
 			}
+			threadPending = threadPending || j.Kind == "thread"
 			if operation == "pair" || operation == "control" && (b.Action == "disconnect" || b.Action == "unpair") {
 				if e := j.finish(t, "cancelled", "Worker disconnected."); e != nil {
 					return e
 				}
-			} else if !recordPaused(t, j.RecordID) {
+			} else if (operation != "chat" || j.Kind == "chat") && !j.paused(t) {
 				live++
+				statusPending = statusPending || j.Kind == "status"
 			}
 		}
 		enqueue := func(kind string) error {
-			if live >= 32 {
+			// A full account window without a reset timestamp needs a status
+			// refresh even if waiting assignments fill the normal queue.
+			if live >= 32 && !(kind == "status" && !statusPending && a.usageWindowFull(now)) {
 				return &Problem{429, "Personal worker queue is busy. Please wait."}
 			}
 			j := newGuildJob(p.ID, kind)
+			if kind == "chat" || kind == "discover" {
+				j.TokenID, j.TokenScope = p.TokenID, p.TokenScope
+			}
 			t.silent = j.privateFeed()
 			if kind == "chat" {
+				j.ID = ID()
+				returned = j.ID
 				j.Input = b.Text
 				j.Model = b.Model
 				j.Effort = b.Effort
+				if threadPending {
+					return pendingChatChange()
+				}
+				if err := t.bindChat(a, j, b.ConversationID); err != nil {
+					return err
+				}
 			}
 			return t.put(guildRun, j)
 		}
 		reset := func() {
+			if a.BackgroundPreference == nil && a.Config.Paired {
+				previous := a.Config.Background
+				a.BackgroundPreference = &previous
+			}
 			a.Config = GuildConfig{Models: []GuildModel{}}
 			a.WorkerHash = ""
 			a.APIKey = ""
-			a.ChatThread = ""
-			a.Conversations = nil
+			a.resetConversations()
 			a.Seen = 0
 			a.DeviceUntil = 0
 		}
@@ -212,6 +258,12 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 			a.APIKey = b.APIKey
 			a.Config.Mode = b.Mode
 			a.Config.Paired = true
+			if b.PairBackground != nil {
+				a.BackgroundPreference = b.PairBackground
+			} else if a.BackgroundPreference == nil {
+				// Only an explicit preference enables background work on a new pairing.
+				a.BackgroundPreference = new(bool)
+			}
 			if e := enqueue("login"); e != nil {
 				return e
 			}
@@ -233,8 +285,7 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 					a.Config.RateLimits = nil
 					a.Config.Background = false
 					a.Config.Device = nil
-					a.ChatThread = ""
-					a.Conversations = nil
+					a.resetConversations()
 					a.APIKey = ""
 				}
 				if b.Action == "login" && a.Config.Mode == "byok" && a.APIKey == "" {
@@ -255,6 +306,7 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 			if _, _, _, e := a.resolve("", b.Model, b.Effort); e != nil {
 				return e
 			}
+			a.BackgroundPreference = &b.Background
 			a.Config.Background = b.Background
 			a.Config.AutoClose = b.AutoClose
 			if !b.Background {
@@ -286,12 +338,11 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				return e
 			}
 			if b.ResourceID == "dawn" {
-				a.ChatThread = ""
-				a.Conversations = nil
+				a.resetConversations()
 			}
 		case "chat":
 			if !a.Config.Connected || !text(b.Text, 16000) {
-				return Bad("Connect Codex and enter a message.")
+				return Bad("Connect Codex for conversation, or create a project directly with “Create a project called Atlas”.")
 			}
 			if _, _, _, e := a.resolve("dawn", b.Model, b.Effort); e != nil {
 				return e
@@ -299,12 +350,22 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 			return enqueue("chat")
 		case "job":
 			j, e := get[GuildJob](t, guildRun, b.ID)
-			if e != nil || j.Owner != p.ID || recordPaused(t, j.RecordID) {
+			if e != nil || j.Owner != p.ID || j.paused(t) {
 				return Missing()
 			}
 			switch b.Action {
 			case "cancel":
 				if !j.live() {
+					if j.safeFailure() || j.needsReceipt(time.Now().Unix()) || j.Recovery == codex.ReceiptUnknown {
+						current := decisionCandidates(all[GuildJob](t, guildRun))[decisionAssignment{j.RecordID, j.AgentID}]
+						if current == nil || current.ID != j.ID || !j.visibleTo(t, p) {
+							return Conflict()
+						}
+						j.Recovery = "stopped"
+						j.NoReplay = true
+						j.RecoverAt = 0
+						return t.put(guildRun, j)
+					}
 					return Conflict()
 				}
 				return j.finish(t, "cancelled", "Cancelled by owner.")
@@ -323,6 +384,14 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 					}
 					j.Hire = nil
 				}
+				if j.Kind == "chat" {
+					if threadPending {
+						return pendingChatChange()
+					}
+					if j.ConversationID != a.activeConversationID() || j.MemoryGeneration != a.MemoryGeneration {
+						return changedChat()
+					}
+				}
 				if j.Kind != "task" && j.Kind != "chat" {
 					return Bad("Use reconnect for account operations.")
 				}
@@ -334,21 +403,30 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 					if e != nil || !t.canRecord(p, r.ID, true) || t.closedTask(r) || !hasString(r.Assignees, j.AgentID) {
 						return Conflict()
 					}
-					for _, other := range all[GuildJob](t, guildRun) {
-						if other.ID != j.ID && other.RecordID == j.RecordID && other.AgentID == j.AgentID && other.live() {
-							return Conflict()
-						}
+					current := decisionCandidates(all[GuildJob](t, guildRun))[decisionAssignment{j.RecordID, j.AgentID}]
+					if current == nil || current.ID != j.ID {
+						return Conflict()
+					}
+					if j.AutonomyRole != "" {
+						// Explicit retries return to the assignee on a fresh context.
+						j.AutonomyRole, j.AutonomyFrom = "", ""
+						j.Coordinated = false
 					}
 					j.refreshAssignment(r)
-					j.TokenID = ""
-					j.TokenScope = ""
+					j.TokenID, j.TokenScope = p.TokenID, p.TokenScope
+				} else if j.TokenID == "" && j.TokenScope == "" {
+					j.TokenID, j.TokenScope = p.TokenID, p.TokenScope
 				}
 				j.clearLive()
+				j.Recovery, j.RecoveryFrom, j.RecoveryPair = "", "", ""
+				j.RecoveryCount, j.RecoveryChecks, j.RecoverAt = 0, 0, 0
+				j.NoReplay, j.StartPending = false, false
 				j.Activity = nil
 				j.State = "queued"
 				j.WaitingForBackground = false
+				j.AwaitEvidence, j.EvidenceFrom, j.EvidenceDigest = false, "", ""
 				j.Text = ""
-				j.Turns = 0
+				j.PriorTurns, j.Turns = 0, 0
 				j.InternalRequest = ""
 				j.LastCheckpoint = ""
 				j.HandoffTargets = nil
@@ -385,6 +463,9 @@ func (j *GuildJob) actor(t *Tx) (Principal, error) {
 		if e != nil || !t.canRecord(p, j.RecordID, true) || t.hasFieldRestrictions(p) || r.Version != j.SourceVersion || !hasString(r.Assignees, j.AgentID) || t.closedTask(r) {
 			return Principal{}, Conflict()
 		}
+		if j.AutonomyRole != "" && j.State != "review" && (t.autonomySource(j) == nil || t.personal(j.Owner).MemoryGeneration != j.MemoryGeneration || j.AutonomyRole == "dawn" && !t.canCoordinate(p)) {
+			return Principal{}, Conflict()
+		}
 		a, e := get[Resource](t, "resource", j.AgentID)
 		if e != nil || a.Archived || a.Kind != "agent" || !t.canEntity(p, "resource", mustJSON(a), false) {
 			return Principal{}, Forbidden()
@@ -400,7 +481,43 @@ func (t *Tx) worker(id, token string) (*GuildPrivate, error) {
 	}
 	return a, nil
 }
+
+func (a *GuildPrivate) usageWindowFull(now int64) bool {
+	var limits codex.Limits
+	if json.Unmarshal(a.Config.RateLimits, &limits) == nil {
+		for _, window := range []*codex.Window{limits.Primary, limits.Secondary} {
+			if window != nil && window.UsedPercent >= 100 && (window.ResetsAt == nil || *window.ResetsAt > now) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *Service) GuildClaim(id, token, mode string) (map[string]any, error) {
+	return s.GuildClaimWithOptions(id, token, mode, GuildClaimOptions{})
+}
+
+// Only an upgraded personal worker may advertise local execution limits.
+// Neither the task body nor a browser account preference sets this grant.
+type GuildClaimOptions struct {
+	// A legacy runner can only expose project_status in an unscoped chat.
+	// Both tool protocols are independent of personal execution.
+	AgentMCP    bool
+	ChatMCP     bool
+	Recovery    string
+	Parallelism int
+	Autonomy    bool
+}
+
+func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildClaimOptions) (map[string]any, error) {
+	if mode != "byos" || options.Parallelism < 1 || options.Parallelism > codex.MaxParallelism {
+		options = GuildClaimOptions{ChatMCP: options.ChatMCP, AgentMCP: options.AgentMCP}
+	}
+	if !options.Autonomy || (options.Recovery != "ready" && options.Recovery != "unavailable") {
+		options.Recovery = ""
+	}
+	limit := max(options.Parallelism, 1)
 	var reply map[string]any
 	e := s.Store.Write(Principal{}, func(t *Tx) error {
 		a, e := t.worker(id, token)
@@ -408,7 +525,10 @@ func (s *Service) GuildClaim(id, token, mode string) (map[string]any, error) {
 			return Forbidden()
 		}
 		now := time.Now().Unix()
-		if now-a.Seen >= 15 {
+		if now-a.Seen >= 15 || a.Config.Parallelism != options.Parallelism || a.Config.Autonomy != options.Autonomy || a.Config.Recovery != options.Recovery {
+			a.Config.Recovery = options.Recovery
+			a.Config.Parallelism = options.Parallelism
+			a.Config.Autonomy = options.Autonomy
 			a.Seen = now
 			t.silent = true
 			if e = t.put(guildPrivate, a); e != nil {
@@ -416,48 +536,113 @@ func (s *Service) GuildClaim(id, token, mode string) (map[string]any, error) {
 			}
 		}
 		queue := []*GuildJob{}
+		var running []codex.Job
 		jobs := all[GuildJob](t, guildRun)
 		for _, j := range jobs {
-			if j.Owner != id || recordPaused(t, j.RecordID) {
+			if j.Owner != id {
 				continue
 			}
 			if j.State == "running" {
 				if j.Until > now && j.Deadline > now {
-					return nil
+					running = append(running, codex.Job{ID: j.ID, Kind: j.Kind, ThreadID: j.ThreadID, ProjectID: j.projectID(t)})
+					if len(running) >= limit || (j.Kind != "task" && j.Kind != "chat") {
+						return nil
+					}
+					continue
 				}
-				if e = j.finish(t, "uncertain", "Heartbeat lost. Confirm existing work before retrying."); e != nil {
+				if e = j.expireLease(t, "Heartbeat lost. Confirm existing work before retrying."); e != nil {
 					return e
 				}
 			}
-			if j.State == "queued" {
+			if j.State == "queued" && (j.AutonomyRole == "" || options.Autonomy) && !j.paused(t) &&
+				(j.RecoveryFrom == "" || options.Recovery == "ready") {
 				queue = append(queue, j)
 			}
 		}
-		if len(queue) == 0 && a.Config.Connected && a.Config.Background {
-			queue, e = t.recoverAssignments(id, jobs)
+		full := a.usageWindowFull(now)
+		if options.Recovery == "unavailable" {
+			return nil
+		}
+		var receipts []codex.ReceiptCheck
+		if a.Config.Connected && a.Config.Background && !full {
+			if len(queue) == 0 {
+				queue, e = t.recoverAssignments(id, jobs, options.Autonomy)
+			}
+			if e == nil && options.Recovery == "ready" {
+				next, checks := t.recoverRuntime(a, jobs, now)
+				if next != nil {
+					queue = append(queue, next)
+				} else if len(checks) > 0 {
+					receipts = checks
+				}
+			}
+			if e == nil && len(queue) == 0 && len(receipts) == 0 && options.Autonomy {
+				queue, e = t.recoverAutonomy(id, jobs)
+			}
 			if e != nil {
 				return e
 			}
 		}
 		sort.Slice(queue, func(i, j int) bool { return guildQueueLess(queue[i], queue[j]) })
+		// Avoid a full long poll after each stale entry. Bound the amount of
+		// work under the store lock and issue at most one lease per claim.
+		checked := 0
+	candidates:
 		for _, j := range queue {
-			p, e := j.actor(t)
-			if e != nil {
-				return j.finish(t, "blocked", "Assignment, permissions or task version changed. Review before retrying.")
+			if checked >= claimBatchLimit {
+				break
 			}
-			if j.Kind == "task" && (!a.Config.Background || !a.Config.Connected) || j.Kind == "chat" && !a.Config.Connected {
+			if len(running) > 0 {
+				if j.Kind != "task" && j.Kind != "chat" {
+					// Drain running work before changing accounts or threads.
+					return nil
+				}
+				candidate := codex.Job{ID: j.ID, Kind: j.Kind, ThreadID: j.ThreadID, ProjectID: j.projectID(t)}
+				if j.Kind == "chat" {
+					candidate.ThreadID = a.ChatThread
+				}
+				for _, active := range running {
+					if !candidate.CanOverlap(active) {
+						continue candidates
+					}
+				}
+			}
+			checked++
+			if j.RecoveryFrom != "" && j.Turns == 0 {
+				j.At = Now()
+			}
+			p, e := j.actor(t)
+			var block string
+			switch {
+			case e != nil:
+				block = "Assignment, permissions or task version changed. Review before retrying."
+			case j.Kind == "task" && (!a.Config.Background || !a.Config.Connected) || j.Kind == "chat" && !a.Config.Connected:
+				block = "An authorized connection is required."
 				if j.Kind == "task" && j.Turns == 0 {
 					j.WaitingForBackground = true
-					return j.finish(t, "blocked", waitingForBackground)
+					block = waitingForBackground
 				}
-				return j.finish(t, "blocked", "An authorized connection is required.")
-			}
-			if j.Kind == "thread" {
+			case j.Kind == "chat" && j.ConversationID != "" && (j.ConversationID != a.activeConversationID() || j.MemoryGeneration != a.MemoryGeneration):
+				block = "This conversation changed before the message was sent. Open a chat to send it again."
+			case j.Kind == "thread":
 				conv := a.conversation(j.ConversationID)
 				if mode != "byos" || !a.Config.Connected || conv == nil || j.Operation == nil || j.MemoryGeneration != a.MemoryGeneration {
-					return j.finish(t, "blocked", "Conversation no longer available.")
+					block = "Conversation no longer available."
+				} else {
+					j.ThreadID = conv.RunnerID
 				}
-				j.ThreadID = conv.RunnerID
+			case full && j.Kind == "task" && j.Turns == 0:
+				// All remaining entries are tasks for this member. Leave first
+				// turns intact until reset or a status refresh reports capacity.
+				return nil
+			case full && (j.Kind == "task" || j.Kind == "chat"):
+				block = usageWindowBlock
+			}
+			if block != "" {
+				if err := j.finish(t, "blocked", block); err != nil {
+					return err
+				}
+				continue
 			}
 			prompt, instructions, projectID := j.Input, "", ""
 			if j.Kind == "task" || j.Kind == "chat" {
@@ -472,19 +657,17 @@ func (s *Service) GuildClaim(id, token, mode string) (map[string]any, error) {
 					}
 				}
 				j.MemoryGeneration = a.MemoryGeneration
-				var limits codex.Limits
-				if json.Unmarshal(a.Config.RateLimits, &limits) == nil {
-					for _, window := range []*codex.Window{limits.Primary, limits.Secondary} {
-						if window != nil && window.UsedPercent >= 100 && (window.ResetsAt == nil || *window.ResetsAt > now) {
-							return j.finish(t, "blocked", "Your Codex usage window is full. Refresh your connection and retry after the reset.")
-						}
-					}
-				}
 				var extra string
-				j.Model, j.Effort, extra, e = a.resolve(j.AgentID, j.Model, j.Effort)
+				j.Model, j.Effort, extra, e = a.resolve(j.workerRole(), j.Model, j.Effort)
 				if e != nil {
-					return j.finish(t, "blocked", "Model or effort no longer available. Review your settings.")
+					if err := j.finish(t, "blocked", "Model or effort no longer available. Review your settings."); err != nil {
+						return err
+					}
+					continue
 				}
+				dawnChat := j.Kind == "chat" && j.AgentID == "dawn"
+				j.AgentMCP = options.AgentMCP && (dawnChat || j.Kind == "task")
+				j.ChatMCP = !j.AgentMCP && options.ChatMCP && dawnChat && j.TokenID == "" && j.TokenScope == ""
 				prompt, instructions, projectID = t.guildPrompt(p, a, j, jobs)
 				if extra != "" {
 					instructions += "\n" + extra
@@ -495,13 +678,43 @@ func (s *Service) GuildClaim(id, token, mode string) (map[string]any, error) {
 			}
 			j.State = "running"
 			if j.Kind == "task" {
+				j.AutonomyEnabled = options.Autonomy && j.TokenID == "" && j.TokenScope == ""
 				j.RequireReason = true
+				j.LastWorkedAt = Now()
 			}
 			j.Turns++
 			j.Lease = Secret()
 			j.Until = now + 45
 			j.Deadline = now + 920
 			reply = map[string]any{"id": j.ID, "kind": j.Kind, "lease": j.Lease, "prompt": prompt, "instructions": instructions, "projectId": projectID, "threadId": j.ThreadID, "model": j.Model, "effort": j.Effort}
+			if j.AgentMCP {
+				reply["agentMcp"] = true
+			}
+			if options.AgentMCP && mode == "byos" && j.TokenID == "" && j.TokenScope == "" &&
+				(j.AgentMCP || j.Kind == "discover" || j.Kind == "thread") {
+				reply["personalTools"] = true
+			}
+			if j.ChatMCP || j.AgentMCP {
+				reply["chatMcpToken"] = j.newChatMCPToken(s.TenantID)
+			}
+			if j.AutonomyRole == "qa" {
+				reply["reviewOnly"] = true
+			}
+			// A positive grant is required at both ends. A legacy gateway,
+			// scoped token, hosted runner or ordinary chat cannot opt in.
+			j.CanApprove = false
+			if j.Kind == "task" && mode == "byos" && options.Parallelism > 0 && j.TokenID == "" && j.TokenScope == "" {
+				reply["executionAllowed"] = true
+				if options.Recovery == "ready" && j.Turns == 1 {
+					j.StartPending = true
+					j.RecoveryPair = a.recoveryPair()
+					reply["recoveryEnabled"] = true
+				}
+				if j.AutonomyRole != "qa" {
+					j.CanApprove = true
+					reply["humanApproval"] = true
+				}
+			}
 			if j.Kind == "task" || j.Kind == "chat" {
 				reply["interactive"] = true
 			}
@@ -516,6 +729,9 @@ func (s *Service) GuildClaim(id, token, mode string) (map[string]any, error) {
 			}
 			t.silent = j.privateFeed()
 			return t.put(guildRun, j)
+		}
+		if len(receipts) > 0 {
+			reply = map[string]any{"receiptChecks": receipts}
 		}
 		return nil
 	})
@@ -558,8 +774,28 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 		if v.Type == "progress" && j.TurnID != "" && v.Interactive && j.TurnRef == "" {
 			j.TurnRef = ID()
 		}
+		// Record work up to a question or result, and from the acknowledgement
+		// that resumes a turn. Waiting heartbeats and human edits do not count.
+		wasWorking := j.activelyWorking(now)
+		if j.Kind == "task" && wasWorking {
+			j.LastWorkedAt = Now()
+		}
+		// Preserve evidence of activity even after a later snapshot rolls it off.
+		if v.Activity != nil && (len(v.Activity.Items) > 0 || v.Activity.Diff != "") {
+			j.NoReplay = true
+		}
+		// Even a resolved prompt or a steering message forbids automatic replay.
+		if v.Question != nil || j.Question != nil || j.Pending != nil || v.Ack != "" {
+			j.NoReplay = true
+		}
+		if v.Type == "progress" || v.TurnID != "" || v.Activity != nil {
+			j.StartPending = false
+		}
 		if err := j.updateLive(t, v); err != nil {
 			return err
+		}
+		if j.Kind == "task" && !wasWorking && j.activelyWorking(now) {
+			j.LastWorkedAt = Now()
 		}
 		// A confirmed interrupt may already have ended or requeued the turn.
 		if j.State != "running" {
@@ -601,6 +837,9 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 			}
 			a.Config.Device = nil
 			a.Config.Connected = v.Connected && j.Kind != "disconnect"
+			if a.Config.Connected && a.BackgroundPreference != nil {
+				a.Config.Background = *a.BackgroundPreference
+			}
 			a.Config.LiveSupported = a.Config.Connected && v.LiveSupported
 			a.Config.Models = []GuildModel{}
 			for _, m := range v.Models {
@@ -609,8 +848,7 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 			a.Config.RateLimits = mustJSON(v.RateLimits)
 			if !a.Config.Connected {
 				a.Config.Features = nil
-				a.ChatThread = ""
-				a.Conversations = nil
+				a.resetConversations()
 				a.Config.Background = false
 			}
 			if e = t.put(guildPrivate, a); e != nil {
@@ -631,8 +869,17 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 			if j.Kind != "task" || !a.Config.Background {
 				return Forbidden()
 			}
-			return j.apply(t, p, v.Outcome, v.Handoff, v.Text, a.Config.AutoClose)
+			return j.autonomousResult(t, p, a, v.Outcome, v.Handoff, v.Text)
 		case "error":
+			if v.RuntimeFailure && !j.NoReplay && j.RecoveryPair == a.recoveryPair() && j.Turns == 1 {
+				// Even if the server accepted the ready event, a failed acknowledgement
+				// leaves the worker before turn/start and permits a fresh attempt.
+				if !v.Uncertain && j.TurnID == "" && j.noToolActivity() {
+					j.scheduleRecovery(recoveryStartup, now)
+				} else if v.Uncertain && j.ThreadID != "" && j.TurnID != "" && j.noToolActivity() {
+					j.Recovery = recoveryCheck
+				}
+			}
 			state := "failed"
 			if v.Uncertain {
 				state = "uncertain"
@@ -670,6 +917,9 @@ func (j *GuildJob) apply(t *Tx, p Principal, outcome, handoff, msg string, appro
 				return j.reconsider(t, msg)
 			}
 		}
+		// Infrastructure failures, uncertain stops and user questions never
+		// qualify for an automatic evidence follow-up.
+		j.AwaitEvidence = j.RequireReason && taskDecision(msg, r.Key) == nil
 		return j.finish(t, "blocked", msg)
 	case "continue":
 		// Do not pay for another turn that just repeats the same checkpoint.
@@ -678,7 +928,7 @@ func (j *GuildJob) apply(t *Tx, p Principal, outcome, handoff, msg string, appro
 			return j.finish(t, "blocked", "The agent repeated its checkpoint. Review before retrying.\n"+msg)
 		}
 		j.LastCheckpoint = checkpoint
-		if j.Turns >= 8 {
+		if j.PriorTurns+j.Turns >= 8 {
 			return j.finish(t, "blocked", "Turn limit reached. "+msg)
 		}
 		j.clearLive()
@@ -777,7 +1027,7 @@ func (s *Service) ExpireGuildLeases() error {
 					return err
 				}
 			}
-			if e := j.finish(t, "uncertain", "Connection lost. Verify the last result before retrying."); e != nil {
+			if e := j.expireLease(t, "Connection lost. Verify the last result before retrying."); e != nil {
 				return e
 			}
 		}

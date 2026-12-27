@@ -47,24 +47,31 @@ func (s *Service) createBase(p Principal, kind, name, prefix, parent string, cal
 	b.ParentID = parent
 	var result any = b
 	err := s.writeRequest(p, call, &result, func(t *Tx) error {
-		for _, existing := range all[Base](t, "base") {
-			b.Currency = existing.Currency
-			break
-		}
-		if e := validateBase(t, b); e != nil {
-			return e
-		}
-		if e := t.put("base", b); e != nil {
-			return e
-		}
-		if e := defaultViews(t, b); e != nil {
-			return e
-		}
-		t.event("base.created", b.ID, b.Name, map[string]string{"template": kind})
-		return nil
+		return insertBase(t, b)
 	})
 	return result, err
 }
+
+// insertBase is shared by the normal template command and Dawn. The
+// caller supplies the authorized write transaction, including plan checks.
+func insertBase(t *Tx, b *Base) error {
+	for _, existing := range all[Base](t, "base") {
+		b.Currency = existing.Currency
+		break
+	}
+	if e := validateBase(t, b); e != nil {
+		return e
+	}
+	if e := t.put("base", b); e != nil {
+		return e
+	}
+	if e := defaultViews(t, b); e != nil {
+		return e
+	}
+	t.event("base.created", b.ID, b.Name, map[string]string{"template": b.Kind})
+	return nil
+}
+
 func (s *Service) SeedDemo() error {
 	return s.Store.Write(Principal{ID: "system", Name: "Example workspace", Role: "admin"}, func(t *Tx) error {
 		if len(all[Base](t, "base")) > 0 {

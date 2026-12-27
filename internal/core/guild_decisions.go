@@ -101,6 +101,9 @@ func (t *Tx) pendingDecision(p Principal, j *GuildJob) *GuildDecisionPrompt {
 // same-member handoffs, including ones predating the inbox. Never reuse
 // the previous agent's answer as authority for the recipient.
 func (t *Tx) isDecisionFollowup(j *GuildJob) bool {
+	if j.Question != nil && j.Question.Approval != nil {
+		return false
+	}
 	if len(j.LiveReplies) > 0 || j.DecisionFrom != "" {
 		return true
 	}
@@ -128,8 +131,26 @@ func (t *Tx) priorDecision(j *GuildJob) *GuildJob {
 	if j.DecisionFrom == "" {
 		return nil
 	}
+	// An evidence check may carry the same earlier answer. Trace its
+	// original receipt without changing it or copying a different job's reply.
+	for depth := 0; j.EvidenceFrom != "" || j.RecoveryFrom != ""; depth++ {
+		if depth >= 8 {
+			return nil
+		}
+		from := j.EvidenceFrom
+		if j.RecoveryFrom != "" {
+			from = j.RecoveryFrom
+		}
+		source, e := get[GuildJob](t, guildRun, from)
+		if e != nil || (j.RecoveryFrom != "" && !source.safeFailure()) || (j.RecoveryFrom == "" && source.State != "blocked") || source.Owner != j.Owner || source.AgentID != j.AgentID || source.AutonomyRole != j.AutonomyRole ||
+			source.RecordID != j.RecordID || source.SourceVersion != j.SourceVersion || source.DecisionFrom != j.DecisionFrom ||
+			source.MemoryGeneration != j.MemoryGeneration || source.PriorTurns+source.Turns != j.PriorTurns {
+			return nil
+		}
+		j = source
+	}
 	prev, e := get[GuildJob](t, guildRun, j.DecisionFrom)
-	if e != nil || prev.Owner != j.Owner || prev.AgentID != j.AgentID || prev.RecordID != j.RecordID || prev.SourceVersion != j.SourceVersion || prev.Decision == nil || prev.Decision.FollowupID != j.ID {
+	if e != nil || prev.Owner != j.Owner || prev.AgentID != j.AgentID || prev.AutonomyRole != j.AutonomyRole || prev.RecordID != j.RecordID || prev.SourceVersion != j.SourceVersion || prev.Decision == nil || prev.Decision.FollowupID != j.ID {
 		return nil
 	}
 	return prev
@@ -206,7 +227,7 @@ func (t *Tx) decisionInbox(p Principal, jobs, visible []*GuildJob) ([]GuildDecis
 			prompt = t.pendingDecision(p, j)
 		}
 		// Keep the receipt visible on reload between submission and runner acknowledgement.
-		awaiting := j.Pending != nil && (j.Pending.Kind == "answer" || j.Pending.Kind == "decision")
+		awaiting := j.Pending != nil && (j.Pending.Kind == "answer" || j.Pending.Kind == "approval" || j.Pending.Kind == "decision")
 		if prompt == nil && j.Decision == nil && len(j.LiveReplies) == 0 && !awaiting {
 			continue
 		}
@@ -232,6 +253,9 @@ func (t *Tx) decisionInbox(p Principal, jobs, visible []*GuildJob) ([]GuildDecis
 				continue
 			}
 			card.Key, card.Title, card.ProjectID, card.ProjectName, card.AgentName = r.Key, r.Title, base.ID, base.Name, agent.Name
+			if label := j.runLabel(); label != "" {
+				card.AgentName = label
+			}
 		}
 		for i := range j.LiveReplies {
 			answered = append(answered, t.answeredCard(card, &j.LiveReplies[i], p.ID))
@@ -328,6 +352,7 @@ func (t *Tx) answerDecision(j *GuildJob, prompt *GuildDecisionPrompt, answer str
 	}
 	next := assignmentJob(j.Owner, r, j.AgentID)
 	next.DecisionFrom = j.ID
+	next.continueRole(j)
 	next.TokenID, next.TokenScope = j.TokenID, j.TokenScope
 	next.Trail, next.HandoffFrom = j.Trail, j.HandoffFrom
 	a := t.personal(j.Owner)

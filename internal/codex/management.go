@@ -12,24 +12,28 @@ import (
 // Features is deliberately a projection. Provider URLs, config, tokens,
 // plugin files and any machine-local paths must stay with the owner.
 type Features struct {
-	Version   string   `json:"version"`
-	Skills    []string `json:"skills"`
-	Plugins   []string `json:"plugins"`
-	Apps      []string `json:"apps"`
-	MCP       []string `json:"mcp"`
-	Profiles  []string `json:"profiles"`
-	Providers []string `json:"providers"`
-	Features  []string `json:"features"`
-	Warnings  []string `json:"warnings"`
+	// Local CLI counts include entries beyond the bounded browser preview.
+	CallableApps   int      `json:"-"`
+	EnabledPlugins int      `json:"-"`
+	EnabledSkills  int      `json:"-"`
+	Version        string   `json:"version"`
+	Skills         []string `json:"skills"`
+	Plugins        []string `json:"plugins"`
+	Apps           []string `json:"apps"`
+	MCP            []string `json:"mcp"`
+	Profiles       []string `json:"profiles"`
+	Providers      []string `json:"providers"`
+	Features       []string `json:"features"`
+	Warnings       []string `json:"warnings"`
 }
 type Operation struct {
 	Action string `json:"action"`
 	Text   string `json:"text,omitempty"`
 }
 type entry struct {
-	Name, ID                               string
-	Enabled, IsEnabled, Installed, Allowed bool
-	Skills, Plugins                        []entry
+	Name, ID, RuntimeName                 string
+	Enabled, Callable, Installed, Allowed bool
+	Skills, Plugins                       []entry
 }
 
 func (s *server) discover(ctx context.Context) (*Features, error) {
@@ -41,15 +45,23 @@ func (s *server) discover(ctx context.Context) (*Features, error) {
 		method string
 		dest   *[]string
 	}{
-		{"skills/list", &f.Skills}, {"plugin/installed", &f.Plugins}, {"app/list", &f.Apps}, {"mcpServerStatus/list", &f.MCP}, {"permissionProfile/list", &f.Profiles}, {"modelProvider/list", &f.Providers}, {"experimentalFeature/list", &f.Features},
+		{"skills/list", &f.Skills}, {"plugin/installed", &f.Plugins}, {"app/installed", &f.Apps}, {"mcpServerStatus/list", &f.MCP}, {"permissionProfile/list", &f.Profiles}, {"modelProvider/list", &f.Providers}, {"experimentalFeature/list", &f.Features},
 	} {
 		var r struct {
-			Data, Marketplaces []entry
-			NextCursor         string
+			Data, Marketplaces, Apps []entry
+			NextCursor               string
 		}
-		if err := s.call(ctx, q.method, object{}, &r); err != nil {
+		params := object{}
+		if q.method == "app/installed" {
+			params["forceRefresh"] = true
+		}
+		if q.method == "mcpServerStatus/list" {
+			params["detail"] = "toolsAndAuthOnly"
+			params["limit"] = 8
+		}
+		if err := s.call(ctx, q.method, params, &r); err != nil {
 			if !errors.Is(err, errRPC) {
-				return nil, err
+				return nil, fmt.Errorf("%s: %w", q.method, err)
 			}
 			f.Warnings = append(f.Warnings, q.method+" unavailable")
 			continue
@@ -59,7 +71,8 @@ func (s *server) discover(ctx context.Context) (*Features, error) {
 				Data       []entry
 				NextCursor string
 			}
-			if err := s.call(ctx, q.method, object{"cursor": r.NextCursor}, &next); err != nil {
+			params["cursor"] = r.NextCursor
+			if err := s.call(ctx, q.method, params, &next); err != nil {
 				if errors.Is(err, errRPC) {
 					break
 				}
@@ -73,6 +86,8 @@ func (s *server) discover(ctx context.Context) (*Features, error) {
 		}
 		list := r.Data
 		switch q.method {
+		case "app/installed":
+			list = r.Apps
 		case "plugin/installed":
 			list = nil
 			for _, p := range r.Marketplaces {
@@ -84,11 +99,29 @@ func (s *server) discover(ctx context.Context) (*Features, error) {
 				list = append(list, dir.Skills...)
 			}
 		}
+		for _, v := range list {
+			if !v.Enabled {
+				continue
+			}
+			switch q.method {
+			case "plugin/installed":
+				f.EnabledPlugins++
+			case "app/installed":
+				if v.Callable {
+					f.CallableApps++
+				}
+			case "skills/list":
+				f.EnabledSkills++
+			}
+		}
 		if len(list) > 256 || r.NextCursor != "" {
 			f.Warnings = append(f.Warnings, q.method+" shows a limited selection")
 		}
 		for _, v := range list[:min(len(list), 256)] {
 			name := strings.TrimSpace(v.Name)
+			if name == "" {
+				name = v.RuntimeName
+			}
 			if name == "" {
 				name = v.ID
 			}
@@ -104,9 +137,11 @@ func (s *server) discover(ctx context.Context) (*Features, error) {
 				if !v.Allowed {
 					name += " (restricted)"
 				}
-			case "app/list":
-				if !v.IsEnabled {
+			case "app/installed":
+				if !v.Enabled {
 					name += " (off)"
+				} else if !v.Callable {
+					name += " (unavailable)"
 				}
 			}
 			*q.dest = append(*q.dest, name)
@@ -121,6 +156,13 @@ func (w *Worker) manage(ctx context.Context, s *server, j Job, e *Event) (bool, 
 	switch j.Kind {
 	case "discover":
 		f, err := s.discover(ctx)
+		if f != nil && w.Mode == "byos" {
+			if s.personal {
+				f.Version += " · Codex profile"
+			} else {
+				f.Version += " · Connect profile"
+			}
+		}
 		if err != nil {
 			return true, err
 		}
@@ -131,7 +173,11 @@ func (w *Worker) manage(ctx context.Context, s *server, j Job, e *Event) (bool, 
 		if w.Mode != "byos" || j.Operation == nil || !identifier.MatchString(j.ThreadID) {
 			return true, errServer
 		}
-		return true, s.manageThread(ctx, j.ThreadID, *j.Operation, e)
+		err := s.manageThread(ctx, j.ThreadID, *j.Operation, e)
+		if err == nil && s.personal && j.Operation.Action == "fork" {
+			err = w.recordProfileThread(e.ThreadID)
+		}
+		return true, err
 	}
 	return false, nil
 }

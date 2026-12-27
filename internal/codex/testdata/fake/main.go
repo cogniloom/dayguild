@@ -13,6 +13,34 @@ import (
 
 type dict = map[string]any
 
+// Echo the MCP settings passed to the disposable peer so the real worker
+// can verify its effective server configuration. Never resolve a bearer.
+func mcpSettings() dict {
+	servers := dict{}
+	for _, arg := range os.Args[2:] {
+		settings, ok := strings.CutPrefix(arg, "mcp_servers={")
+		if !ok {
+			continue
+		}
+		name, fields, ok := strings.Cut(settings, "={")
+		if !ok {
+			continue
+		}
+		server := dict{"enabled": true}
+		for _, key := range []string{"enabled", "url", "bearer_token_env_var", "enabled_tools"} {
+			_, raw, found := strings.Cut(fields, key+"=")
+			if found {
+				var value any
+				if json.NewDecoder(strings.NewReader(raw)).Decode(&value) == nil {
+					server[key] = value
+				}
+			}
+		}
+		servers[name] = server
+	}
+	return servers
+}
+
 func main() {
 	if len(os.Args) < 2 || os.Args[1] != "app-server" {
 		os.Exit(1)
@@ -41,6 +69,8 @@ func main() {
 			answer["userAgent"] = "dayguild-offline-fake"
 		case "initialized":
 			continue
+		case "config/read":
+			answer["config"] = dict{"mcp_servers": mcpSettings()}
 		case "account/read":
 			answer["requiresOpenaiAuth"] = true
 			if _, err := os.Stat(marker); err == nil {
@@ -69,7 +99,7 @@ func main() {
 			answer["data"] = []dict{{"skills": []dict{{"name": "design", "enabled": true, "path": "/tmp/local-private"}}}}
 		case "plugin/installed":
 			answer["marketplaces"] = []dict{}
-		case "app/list", "mcpServerStatus/list", "permissionProfile/list", "modelProvider/list", "experimentalFeature/list":
+		case "app/installed", "mcpServerStatus/list", "permissionProfile/list", "modelProvider/list", "experimentalFeature/list":
 			answer["data"] = []dict{{"name": "Sample entry", "enabled": true, "allowed": true, "isEnabled": true}}
 		case "thread/fork":
 			answer["thread"] = dict{"id": "branch-1"}

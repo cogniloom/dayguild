@@ -6,7 +6,7 @@
 [![CI](https://github.com/cogniloom/dayguild/actions/workflows/ci.yml/badge.svg)](https://github.com/cogniloom/dayguild/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-Give an agent a task, follow its progress on the board, and answer questions where the work happens. Dayguild keeps the assignment, conversation, result and review together. Dawn, your first assistant, helps turn a goal into a project and a team.
+Give an agent a task, follow its progress on the board, and answer questions where the work happens. Dayguild keeps the assignment, conversation, result and review together. Chat with Dawn, ask a follow-up in the same thread, or return to an earlier chat. Dawn and assigned agents can look up project status and other permitted Guild records on demand.
 
 ## Technical documentation
 
@@ -17,9 +17,11 @@ Use the [architecture diagrams](https://dayguild.com/docs/architecture/) to foll
 ## Try it with your own Codex account
 
 1. [Create a Guild](https://app.dayguild.com/guild/login?mode=signup) and tell Dawn what you want to get done.
-2. Install [Dayguild Connect](https://dayguild.com/downloads/) on a computer you control. Compare the pairing code, approve it and sign in to Codex with your own eligible account. Keep the computer awake while it works.
+2. Install [Dayguild Connect](https://dayguild.com/downloads/) on a computer you control. Compare the pairing code, approve it and sign in to Codex with your own eligible account. Pairing starts a background service. Keep the computer awake while it works.
 3. Choose an agent, model and reasoning level. Assign a task, such as “Read the project description and draft a launch checklist for review.” You decide whether agents can start automatically and close tasks.
 4. Review the result, ask for a change or reassign the task. If the computer goes offline, queued work waits for it to reconnect.
+
+Personal Connect uses your matching local Codex profile and connected tools by default. Check availability with `dayguild tools status`. To keep agents on the separate Connect profile, run `dayguild tools paired` when idle. [Local command execution](https://dayguild.com/docs/configure/) starts off and requires separate permission on the paired computer.
 
 The public beta includes one Guild, one portfolio, five projects and up to three invited teammates. Model access and usage limits come from your provider. The hosted runner uses a separately supplied API key. [Rembero](https://rembero.com/) memory is optional. Approving identity access shares no notes. You choose and preview a specific note before using it with an agent.
 
@@ -29,7 +31,7 @@ Open a project and select **Import**. Choose the source product, review the colu
 
 Read the hosted [privacy policy](https://dayguild.com/privacy/), [terms of service](https://dayguild.com/terms/) and [imprint](https://dayguild.com/imprint/). If you run a separate service, publish your own notices. The [software license](LICENSE) is independent of hosted-service terms.
 
-For Connect, see the [installation guides](https://dayguild.com/docs/install/), [system settings](https://dayguild.com/docs/configure/), [startup at login](https://dayguild.com/docs/autostart/), [troubleshooting](https://dayguild.com/docs/troubleshooting/) and [uninstall instructions](https://dayguild.com/docs/uninstall/).
+For Connect, see the [installation guides](https://dayguild.com/docs/install/), [system settings](https://dayguild.com/docs/configure/), [the background service](https://dayguild.com/docs/autostart/), [troubleshooting](https://dayguild.com/docs/troubleshooting/) and [uninstall instructions](https://dayguild.com/docs/uninstall/).
 
 ## Run the project board locally
 

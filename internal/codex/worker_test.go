@@ -2,8 +2,10 @@ package codex
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -87,7 +89,10 @@ func mock() {
 		case "account/rateLimits/read":
 			answer["rateLimits"] = object{"primary": object{"usedPercent": 58}, "credits": "private"}
 		case "thread/resume", "thread/start":
-			if scenario == "resume" && r.Params["threadId"] != "thread-A" || r.Params["sandbox"] != "read-only" || r.Params["approvalPolicy"] != "on-request" {
+			if scenario == "resume" && (r.Method != "thread/resume" || r.Params["threadId"] != "thread-A" || r.Params["excludeTurns"] != true) {
+				return
+			}
+			if r.Method == "thread/start" && r.Params["excludeTurns"] != nil || r.Params["sandbox"] != "read-only" || r.Params["approvalPolicy"] != "on-request" {
 				return
 			}
 			answer["thread"] = object{"id": "thread-A"}
@@ -204,6 +209,61 @@ func TestWorkerJobs(t *testing.T) {
 type mockHTTP func(*http.Request) (*http.Response, error)
 
 func (f mockHTTP) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestChatMCPScope(t *testing.T) {
+	const secret = "local-chat-lease-token"
+	client := &http.Client{Transport: mockHTTP(func(r *http.Request) (*http.Response, error) {
+		header := r.Header.Get("X-Dayguild-Chat-MCP")
+		agent := r.Header.Get("X-Dayguild-Agent-MCP")
+		if r.URL.Path == "/guild/worker/event" {
+			if header != "" || agent != "" {
+				t.Error("capability advertised outside claims")
+			}
+			return &http.Response{StatusCode: 204, Body: http.NoBody}, nil
+		}
+		if header != "1" || agent != "1" {
+			t.Error("missing MCP negotiation")
+		}
+		body := `{"kind":"chat","id":"id","lease":"lease","chatMcpToken":"` + secret + `"}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := Worker{Mode: "byos", State: t.TempDir(), Token: "worker", URL: "https://example.org", Executable: exe, client: client}
+	if err := os.Mkdir(filepath.Join(w.State, "work"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"claim", "host/claim"} {
+		var j Job
+		if err := w.post(context.Background(), path, object{}, &j); err != nil || j.ChatMCPToken != secret {
+			t.Fatal("missing chat capability")
+		}
+	}
+	if err := w.post(context.Background(), "event", object{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []Job{{Kind: "task", ChatMCPToken: secret}, {Kind: "chat", ChatMCPToken: w.Token}, {Kind: "chat", ChatMCPToken: "bad\nheader"}} {
+		if _, err := w.startForJob(invalid); err != errGateway {
+			t.Fatal("invalid chat capability accepted")
+		}
+	}
+	for _, j := range []Job{{Kind: "chat", ChatMCPToken: secret}, {Kind: "chat"}, {Kind: "task"}, {Kind: "thread"}} {
+		s, err := w.startForJob(j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.close()
+		args := strings.Join(s.cmd.Args, " ")
+		env := strings.Join(s.cmd.Env, "\n")
+		want := j.ChatMCPToken != ""
+		if strings.Contains(args, secret) || strings.Contains(args, w.URL+chatMCPPath) != want || strings.Contains(env, chatMCPEnv+"="+secret) != want {
+			t.Error("chat lookup escaped its process scope")
+		}
+	}
+}
+
 func TestTransport(t *testing.T) {
 	n := 0
 	client := &http.Client{Transport: mockHTTP(func(r *http.Request) (*http.Response, error) {
@@ -315,7 +375,7 @@ func TestSubscriptionPipeline(t *testing.T) {
 }
 
 func TestScopedProposals(t *testing.T) {
-	w := Worker{State: t.TempDir(), Project: Project{ID: "base1", Path: t.TempDir(), Files: "plan.md"}}
+	w := Worker{State: t.TempDir(), Project: Project{ID: "base1", Path: t.TempDir(), Files: "plan.md,plan.md"}}
 	path := filepath.Join(w.Project.Path, "plan.md")
 	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
 		t.Fatal(err)
@@ -326,8 +386,8 @@ func TestScopedProposals(t *testing.T) {
 	}
 	j.ProjectID = "base1"
 	files, err := w.Project.attach(&j)
-	if err != nil || len(files) != 1 || !strings.Contains(j.Prompt, "original") {
-		t.Fatal("missing snapshot")
+	if err != nil || len(files) != 1 || !strings.HasSuffix(j.Prompt, `[{"name":"plan.md","content":"original"}]`) {
+		t.Fatal("expected one snapshot with only the filename and text")
 	}
 	e := Event{Outcome: "complete"}
 	if w.stage(files, []proposal{{"../plan.md", "invalid"}}, &e) == nil {
@@ -340,6 +400,12 @@ func TestScopedProposals(t *testing.T) {
 	artifacts, _ := filepath.Glob(filepath.Join(w.State, "proposal-*.json"))
 	if string(data) != "original" || len(artifacts) != 1 {
 		t.Fatal("expected staged changes only")
+	}
+	var staged []fileVersion
+	data, err = os.ReadFile(artifacts[0])
+	want := fileVersion{Name: "plan.md", Before: fmt.Sprintf("%x", sha256.Sum256([]byte("original"))), Content: "new"}
+	if err != nil || json.Unmarshal(data, &staged) != nil || len(staged) != 1 || staged[0] != want {
+		t.Fatal("expected local proposal with the original file digest")
 	}
 	if err := os.Symlink(path, filepath.Join(w.Project.Path, "link.md")); err != nil {
 		const privilegeNotHeld = syscall.Errno(1314)

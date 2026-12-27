@@ -16,7 +16,7 @@ import (
 )
 
 var profileID = regexp.MustCompile(`^pair-[0-9]{1,20}$`)
-var usage = errors.New("Usage: " + workerCommand + " connect [https://origin] [--headless] | pair https://origin | resume [pair-ID] | autostart enable|disable")
+var usage = errors.New("Usage: " + workerCommand + " connect [https://origin] [--headless] | pair https://origin | resume [pair-ID] | autostart enable|disable | execution approve-for-me [1-4] | execution status|off | tools profile|paired|status")
 
 func readLine(ctx context.Context, in io.Reader) (string, error) {
 	result := make(chan string, 1)
@@ -59,18 +59,23 @@ func store(root, origin, token string) (string, error) {
 			return "", err
 		}
 	}
-	f, err := os.CreateTemp(root, "current-")
+	return id, writePrivate(filepath.Join(root, "current"), []byte(id))
+}
+
+func writePrivate(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".dayguild-")
 	if err != nil {
-		return "", err
+		return err
 	}
-	_, err = f.WriteString(id)
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
-	return id, os.Rename(f.Name(), filepath.Join(root, "current"))
+	return os.Rename(f.Name(), path)
 }
 
 func load(root, id string) (codex.Worker, error) {
@@ -121,7 +126,7 @@ func interactive(ctx context.Context, args []string) (codex.Worker, error) {
 			return empty, errors.New("Install the Codex CLI before pairing")
 		}
 		fmt.Printf("Pair a personal Codex worker with https://%s?\n", u.Host)
-		fmt.Println("Only continue for your own account on a machine you control. Dayguild can queue work using your ChatGPT allowance while this worker runs. Task data and prompts go to OpenAI. Dayguild receives replies and temporary login codes. This machine retains the pairing secret, login and threads. Stop with Ctrl+C and revoke access in Dayguild.")
+		fmt.Println("Only continue for your own account on a machine you control. Dayguild can queue work using your ChatGPT allowance while this worker runs. Agents use your connected apps and matching Codex profile by default, including on background assignments. Use tools paired to limit them to the Connect profile. Task data and prompts go to OpenAI. Dayguild receives replies and temporary login codes. This machine retains the pairing secret, login and threads. Pairing starts a service that stays running after logout and reboot. Use autostart disable to stop it and revoke access in Dayguild.")
 		fmt.Print("Type yes to consent: ")
 		answer, err := readLine(ctx, os.Stdin)
 		if err != nil || answer != "yes" {

@@ -195,11 +195,8 @@ func Tools(p core.Principal) []map[string]any {
 		if op.Access == "owner" && p.TokenScope == "read" || op.Access == "write" && !p.CanWrite() || op.Access == "admin" && !p.IsAdmin() {
 			continue
 		}
-		sc := schema(reflect.TypeOf(op.Input))
-		if len(op.Required) > 0 {
-			sc["required"] = op.Required
-		}
-		out = append(out, map[string]any{"name": strings.ReplaceAll(op.Name, ".", "_"), "description": op.Description, "inputSchema": sc, "annotations": map[string]any{"readOnlyHint": op.Access == "read", "destructiveHint": op.Access != "read", "idempotentHint": op.Access == "read" || (op.Name == "requests.execute" || op.Name == "jobs.enqueue"), "openWorldHint": op.Name == "requests.execute" || strings.HasPrefix(op.Name, "pipeline") || strings.HasPrefix(op.Name, "runs.")}})
+		sc := operationSchema(op)
+		out = append(out, map[string]any{"name": mcpName(op), "description": op.Description, "inputSchema": sc, "annotations": map[string]any{"readOnlyHint": op.Access == "read", "destructiveHint": op.Access != "read", "idempotentHint": op.Access == "read" || (op.Name == "requests.execute" || op.Name == "jobs.enqueue"), "openWorldHint": op.Name == "requests.execute" || strings.HasPrefix(op.Name, "pipeline") || strings.HasPrefix(op.Name, "runs.")}})
 	}
 	return out
 }
@@ -382,7 +379,7 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 		}
 		var op *operation
 		for i := range operations {
-			if strings.ReplaceAll(operations[i].Name, ".", "_") == a.Name {
+			if mcpName(operations[i]) == a.Name {
 				op = &operations[i]
 				break
 			}

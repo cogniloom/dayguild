@@ -12,7 +12,7 @@ If you used Studio, open it separately, enter `logout`, confirm and enter `quit`
 
 ## 2. Remove automatic startup {#2-remove-automatic-startup}
 
-If you enabled it, run this before deleting the program. For manual installs, use **Disable start at login** in the extracted folder.
+Run this before deleting the program. For manual installs, use **Disable background service** in the extracted folder.
 
 ```text
 @CLI@ autostart disable
@@ -63,10 +63,10 @@ Open a fresh terminal. These checks should return no command or startup entry. I
 
 ### Windows
 
-```powershell
+```text
 Get-Command @CLI@ -ErrorAction SilentlyContinue
-$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-Get-ItemPropertyValue -Path $key -Name '@WINAPP@' -ErrorAction SilentlyContinue
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+Get-ScheduledTask -TaskName "Dayguild Connect $sid" -ErrorAction SilentlyContinue
 ```
 
 ### macOS and Linux

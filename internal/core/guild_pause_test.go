@@ -240,7 +240,83 @@ func TestGuildPauseChat(t *testing.T) {
 		t.Fatal("missing chat", err)
 	}
 	prompt := claim["prompt"].(string)
-	if !strings.Contains(prompt, "Test project") || strings.Contains(prompt, r.Title) || !strings.Contains(claim["instructions"].(string), pausedAgentInstructions) {
-		t.Fatal("Dawn needs pause status without task contents")
+	if prompt != "Plan next week" || strings.Contains(claim["instructions"].(string), "Test project") {
+		t.Fatal("Dawn should only load project status through an explicit lookup")
+	}
+}
+
+func expectQuietGuild(t *testing.T, s *Service) {
+	t.Helper()
+	view, err := s.GuildView(admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"jobs", "decisions", "decisionFollowups", "answeredDecisions", "notifications"} {
+		if string(mustJSON(view[k])) != "[]" {
+			t.Errorf("unexpected %s: %s", k, mustJSON(view[k]))
+		}
+	}
+	if len(view["jobCounts"].(map[string]map[string]int)["task"]) > 0 {
+		t.Error("paused jobs counted")
+	}
+	checkTaskMetrics(t, s, admin, 60, 0, 0, 0)
+	if alert, err := s.NextNotice(); err != nil || alert != nil {
+		t.Errorf("unexpected notification delivery %v: %v", alert, err)
+	}
+	if job, err := s.GuildClaim(admin.ID, "worker", "byos"); err != nil || job != nil {
+		t.Errorf("unexpected claim %v: %v", job, err)
+	}
+}
+
+func TestGuildPauseDecisions(t *testing.T) {
+	s, r, x := blockedDecisionFixture(t)
+	if err := s.Store.Write(admin, func(tx *Tx) error {
+		return tx.notice(admin.ID, "", "Decision needed", "Legacy notification")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.GuildPreference(admin, "preferences", "", true, GuildPush{}); err != nil {
+		t.Fatal(err)
+	}
+	setGuildPause(t, s, r.BaseID, true)
+	expectQuietGuild(t, s)
+	if _, err := s.GuildAnswerDecision(admin, x); err == nil {
+		t.Fatal("answered a paused decision")
+	}
+	if _, err := s.GuildAction(admin, "job", GuildAction{ID: x.ID, Action: "retry"}); err == nil {
+		t.Fatal("paused retry")
+	}
+	setGuildPause(t, s, r.BaseID, false)
+	if pending, _ := visibleDecisions(t, s, admin); len(pending) != 1 || pending[0].ID != x.ID {
+		t.Fatal("lost original decision")
+	}
+	next, err := s.GuildAnswerDecision(admin, x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setGuildPause(t, s, r.BaseID, true)
+	expectQuietGuild(t, s)
+	setGuildPause(t, s, r.BaseID, false)
+	if pending, answered := visibleDecisions(t, s, admin); len(pending) != 0 || len(answered) != 1 || answered[0].Answer != x.Answer {
+		t.Fatal("lost recorded reply")
+	}
+	if claim := claimQueueTask(t, s); claim["id"] != next.ID {
+		t.Fatal("expected the original follow-up job")
+	}
+}
+
+func TestGuildPauseRecovery(t *testing.T) {
+	s, r := queueFixture(t, false)
+	waiting := queueJob(t, s, "writer")
+	setGuildPause(t, s, r.BaseID, true)
+	if _, err := s.GuildAction(admin, "config", GuildAction{Background: true}); err != nil {
+		t.Fatal(err)
+	}
+	if job, err := s.GuildClaim(admin.ID, "worker", "byos"); err != nil || job != nil {
+		t.Fatal("recovered a paused assignment when reconnecting", err)
+	}
+	setGuildPause(t, s, r.BaseID, false)
+	if claimQueueTask(t, s)["id"] != waiting.ID {
+		t.Fatal("lost waiting assignment")
 	}
 }

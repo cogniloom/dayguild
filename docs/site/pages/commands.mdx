@@ -20,12 +20,16 @@ Examples assume an [installer](/docs/install/) set up `@CLI@`. With a manual dow
 
 - **`@CLI@ resume`** · Run the saved worker without opening a browser. If you see “No current pairing”, start with connect.
 
-- **`@CLI@ autostart enable`** · Register this program at the current path for the next sign-in.
+- **`@CLI@ autostart enable`** · Start the background service now and after reboot. Pairing and resume also start it.
 
 - **`@CLI@ autostart disable`** · Remove automatic startup and stop the supervised worker.
+
+- **`@CLI@ tools status`** · Check the selected profile and available tools. Use `tools paired` to isolate Connect or `tools profile` to restore matching desktop tools.
+
+- **`@CLI@ execution status`** · Check [local execution](/docs/configure/). Use `execution approve-for-me` to enable it and `execution off` to disable it and clear mappings. Changing tools or execution settings restarts the service. Wait until it is idle.
 
 - **`@CLI@ studio`** · Open [Studio](/docs/studio/) in an interactive terminal with its own profile.
 
 ## Check or stop the process {#check-or-stop-the-process}
 
-Use **Codex → Check connection** in the app. Running the launcher again can start another worker. After current work finishes, press Ctrl+C in a foreground worker terminal. In Studio enter `quit`. For permanent removal follow [Uninstall Connect](/docs/uninstall/).
+Use **Codex → Check connection** in the app. After current work finishes, stop the service with `@CLI@ autostart disable`. In Studio enter `quit`. For permanent removal follow [Uninstall Connect](/docs/uninstall/).

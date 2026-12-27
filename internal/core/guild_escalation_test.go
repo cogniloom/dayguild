@@ -228,3 +228,61 @@ func TestReconsiderationCannotReplayStaleWork(t *testing.T) {
 		t.Fatal("missing private status")
 	}
 }
+
+func TestCommandApprovalDelivery(t *testing.T) {
+	s, _ := queueFixture(t, true)
+	claim, err := s.GuildClaimWithOptions(admin.ID, "worker", "byos", GuildClaimOptions{Parallelism: 4})
+	if err != nil || claim["humanApproval"] != true {
+		t.Fatal("missing capability", err)
+	}
+	a := codex.HumanCommand{Command: "echo private-command", Cwd: "/project"}
+	ev := codex.Event{Type: "progress", ID: claim["id"].(string), Lease: claim["lease"].(string), ThreadID: "thread", TurnID: "turn", Interactive: true, Question: &codex.Question{RequestID: "first", Approval: &a, Questions: []codex.PromptQuestion{a.Prompt()}}}
+	if err = s.GuildEvent(admin.ID, "worker", ev); err != nil {
+		t.Fatal(err)
+	}
+	j := queueJob(t, s, "writer")
+	c := codex.Control{ID: j.ID, Kind: "approval", TurnRef: j.TurnRef, RequestID: "first", Answers: map[string][]string{"command": {"Approve once"}}}
+	for _, kind := range []string{"answer", "decision", "steer"} {
+		bad := c
+		bad.Kind = kind
+		if s.GuildLive(admin, bad) == nil {
+			t.Fatal("accepted generic reply")
+		}
+	}
+	bad := c
+	bad.RequestID = "stale"
+	if s.GuildLive(admin, bad) == nil {
+		t.Fatal("stale")
+	}
+	bad = c
+	bad.Answers = map[string][]string{"command": {"Approve once", "Decline"}}
+	if s.GuildLive(admin, bad) == nil {
+		t.Fatal("multiple")
+	}
+	a.Command = "changed"
+	if s.GuildEvent(admin.ID, "worker", ev) == nil {
+		t.Fatal("changed command")
+	}
+	if err = s.GuildLive(admin, c); err != nil {
+		t.Fatal(err)
+	}
+	if s.GuildLive(admin, c) == nil {
+		t.Fatal("duplicate")
+	}
+	ctrl, err := s.GuildPoll(admin.ID, "worker", ev.ID, ev.Lease)
+	if err != nil || ctrl == nil || ctrl.Kind != "approval" || ctrl.RequestID != "first" {
+		t.Fatal("missing decision", err)
+	}
+	ev.Question = nil
+	ev.Ack = ctrl.ID
+	if err = s.GuildEvent(admin.ID, "worker", ev); err != nil {
+		t.Fatal(err)
+	}
+	j = queueJob(t, s, "writer")
+	if j.Question != nil || j.Pending != nil || len(j.LiveReplies) != 1 || strings.Contains(string(mustJSON(j.LiveReplies)), "private-command") {
+		t.Fatal("incorrect receipt")
+	}
+	if s.GuildLive(admin, c) == nil {
+		t.Fatal("replayed")
+	}
+}

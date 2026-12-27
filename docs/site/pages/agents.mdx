@@ -2,6 +2,10 @@
 
 Write instructions, choose reasoning levels and review a completed assignment.
 
+Open **Dawn** and ask a question. Press Enter to send, or Shift+Enter to add a line. Follow up in the same chat to keep the context. Choose **New chat** for a separate topic. Select an earlier chat in the sidebar to return to it. On a phone, open **Chats** first.
+
+Try “What is blocking the Atlas release?” and then “Which checks are still missing?” Dawn can look up project status and other permitted Guild records on demand. A project does not have to appear in the conversation first. For sales or deployment questions, ask Dawn to identify the source and what it could verify. A completed task alone cannot confirm a sale or a live deployment.
+
 ## Give each role one job {#give-each-role-one-job}
 
 Use **Agent profiles** to choose Dawn or a specialist. Describe the result you expect, how the agent should use the supplied information and when to ask for help. Save the profile. A one-time model choice takes precedence over the agent profile, which takes precedence over Codex defaults.
@@ -14,7 +18,7 @@ As release reviewer, identify missing rollback criteria in the supplied launch p
 
 1. Check your [Codex connection](/docs/connect/) and enable background work if you want automatic starts.
 2. Open a task. Add the source material and the acceptance criteria. Choose the agent as assignee and save.
-3. Open **Dawn → Conversations & assignments** to follow progress. Answer questions in context. Review the result before approving it or giving another specialist a follow-up.
+3. Open **Dawn → Activity & assignments** to follow progress. Answer questions in context. Review the result before approving it or giving another specialist a follow-up.
 
 ## When agents ask for your help
 
@@ -35,4 +39,8 @@ Turning virtual hiring off invalidates pending proposals.
 
 ## Know what a board assignment can do {#know-what-a-board-assignment-can-do}
 
-Background assignments work in read-only mode with the task and supplied project context. They can prepare plans, analyze pasted information and draft responses. By default they cannot inspect local files. A [local file grant](/docs/project-files/) can provide selected snapshots for review. Board assignments cannot directly patch your repository or deploy software. Verify facts and proposed actions yourself.
+Personal Connect uses tools from your local Codex profile by default when the signed-in account and workspace match the pairing. Connected apps, MCP servers, plugins and skills can be available in chats and background assignments. Check service permissions before enabling automatic work. Hosted API jobs and Docker workers do not inherit your desktop profile.
+
+[Local execution](/docs/configure/) starts off. Once enabled on the paired computer, assignments can edit files in the selected project, run commands and verify changes. Independent QA can run checks with the project mounted read-only. For review without execution, a [local file grant](/docs/project-files/) can provide selected snapshots.
+
+Review live tool requests and choose **Approve once** or **Decline**. For a command that needs a person, check the command, folder and reason in **Decisions** before approving. Complete new sign-ins in Codex and keep credentials out of chat.

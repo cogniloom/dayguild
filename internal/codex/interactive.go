@@ -45,6 +45,7 @@ type ActivityItem struct {
 	Label  string `json:"label"`
 }
 type Question struct {
+	Approval  *HumanCommand    `json:"approval,omitempty"`
 	RequestID string           `json:"requestId"`
 	Questions []PromptQuestion `json:"questions"`
 }
@@ -81,6 +82,7 @@ type liveTurn struct {
 	activity     Activity
 	question     *Question
 	request      json.RawMessage
+	elicitation  map[string]object
 	messageID    string
 	planID       string
 	explicitPlan bool
@@ -260,6 +262,31 @@ func (t *liveTurn) answerRequest(ctx context.Context, s *server, c Control) erro
 	if t.question == nil || t.question.RequestID != c.RequestID || len(c.Answers) != len(t.question.Questions) {
 		return errControl
 	}
+	if t.elicitation != nil {
+		values := c.Answers["mcp"]
+		if c.Kind != "answer" || c.Text != "" || len(values) != 1 {
+			return errControl
+		}
+		result, ok := t.elicitation[values[0]]
+		if !ok {
+			return errControl
+		}
+		return t.respond(ctx, s, result)
+	}
+	if t.question.Approval != nil {
+		vals := c.Answers["command"]
+		if len(vals) != 1 || c.Text != "" || c.Kind != "approval" {
+			return errControl
+		}
+		decision, ok := map[string]string{"Approve once": "accept", "Decline": "decline"}[vals[0]]
+		if !ok {
+			return errControl
+		}
+		return t.respond(ctx, s, object{"decision": decision})
+	}
+	if c.Kind == "approval" {
+		return errControl
+	}
 	response := object{}
 	for _, q := range t.question.Questions {
 		values := c.Answers[q.ID]
@@ -276,13 +303,22 @@ func (t *liveTurn) answerRequest(ctx context.Context, s *server, c Control) erro
 		}
 		response[q.ID] = object{"answers": values}
 	}
-	if err := s.send(ctx, object{"id": t.request, "result": object{"answers": response}}); err != nil {
+	return t.respond(ctx, s, object{"answers": response})
+}
+
+func (t *liveTurn) respond(ctx context.Context, s *server, result object) error {
+	if err := s.send(ctx, object{"id": t.request, "result": result}); err != nil {
 		return err
 	}
+	t.clearRequest()
+	return nil
+}
+
+func (t *liveTurn) clearRequest() {
 	t.question = nil
 	t.request = nil
+	t.elicitation = nil
 	t.activity.Status = "active"
-	return nil
 }
 
 func (t *liveTurn) control(ctx context.Context, s *server, e *Event, c Control) error {
@@ -290,7 +326,7 @@ func (t *liveTurn) control(ctx context.Context, s *server, e *Event, c Control) 
 		return errControl
 	}
 	switch c.Kind {
-	case "answer":
+	case "answer", "approval":
 		return t.answerRequest(ctx, s, c)
 	case "steer":
 		if t.question != nil || strings.TrimSpace(c.Text) == "" || len(c.Text) > 8192 {
@@ -374,6 +410,9 @@ func (s *server) stream(ctx context.Context, j Job, send emit, e *Event, finishe
 		progress := "Codex is working"
 		if t.question != nil {
 			progress = "Waiting for your answer"
+			if t.question.Approval != nil {
+				progress = "Waiting for command approval"
+			}
 		}
 		return send(Event{Type: "progress", Text: progress, ThreadID: e.ThreadID, TurnID: e.TurnID, Activity: t.snapshot(), Question: t.question, Ack: ack})
 	}
@@ -403,7 +442,7 @@ func (s *server) stream(ctx context.Context, j Job, send emit, e *Event, finishe
 				// A poll can already be in flight when a question replaces the
 				// previous input form. The gateway drops that older command.
 				// Never let the late response terminate the rest of the turn.
-				if (c.Kind == "steer" && t.question != nil) || (c.Kind == "answer" && (t.question == nil || t.question.RequestID != c.RequestID)) {
+				if (c.Kind == "steer" && t.question != nil) || ((c.Kind == "answer" || c.Kind == "approval") && (t.question == nil || t.question.RequestID != c.RequestID)) {
 					continue
 				}
 				if !acked[c.ID] {
@@ -433,7 +472,21 @@ func (s *server) stream(ctx context.Context, j Job, send emit, e *Event, finishe
 		var n turnUpdate
 		valid := json.Unmarshal(m.Params, &n) == nil && n.ThreadID == e.ThreadID
 		if len(m.ID) > 0 {
-			if !valid || n.TurnID != e.TurnID || m.Method != "item/tool/requestUserInput" || updates == nil || !t.ask(m.ID, n.Questions) {
+			live := valid && n.TurnID == e.TurnID && updates != nil
+			if j.AgentMCP && (m.Method == elicitationMethod || m.Method == permissionsMethod) {
+				if m.Method == permissionsMethod || !live || n.TurnID == "" || n.ThreadID == "" || (j.Kind != "task" && j.Kind != "chat") || !t.askElicitation(m, j.Kind == "task") {
+					if err := s.declineRequest(ctx, m); err != nil {
+						return "", err
+					}
+					continue
+				}
+			} else if !live {
+				return "", s.reject(ctx, m)
+			} else if m.Method == approvalMethod && s.humanApproval {
+				if !t.askApproval(m) {
+					return "", s.reject(ctx, m)
+				}
+			} else if m.Method != "item/tool/requestUserInput" || !t.ask(m.ID, n.Questions) {
 				return "", s.reject(ctx, m)
 			}
 			if err := publish(""); err != nil {
@@ -457,10 +510,8 @@ func (s *server) stream(ctx context.Context, j Job, send emit, e *Event, finishe
 			t.activity.Status = "completed"
 			return t.answer, nil
 		}
-		if m.Method == "serverRequest/resolved" && t.question != nil && requestName(n.RequestID) == t.question.RequestID {
-			t.question = nil
-			t.request = nil
-			t.activity.Status = "active"
+		if m.Method == "serverRequest/resolved" && t.question != nil && requestName(n.RequestID) == requestName(t.request) {
+			t.clearRequest()
 			t.dirty = true
 			continue
 		}
@@ -469,6 +520,10 @@ func (s *server) stream(ctx context.Context, j Job, send emit, e *Event, finishe
 		}
 		if n.TurnID == e.TurnID {
 			idle.Reset(3 * time.Minute)
+		}
+		// Source diffs from local execution may contain unrelated content.
+		if s.workspace != "" && m.Method == "turn/diff/updated" {
+			continue
 		}
 		t.record(m.Method, n, j.Kind == "chat")
 	}

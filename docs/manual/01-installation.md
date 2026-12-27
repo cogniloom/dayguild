@@ -181,11 +181,11 @@ cd "Dayguild Connect"
 ./dayguild-worker --headless
 ```
 
-Keep `codex` beside `dayguild-worker`. Graphical users can open **Start Dayguild Connect** in the extracted folder. Preserve the executable permissions. Close an idle foreground worker with Ctrl+C.
+Keep `codex` and `codex-code-mode-host` beside `dayguild-worker`. Graphical users can open **Start Dayguild Connect** in the extracted folder. Preserve the executable permissions. Stop the service with `dayguild autostart disable`.
 
 ## Pair a computer
 
-Start Connect in the OS account that will run assignments. Keep the terminal or app open. Sign in to Dayguild in the browser. A new request lasts ten minutes.
+Start Connect in the OS account that will run assignments. Keep the terminal or app open until startup is confirmed. Approval starts a service that runs after logout and reboot and allows agents to use tools from a matching local Codex profile. Sign in to Dayguild in the browser. A new request lasts ten minutes.
 
 ![Computer authorization with matching-code checkbox and account details](figures/figure-pair.png)
 

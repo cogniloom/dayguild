@@ -15,7 +15,7 @@ Work from the first observation that fails. Record the OS, architecture, expecte
 | Studio requires an interactive terminal | Check whether stdin and stdout are attached to a terminal. | Open Terminal or PowerShell and run `dayguild studio` there. |
 | Linux desktop does nothing | Run the launcher from a terminal to see the error. | Check file permissions, desktop tools and local execution policy. Use headless pairing if there is no display. |
 
-**Safe isolation** · After active work finishes, disable automatic startup and stop any foreground copies. Run `dayguild resume` from the verified installation. If it works, restore supervision and test again after signing in to the operating system.
+**Safe isolation** · After active work finishes, disable automatic startup and stop any foreground copies. Run `dayguild resume` from the verified installation. Verify the service started and the runner is online.
 
 ## Connection and job failures
 
@@ -25,7 +25,7 @@ Check the OS user, build channel, private profile directory and any Docker volum
 
 ### Authorized but offline
 
-1. Confirm power, network and local login. Check the relevant startup service. Start a single foreground copy if needed.
+1. Confirm power and network connectivity. Check the background service and use `dayguild resume` if needed.
 2. Watch for `Dayguild Connect is running.` If repeated messages say `Dayguild unavailable. Retrying claim.`, verify HTTPS connectivity, the trusted origin and proxy timeouts. Do not expose a listening port.
 3. Check connectivity again after the next retry. A worker is shown online when last seen within 45 seconds. Repeated 429 responses can indicate overlapping workers.
 

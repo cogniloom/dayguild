@@ -166,6 +166,17 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 		if op == "pair" && x.Mode == "byok" && s.c.HostToken == "" {
 			return core.Bad("Hosted runners are currently unavailable.")
 		}
+		if op == "chat" {
+			receipt, err := i.svc.GuildChat(p, x)
+			if err != nil {
+				return err
+			}
+			result["jobId"] = receipt.JobID
+			if receipt.ProjectID != "" {
+				result["projectId"] = receipt.ProjectID
+			}
+			break
+		}
 		var token string
 		token, e = i.svc.GuildAction(p, op, x)
 		if e == nil && (op == "pair" || op == "control" && x.Action == "unpair") {
@@ -217,7 +228,7 @@ func (s *Server) hostClaim(w http.ResponseWriter, r *http.Request) {
 		if e != nil {
 			continue
 		}
-		job, e := i.svc.GuildClaim(user, token, "byok")
+		job, e := i.svc.GuildClaimWithOptions(user, token, "byok", workerMCPOptions(r))
 		release()
 		if e != nil || job == nil {
 			continue

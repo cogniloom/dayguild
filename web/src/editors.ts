@@ -1,5 +1,6 @@
 import { openDecision } from './decisions.js';
 import { guild } from './guild.js';
+import { runLabel, queueReason } from './guild-runs.js';
 import { command } from './api.js';
 import { applyFieldControls, protectedEdit } from './field-access.js';
 import type { UIContext, WorkRecord, ComputedRecord, Detail, Base, Field, SavedView, Filter, Resource, QueryResult, Schedule, Baseline, TimeEntry, Status } from './types.js';
@@ -116,13 +117,13 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
     let detail: Detail | undefined;
     if (id)
         detail = await command<Detail>('records.get', { id });
-    if (guild && detail && !detailsOnly && !guild.decisions?.some(d=>d.recordId===id) && openDecision(ctx,detail,()=>void openRecordEditor(ctx,id,defaults,true).catch(e=>toast(errorMessage(e),'error')))) return;
     const base = ctx.boot.bases.find(b => b.id === (detail?.record.baseId || defaults.baseId || ctx.baseId));
     if (!base) {
         toast('Choose or create a base before adding work.', 'info');
         return;
     }
     if (base.paused) { toast('This project is paused.', 'info'); return; }
+    if (guild && detail && !detailsOnly && !guild.decisions?.some(d=>d.recordId===id) && openDecision(ctx,detail,()=>void openRecordEditor(ctx,id,defaults,true).catch(e=>toast(errorMessage(e),'error')))) return;
     if (!detail && !can(ctx, 'records.write', base.id))
         return;
     const r: WorkRecord = detail ? plainRecord(detail.record) : { ...emptyMeta(), baseId: base.id, key: '', title: '', description: '', kind: base.types.includes('task') ? 'task' : base.types[0], status: base.statuses[0].id, priority: 'normal', parentId: '', assignees: [], estimate: 0, start: '', notBefore: '', due: '', deadline: '', progress: 0, fields: {}, tags: [], position: 0, archived: false, ...defaults };
@@ -133,10 +134,11 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
     let parentName = ctx.records.find(x => x.id === r.parentId)?.title || r.parentId;
     const allowed = (action: string): boolean => detail ? recordCan(ctx, detail.record, action) : can(ctx, action, base.id);
     const readonly = !allowed('records.write') || r.archived;
-    const html = `${detail?.record.fieldErrors?.length ? `<div class="hint-box warning">${icon('alert')}<span>${esc(detail.record.fieldErrors.join('; '))}</span></div>` : ''}${field('Title', input('title', r.title, 'text', 'required maxlength="240" class="record-title-input" placeholder="What needs to happen?"'))}<div class="form-grid three">${field('Type', `<select name="kind">${options(base.types, r.kind)}</select>`)}${field('Status', `<select name="status">${base.statuses.map(s => option(s.id, s.name, r.status)).join('')}</select>`)}${field('Priority', `<select name="priority">${options(['urgent', 'high', 'normal', 'low', 'none'], r.priority)}</select>`)}</div>${field('Description', `<textarea name="description" class="description-input" rows="5" maxlength="100000" placeholder="Context, acceptance criteria and useful details…">${esc(r.description)}</textarea>`)}<div class="field"><span>Assignees</span>${peopleChecks(ctx, 'assignees', r.assignees || [])}<small>Estimated effort is divided equally between assignees. Working calendars determine available time.</small>${guild?`<small>Adding an agent queues a run on your account. ${guild.assistant.background?'Background work can consume your usage.':'Background work is off. Retry the assignment in Dawn when ready.'} Review run settings and results in Dawn.</small>`:''}</div><div class="form-grid three">${field(detail?.record.childCount ? 'Effort · calculated from children' : 'Effort estimate (hours)', input('estimate', detail?.record.childCount ? detail.record.rollupEstimate : r.estimate, 'number', `step="0.25" min="0" max="1000000" ${detail?.record.childCount ? 'disabled' : ''}`), detail?.record.childCount ? 'Parent estimates are never added on top of child estimates.' : 'Estimate the whole task, not hours per assignee.')}${field('Progress (%)', input('progress', r.progress, 'number', `min="0" max="100" step="1" ${detail?.record.childCount ? 'disabled' : ''}`))}<div class="field"><span>Parent item</span><div class="parent-choice"><input name="parentId" type="hidden" value="${esc(r.parentId)}"><span data-parent-name>${esc(parentName || 'Top-level work')}</span></div><div class="button-group"><button class="btn small" type="button" data-parent-pick>${icon('folder')}Choose parent</button><button class="btn small ghost" type="button" data-parent-clear>Clear</button></div></div></div><div class="form-grid">${field('Planned start', input('start', r.start, 'date'), 'May be recalculated by Plan schedule.')}${field('Planned finish', input('due', r.due, 'date'))}${field('Do not start before', input('notBefore', r.notBefore || '', 'date'), 'A constraint: the scheduler will not bring work before this date.')}${field('Deadline', input('deadline', r.deadline, 'date'), 'A target, not a scheduling constraint. Late forecasts are flagged.')}</div>${field('Tags', input('tags', r.tags?.join(', ') || '', 'text', 'placeholder="Separate tags with commas"'))}${base.fields?.length ? `<h3 class="section-title">Custom fields <span class="muted">${base.fields.length} fields</span></h3><div class="form-grid">${base.fields.map(f => customControl(f, r.fields[f.id], detail?.record, ctx)).join('')}</div>` : ''}${detail ? `<div class="computed-fields"><div class="computed-stat"><span>Logged time</span><strong>${hours(detail.record.actualHours)}</strong></div><div class="computed-stat"><span>Actual labour cost</span><strong>${money(detail.record.cost, base.currency)}</strong></div><div class="computed-stat"><span>Forecast effort</span><strong>${hours(detail.record.rollupEstimate)}</strong></div></div>` : ''}`;
+    const html = `${detail?.record.fieldErrors?.length ? `<div class="hint-box warning">${icon('alert')}<span>${esc(detail.record.fieldErrors.join('; '))}</span></div>` : ''}${field('Title', input('title', r.title, 'text', 'required maxlength="240" class="record-title-input" placeholder="What needs to happen?"'))}<div class="form-grid three">${field('Type', `<select name="kind">${options(base.types, r.kind)}</select>`)}${field('Status', `<select name="status">${base.statuses.map(s => option(s.id, s.name, r.status)).join('')}</select>`)}${field('Priority', `<select name="priority">${options(['urgent', 'high', 'normal', 'low', 'none'], r.priority)}</select>`)}</div>${field('Description', `<textarea name="description" class="description-input" rows="5" maxlength="100000" placeholder="Context, acceptance criteria and useful details…">${esc(r.description)}</textarea>`)}<div class="field"><span>Assignees</span>${peopleChecks(ctx, 'assignees', r.assignees || [])}<small>Estimated effort is divided equally between assignees. Working calendars determine available time.</small>${guild?`<small>Adding an agent queues a run on your account. ${guild.assistant.background?'Background work can consume your usage.':'This assignment will wait until you connect a runner and enable background work.'} Review run settings and results in Dawn.</small>`:''}</div><div class="form-grid three">${field(detail?.record.childCount ? 'Effort · calculated from children' : 'Effort estimate (hours)', input('estimate', detail?.record.childCount ? detail.record.rollupEstimate : r.estimate, 'number', `step="0.25" min="0" max="1000000" ${detail?.record.childCount ? 'disabled' : ''}`), detail?.record.childCount ? 'Parent estimates are never added on top of child estimates.' : 'Estimate the whole task, not hours per assignee.')}${field('Progress (%)', input('progress', r.progress, 'number', `min="0" max="100" step="1" ${detail?.record.childCount ? 'disabled' : ''}`))}<div class="field"><span>Parent item</span><div class="parent-choice"><input name="parentId" type="hidden" value="${esc(r.parentId)}"><span data-parent-name>${esc(parentName || 'Top-level work')}</span></div><div class="button-group"><button class="btn small" type="button" data-parent-pick>${icon('folder')}Choose parent</button><button class="btn small ghost" type="button" data-parent-clear>Clear</button></div></div></div><div class="form-grid">${field('Planned start', input('start', r.start, 'date'), 'May be recalculated by Plan schedule.')}${field('Planned finish', input('due', r.due, 'date'))}${field('Do not start before', input('notBefore', r.notBefore || '', 'date'), 'A constraint: the scheduler will not bring work before this date.')}${field('Deadline', input('deadline', r.deadline, 'date'), 'A target, not a scheduling constraint. Late forecasts are flagged.')}</div>${field('Tags', input('tags', r.tags?.join(', ') || '', 'text', 'placeholder="Separate tags with commas"'))}${base.fields?.length ? `<h3 class="section-title">Custom fields <span class="muted">${base.fields.length} fields</span></h3><div class="form-grid">${base.fields.map(f => customControl(f, r.fields[f.id], detail?.record, ctx)).join('')}</div>` : ''}${detail ? `<div class="computed-fields"><div class="computed-stat"><span>Logged time</span><strong>${hours(detail.record.actualHours)}</strong></div><div class="computed-stat"><span>Actual labour cost</span><strong>${money(detail.record.cost, base.currency)}</strong></div><div class="computed-stat"><span>Forecast effort</span><strong>${hours(detail.record.rollupEstimate)}</strong></div></div>` : ''}`;
     const d = formDialog(detail ? r.key : 'New work item', html, async (form) => {
         const next = { ...r, title: value(form, 'title'), description: value(form, 'description'), kind: value(form, 'kind'), status: value(form, 'status'), priority: value(form, 'priority'), assignees: values(form, 'assignees'), estimate: detail?.record.childCount ? 0 : Number(value(form, 'estimate')), progress: detail?.record.childCount ? r.progress : Number(value(form, 'progress')), parentId: value(form, 'parentId'), start: value(form, 'start'), notBefore: value(form, 'notBefore'), due: value(form, 'due'), deadline: value(form, 'deadline'), tags: comma(value(form, 'tags')), fields: collectCustom(form, base, relations) };
         const saved = await command<WorkRecord>('records.save', protectedEdit(r, next, detail?.record.fieldAccess));
+        if(guild)window.dispatchEvent(new Event('guild-refresh-activity'));
         toast(`${saved.key} ${id ? 'updated' : 'created'}.`);
         await ctx.refresh(true);
     }, { panel: true, subtitle: `${base.name} · ${id ? (r.archived ? 'Archived work' : `Version ${r.version}`) : 'Changes are shared across every view'}`, submit: id ? 'Save changes' : 'Create work item' });
@@ -150,13 +152,39 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
             summary.textContent = 'Project visibility changed. Reopen the picker to see available items.';
     });
     applyFieldControls(form, detail?.record.fieldAccess);
-    const decision=guild?.decisions?.find(item=>item.recordId===r.id);
-    if(detail&&decision){
+    if(detail && guild){
+        // Keep private runner information out of the shared record and its form data.
         const panel=document.createElement('section');
         panel.className='record-agent-activity';
-        panel.innerHTML=`<strong>${esc(decision.agentName)} needs your input</strong><p>${esc(decision.question)}</p>
-            <a class="btn small" href="#decisions/${encodeURIComponent(decision.id)}" target="_blank" rel="noopener">Answer in Decisions ↗</a>`;
+        panel.setAttribute('aria-label','Your agent activity');
         d.body.prepend(panel);
+        const update=()=>{
+            const current=guild;
+            const decision=current?.decisions?.find(d=>d.recordId===r.id);
+            const jobs=current?.jobs.filter(j=>j.kind==='task'&&j.recordId===r.id)??[];
+            if(decision){
+                panel.hidden=false;
+                const body=`<strong>${esc(decision.agentName)} needs your input</strong><p>${esc(decision.question)}</p>
+                    <a class="btn small" href="#decisions/${encodeURIComponent(decision.id)}" target="_blank" rel="noopener">Answer in Decisions ↗</a>`;
+                if(panel.innerHTML!==body)panel.innerHTML=body;
+                return;
+            }
+            if(!current||!jobs.length){panel.hidden=true;panel.replaceChildren();return;}
+            panel.hidden=false;
+            const latest=jobs.find(j=>j.state==='running')||jobs[0];
+            const name=ctx.boot.resources.find(a=>a.id===latest.agentId)?.name||'Agent';
+            const clue=queueReason(current,latest)||latest.question?.questions[0]?.question||
+                (latest.state==='running'&&latest.activity?.message)||latest.text;
+            const body=`<strong>${esc(name)} · ${esc(runLabel(latest))}</strong>
+                ${clue?`<p>${esc(clue.slice(0,240))}${clue.length>240?'…':''}</p>`:''}
+                <small>Updated ${esc(new Date(latest.updatedAt||latest.at).toLocaleString())}</small>
+                <a class="btn small" href="#dawn/run/${encodeURIComponent(latest.id)}" target="_blank" rel="noopener">View run in Dawn ↗</a>`;
+            if(panel.innerHTML!==body)panel.innerHTML=body;
+        };
+        update();
+        window.addEventListener('guild-activity',update);
+        window.dispatchEvent(new Event('guild-refresh-activity'));
+        d.el.addEventListener('close',()=>window.removeEventListener('guild-activity',update),{once:true});
     }
     const markDirty = () => form.dispatchEvent(new Event('input', { bubbles: true }));
     $('[data-parent-pick]', d.el).addEventListener('click', async () => { const picked = await pickRecords(ctx, r.parentId ? [r.parentId] : [], { single: true, baseId: base.id, exclude: r.id, title: 'Choose a parent item' }); if (picked !== null) {

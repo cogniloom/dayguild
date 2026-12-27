@@ -216,6 +216,7 @@ type Token struct {
 	ExpiresAt string `json:"expiresAt"`
 }
 type Principal struct {
+	guildMCP      *guildMCPLease
 	readContext   context.Context
 	LinkedSession bool   `json:"-"`
 	UserVersion   int64  `json:"-"`

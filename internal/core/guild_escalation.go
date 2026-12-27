@@ -102,7 +102,7 @@ func memberQuestions(q *codex.Question) *codex.Question {
 // the task, scope, connection and recipient list again.
 func (j *GuildJob) reconsider(t *Tx, msg string) error {
 	a := t.personal(j.Owner)
-	if j.InternalRequest != "" || j.Turns >= 8 || !a.Config.Background || !a.Config.Connected ||
+	if j.InternalRequest != "" || j.PriorTurns+j.Turns >= 8 || !a.Config.Background || !a.Config.Connected ||
 		a.MemoryGeneration != j.MemoryGeneration || len(j.LiveReplies) != 0 {
 		if !j.reconsidering() {
 			return j.finish(t, "blocked", "No internal resolution was confirmed.\n"+msg)

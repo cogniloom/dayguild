@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"time"
 )
 
@@ -25,31 +28,137 @@ var (
 	errRPC     = errors.New("Codex rejected the request")
 )
 
+const (
+	chatMCPEnv  = "DAYGUILD_CHAT_MCP_TOKEN"
+	chatMCPPath = "/guild/worker/mcp"
+)
+
+// Codex merges CLI overrides with saved server entries. Check the effective
+// configuration before opening or resuming a thread and starting its tools.
+func (s *server) checkChatMCP(ctx context.Context, origin string) error {
+	var settings struct {
+		Config struct {
+			Servers map[string]struct {
+				URL     string
+				Enabled bool
+				Bearer  string          `json:"bearer_token_env_var"`
+				Tools   []string        `json:"enabled_tools"`
+				Helper  json.RawMessage `json:"http_headers_helper"`
+			} `json:"mcp_servers"`
+		}
+	}
+	if err := s.call(ctx, "config/read", object{}, &settings); err != nil {
+		return err
+	}
+	name, tools := "dayguild", []string{"project_status"}
+	if s.agentMCP {
+		name, tools = "dayguild_run", []string{"project_status", "dayguild_tools", "dayguild_call"}
+	}
+	lookup := settings.Config.Servers[name]
+	if !s.agentMCP && len(settings.Config.Servers) != 1 || !lookup.Enabled || lookup.URL != origin+chatMCPPath ||
+		lookup.Bearer != chatMCPEnv || !slices.Equal(lookup.Tools, tools) || len(lookup.Helper) != 0 {
+		return errors.New("Codex did not confirm the Dayguild tools. Check the Connect profile")
+	}
+	return nil
+}
+
 type server struct {
-	cmd      *exec.Cmd
-	stop     func()
-	in       io.WriteCloser
-	messages chan message
-	done     chan struct{}
-	seq      int
-	pending  []message
-	version  string
+	agentMCP, personal bool
+	resumePath         string
+	humanApproval      bool
+	workspace          string
+	cmd                *exec.Cmd
+	stop               func()
+	in                 io.WriteCloser
+	messages           chan message
+	done               chan struct{}
+	seq                int
+	pending            []message
+	version            string
 }
 
 func (w *Worker) start() (*server, error) { return w.startWithInput(false) }
 func (w *Worker) startWithInput(input bool) (*server, error) {
+	return w.startSession(input, "", Job{})
+}
+func (w *Worker) startSession(input bool, workspace string, job Job) (*server, error) {
+	reviewOnly, chatMCPToken := job.ReviewOnly, job.ChatMCPToken
+	tools := job.AgentMCP || job.Kind == "discover" || job.Kind == "thread" && job.PersonalTools
 	store := "file"
 	if w.Mode == "byok" {
 		store = "ephemeral"
 	}
-	args := []string{"app-server", "--stdio", "-c", "cli_auth_credentials_store=\"" + store + "\"", "-c", `web_search="disabled"`, "-c", "analytics.enabled=false"}
-	for _, feature := range []string{"shell_tool", "unified_exec", "multi_agent", "apps", "plugins", "hooks", "in_app_browser"} {
+	args := []string{"app-server", "--stdio", "-c", "analytics.enabled=false"}
+	if w.profileHome == "" {
+		args = append(args, "-c", "cli_auth_credentials_store=\""+store+"\"")
+	}
+	disabled := []string{"multi_agent", "apps", "plugins", "hooks", "in_app_browser"}
+	if tools {
+		// Use Codex's own plugin, skill, app, MCP, browser and agent
+		// configuration. Interactive desktop lifecycle hooks do not apply
+		// to unattended work. Never pass the run credential into a shell.
+		disabled = []string{"hooks"}
+		args = append(args, "-c", `shell_environment_policy.exclude=["DAYGUILD_*"]`)
+	}
+	if job.AgentMCP {
+		endpoint, _ := json.Marshal(w.URL + chatMCPPath)
+		args = append(args, "-c", `mcp_servers={dayguild_run={enabled=true,url=`+string(endpoint)+`,bearer_token_env_var="`+chatMCPEnv+`",enabled_tools=["project_status","dayguild_tools","dayguild_call"],startup_timeout_sec=10,tool_timeout_sec=20}}`)
+	} else if chatMCPToken != "" {
+		// The origin comes exclusively from the validated pairing. The lease
+		// secret belongs to this process, never the command line or TOML.
+		endpoint, _ := json.Marshal(w.URL + chatMCPPath)
+		args = append(args, "-c", `mcp_servers={dayguild={url=`+string(endpoint)+`,bearer_token_env_var="`+chatMCPEnv+`",enabled_tools=["project_status"],startup_timeout_sec=5,tool_timeout_sec=15}}`,
+			"-c", "mcp_optional_startup_grace_ms=0", "-c", `shell_environment_policy.inherit="none"`)
+		disabled = append(disabled, "view_image", "image_generation", "browser_use", "shell_snapshot", "multi_agent_v2", "goals")
+	}
+	if workspace == "" {
+		disabled = append(disabled, "shell_tool", "unified_exec")
+		if tools {
+			args = append(args, "-c", `web_search="live"`)
+		} else {
+			args = append(args, "-c", `web_search="disabled"`)
+		}
+	} else {
+		// Select a named workspace-write profile so account state and other
+		// projects are outside the ordinary file read scope as well as writes.
+		profile, access := "dayguild", "write"
+		if reviewOnly {
+			// A reviewer may build and test in scratch without editing the
+			// project. Both profiles report workspaceWrite because of scratch.
+			profile, access = "dayguild-review", "read"
+		}
+		grants := `":minimal"="read", ":workspace_roots"="` + access + `", ":tmpdir"="write"`
+		if tools {
+			grants += w.skillGrants()
+		}
+		if runtime.GOOS == "linux" {
+			// Codex re-executes itself in the Linux sandbox. A bundled copy
+			// outside the system paths must remain readable, unlike the rest
+			// of the installation or the member's home directory.
+			binary, err := filepath.EvalSymlinks(w.Executable)
+			if err != nil || !filepath.IsAbs(binary) {
+				return nil, errExecution
+			}
+			file, err := os.Stat(binary)
+			if err != nil || !file.Mode().IsRegular() {
+				return nil, errExecution
+			}
+			key, _ := json.Marshal(binary)
+			grants += ", " + string(key) + `="read"`
+		}
+		args = append(args, "-c", `web_search="live"`, "-c", `default_permissions="`+profile+`"`,
+			"-c", "permissions."+profile+".filesystem={ "+grants+" }")
+	}
+	for _, feature := range disabled {
 		args = append(args, "--disable", feature)
 	}
 	if input {
 		args = append(args, "--enable", "default_mode_request_user_input")
 	}
 	c := exec.Command(w.Executable, args...)
+	if chatMCPToken != "" {
+		c.Env = []string{chatMCPEnv + "=" + chatMCPToken}
+	}
 	c.Dir = filepath.Join(w.State, "work")
 	in, err := c.StdinPipe()
 	if err != nil {
@@ -60,17 +169,44 @@ func (w *Worker) startWithInput(input bool) (*server, error) {
 		in.Close()
 		return nil, errServer
 	}
+	var tmp string
+	if workspace != "" {
+		tmp, err = os.MkdirTemp("", "dayguild-job-")
+		if err != nil {
+			in.Close()
+			out.Close()
+			return nil, errExecution
+		}
+		// Build tools normally write caches beneath HOME, which is private
+		// runner state. Keep them writable and isolated for this job only.
+		c.Env = append(c.Env,
+			"TMPDIR="+tmp, "TEMP="+tmp, "TMP="+tmp,
+			"XDG_CACHE_HOME="+filepath.Join(tmp, "cache"),
+			"GOCACHE="+filepath.Join(tmp, "go-build"),
+			"GOPATH="+filepath.Join(tmp, "go"),
+			"npm_config_cache="+filepath.Join(tmp, "npm"),
+		)
+	}
 	stop, err := w.startProcess(c)
+	if tmp != "" {
+		if err != nil {
+			_ = os.RemoveAll(tmp)
+		} else {
+			shutdown := stop
+			stop = func() { shutdown(); _ = os.RemoveAll(tmp) }
+		}
+	}
 	if err != nil {
 		in.Close()
 		out.Close()
 		return nil, errServer
 	}
-	s := &server{cmd: c, stop: stop, in: in, messages: make(chan message, 16), done: make(chan struct{})}
+	s := &server{agentMCP: job.AgentMCP, personal: w.profileHome != "", workspace: workspace, cmd: c, stop: stop, in: in, messages: make(chan message, 16), done: make(chan struct{})}
 	go func() {
 		defer close(s.messages)
 		scanner := bufio.NewScanner(out)
-		scanner.Buffer(nil, 4<<20)
+		// A connected profile can publish a large app/tool catalog in one event.
+		scanner.Buffer(nil, 16<<20)
 		for scanner.Scan() {
 			var m message
 			if json.Unmarshal(scanner.Bytes(), &m) != nil {
@@ -113,22 +249,38 @@ func (s *server) reject(ctx context.Context, m message) error {
 	return errors.New("Codex requested an unsupported interactive action")
 }
 func (s *server) next(ctx context.Context) (message, error) {
-	select {
-	case m, ok := <-s.messages:
-		if !ok {
-			return message{}, errServer
+	return s.nextForCall(ctx, false)
+}
+
+func (s *server) nextForCall(ctx context.Context, live bool) (message, error) {
+	for {
+		select {
+		case m, ok := <-s.messages:
+			if !ok {
+				return message{}, errServer
+			}
+			if m.Method == "" || len(m.ID) == 0 || m.Method == "item/tool/requestUserInput" || s.humanApproval && m.Method == approvalMethod {
+				return m, nil
+			}
+			if !s.agentMCP || m.Method != elicitationMethod && m.Method != permissionsMethod {
+				return message{}, s.reject(ctx, m)
+			}
+			// A request can arrive before the turn/start or steer reply.
+			// Only stream can bind it to a live turn and its member.
+			if live && m.Method == elicitationMethod {
+				return m, nil
+			}
+			if err := s.declineRequest(ctx, m); err != nil {
+				return message{}, err
+			}
+		case <-ctx.Done():
+			return message{}, errTimeout
 		}
-		if m.Method != "" && len(m.ID) > 0 && m.Method != "item/tool/requestUserInput" {
-			return message{}, s.reject(ctx, m)
-		}
-		return m, nil
-	case <-ctx.Done():
-		return message{}, errTimeout
 	}
 }
 func bufferedMethod(method string) bool {
 	switch method {
-	case "turn/completed", "item/plan/delta", "item/mcpToolCall/progress", "item/completed", "item/started", "item/agentMessage/delta", "thread/tokenUsage/updated", "turn/plan/updated", "turn/diff/updated", "thread/status/changed", "item/tool/requestUserInput", "serverRequest/resolved":
+	case elicitationMethod, approvalMethod, "turn/completed", "item/plan/delta", "item/mcpToolCall/progress", "item/completed", "item/started", "item/agentMessage/delta", "thread/tokenUsage/updated", "turn/plan/updated", "turn/diff/updated", "thread/status/changed", "item/tool/requestUserInput", "serverRequest/resolved":
 		return true
 	}
 	return false
@@ -146,7 +298,7 @@ func (s *server) call(ctx context.Context, method string, params object, dst any
 		queued += len(m.Params)
 	}
 	for {
-		m, err := s.next(ctx)
+		m, err := s.nextForCall(ctx, method == "turn/start" || method == "turn/steer")
 		if err != nil {
 			return err
 		}
@@ -190,7 +342,11 @@ var versionPattern = regexp.MustCompile(`^dayguild/([0-9]{1,5}\.[0-9]{1,5}\.[0-9
 
 func (s *server) initialize(ctx context.Context) error {
 	var init struct{ UserAgent string }
-	if err := s.call(ctx, "initialize", object{"clientInfo": object{"name": "dayguild", "title": "Dayguild", "version": "2.0.0"}}, &init); err != nil {
+	params := object{"clientInfo": object{"name": "dayguild", "title": "Dayguild", "version": "2.0.0"}}
+	if s.humanApproval {
+		params["capabilities"] = object{"experimentalApi": true, "requiredHumanApproval": true}
+	}
+	if err := s.call(ctx, "initialize", params, &init); err != nil {
 		return err
 	}
 	// Do not transmit the user agent, OS information or local paths.

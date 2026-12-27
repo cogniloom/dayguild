@@ -19,15 +19,33 @@ import (
 // Set DAYGUILD_PLAYWRIGHT to the path of a local Playwright module with
 // Chromium installed. DAYGUILD_SCREENSHOTS optionally preserves the captures.
 // Every viewport gets its own loopback server and disposable data directory.
-func TestBrowserConnect(t *testing.T) { runBrowserFixture(t, "connect") }
+func TestBrowserConnect(t *testing.T) {
+	runBrowserFixture(t, "connect")
+}
 
-func TestBrowserProjectPause(t *testing.T) { runBrowserFixture(t, "project-pause") }
+func TestBrowserSite(t *testing.T) { runBrowserFixture(t, "site") }
 
 func TestBrowserDecisions(t *testing.T) { runBrowserFixture(t, "decisions") }
 
 func TestBrowserDecisionInbox(t *testing.T) { runBrowserFixture(t, "decision-inbox") }
 
 func TestBrowserSpecialistHiring(t *testing.T) { runBrowserFixture(t, "specialist-hiring") }
+
+func TestBrowserAutomaticRecovery(t *testing.T) { runBrowserFixture(t, "recovery") }
+
+func TestBrowserWorkActivity(t *testing.T) { runBrowserFixture(t, "work-activity") }
+
+func TestBrowserPausedPrerequisite(t *testing.T) { runBrowserFixture(t, "paused-prerequisite") }
+
+func TestBrowserProjectPause(t *testing.T) { runBrowserFixture(t, "project-pause") }
+
+func TestBrowserDawn(t *testing.T) { runBrowserFixture(t, "dawn") }
+
+func TestBrowserDawnChat(t *testing.T) { runBrowserFixture(t, "dawn-chat") }
+
+func TestBrowserMembership(t *testing.T) {
+	runBrowserFixture(t, "membership")
+}
 
 func runBrowserFixture(t *testing.T, flow string) {
 	t.Helper()
@@ -60,7 +78,7 @@ func runBrowserFixture(t *testing.T, flow string) {
 			if _, e := rand.Read(key); e != nil {
 				t.Fatal(e)
 			}
-			server, e := New(Config{Data: home, Downloads: home, Origin: origin, Accounts: oauthAccounts, Ledger: oauthLedger, Assets: assets, Key: key})
+			server, e := New(Config{Data: home, Downloads: home, Origin: origin, Accounts: oauthAccounts, Ledger: oauthLedger, Assets: assets, Key: key, Mail: &messageSink{}})
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -132,75 +150,56 @@ const mobile=viewport==='mobile'
    assert.equal(response.status(),200,path+' returned '+response.status())
    return response.json()
  }
- const projectPause=async()=>{
-   await page.goto(base+'/guild/login')
-   await page.locator('[data-nav=dawn]').first().waitFor({state:'attached'})
-   const {project,decision,dependent}=await page.evaluate(async()=>{
-     const {request,command}=await import('/assets/api.js')
-     for(const [step,answer] of ['Studio','Plan a product launch','Team brief','Atlas','Dawn only','Pilot plan','confirm'].entries()){
-       await request('/guild/setup','POST',{step,answer})
-     }
-     await request('/guild/memory-skip','POST',{})
-     const boot=await request('/api/v1/bootstrap')
-     const {fieldAccess,canPause,...schema}=boot.bases.find(b=>b.name==='Atlas')
-     const other=await command('bases.save',{...schema,id:'',version:0,name:'Logistics',prefix:'LOG'})
-     const save=(baseId,title,kind='task')=>command('records.save',{baseId,title,kind,priority:'normal',status:kind==='decision'?'review':'backlog'})
-     const task=await save(schema.id,'Review pilot schedule')
-     const decision=await save(schema.id,'Choose a format','decision')
-     const dependent=await save(other.id,'Prepare materials')
-     await command('dependencies.save',{from:task.id,to:dependent.id})
-     return {project:schema.id,decision:decision.id,dependent:dependent.id}
-   })
-   await page.reload()
-   const sidebar=page.locator('.sidebar [data-nav="base/'+project+'"]')
-   await sidebar.waitFor({state:'attached'})
-   await page.goto(base+'/#base/'+project)
-   const pause=page.getByRole('button',{name:'Pause project',exact:true})
-   const resume=page.getByRole('button',{name:'Resume project',exact:true})
-   const task=page.getByText('Review pilot schedule',{exact:true}).first()
-   const question=page.getByText('Choose a format',{exact:true}).first()
-   await task.waitFor()
-   await question.waitFor()
-   await snapshot('project-active')
-   // A second tab has the decision open. A third has a draft in a
-   // separate project with a dependency on Atlas.
-   const decisionTab=await ctx.newPage(), activeTab=await ctx.newPage()
-   for(const tab of [decisionTab,activeTab]){
-     tab.setDefaultTimeout(7500)
-     tab.on('pageerror',err=>errors.push(err.message))
-   }
-   await decisionTab.goto(base+'/#record/'+decision)
-   const editor=decisionTab.locator('dialog[open] input[name=title]')
-   await editor.waitFor()
-   assert.equal(await editor.inputValue(),'Choose a format')
-   await activeTab.goto(base+'/#record/'+dependent)
-   const draft=activeTab.locator('dialog[open] input[name=title]')
-   await draft.fill('Keep this draft')
-   await activeTab.locator('[data-extra-tab=dependencies]').click()
-   await activeTab.locator('.dependency-row').waitFor()
-   await pause.click()
-   await resume.waitFor()
-   assert.match(await sidebar.textContent(),/Paused/)
-   assert.doesNotMatch(await page.locator('body').innerText(),/Review pilot schedule|Choose a format/)
+ const dawnProject=async()=>{
+   // A successful chat response alone is not evidence that a project exists.
+   await page.goto(base+'/#dawn')
+   const composer=page.locator('form[data-op=chat]')
+   await composer.locator('textarea[name=text]').fill('New project. Mobile app only. Name: Atlas')
+   const creation=page.waitForResponse(r=>r.url()===base+'/guild/chat'&&r.request().method()==='POST')
+   await composer.getByRole('button',{name:'Send to Dawn'}).click()
+   const response=await creation
+   assert.equal(response.status(),200)
+   const {jobId,projectId}=await response.json()
+   assert.ok(jobId&&projectId)
+   const receipt=page.locator('[data-run="'+jobId+'"]')
+   const openProject=receipt.locator('a[href="#base/'+projectId+'"]')
+   await openProject.waitFor()
+   await openProject.scrollIntoViewIfNeeded()
+   await snapshot('project-receipt')
+   await openProject.click()
+   await page.locator('[data-page-head] h1').filter({hasText:'Atlas'}).waitFor()
+   assert.equal(new URL(page.url()).hash,'#base/'+projectId)
+   const refreshed=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
+   const matches=refreshed.bases.filter(b=>b.kind==='project'&&b.name==='Atlas')
+   assert.deepEqual(matches.map(b=>b.id),[projectId])
+   assert.match(matches[0].description,/Mobile app only/)
+   assert.ok(refreshed.views.some(v=>v.baseId===projectId&&v.type==='board'))
+   // Follow an actual agent assignment from its issue to the same run in Dawn.
+   await page.locator('[data-action=new-item]').first().click()
+   const editor=page.locator('dialog[open]')
+   await editor.locator('input[name=title]').fill('Prepare event schedule')
+   await editor.locator('input[name=assignees][value=dawn]').check()
+   await editor.getByRole('button',{name:'Create work item'}).click()
    await editor.waitFor({state:'detached'})
-   await decisionTab.locator('[data-project-paused]').waitFor()
-   await decisionTab.close()
-   await activeTab.getByText('A prerequisite is in a paused project.',{exact:false}).waitFor()
-   assert.equal(await activeTab.locator('.dependency-row').count(),0)
-   assert.equal(await draft.inputValue(),'Keep this draft')
-   await page.reload()
-   await resume.waitFor()
-   await snapshot('project-paused')
-   const visible=await page.evaluate(async()=>(await import('/assets/api.js')).command('records.list',{}))
-   assert.deepEqual(visible.records.map(r=>r.id),[dependent])
-   await resume.click()
-   await pause.waitFor()
-   await task.waitFor()
-   await question.waitFor()
-   await activeTab.locator('.dependency-row').waitFor()
-   assert.equal(await draft.inputValue(),'Keep this draft')
-   await activeTab.close()
-   await snapshot('project-resumed')
+   const task=await page.evaluate(async()=>{
+     const g=await fetch('/guild/me').then(r=>r.json())
+     return g.jobs.find(j=>j.kind==='task'&&j.agentId==='dawn'&&j.input.includes('Prepare event schedule'))
+   })
+   assert.ok(task?.recordId)
+   await page.goto(base+'/#record/'+task.recordId)
+   const statusPanel=page.locator('.record-agent-activity')
+   await statusPanel.waitFor()
+   assert.match(await statusPanel.innerText(),/Dawn · Waiting for connection/)
+   const taskURL=await statusPanel.getByRole('link').getAttribute('href')
+   assert.equal(taskURL,'#dawn/run/'+task.id)
+   await snapshot('task-progress')
+   await editor.locator('[data-close]').click()
+   await page.goto(base+'/'+taskURL)
+   const assignment=page.locator('[data-run="'+task.id+'"]')
+   await assignment.waitFor()
+   assert.match(await assignment.innerText(),/Prepare event schedule/)
+   assert.match(await page.locator('[data-overview]').innerText(),/Blocked/)
+   await snapshot('dawn-assignment')
    assert.deepEqual(errors,[])
  }
  const connectStudio=async()=>{
@@ -210,7 +209,7 @@ const mobile=viewport==='mobile'
    await page.locator('[data-nav=dawn]').first().waitFor({state:'attached'})
    await page.evaluate(async id=>{
      const {request}=await import('/assets/api.js')
-     await request('/guild/link/approve','POST',{id,consent:true})
+     await request('/guild/link/approve','POST',{id,consent:true,pairBackground:true})
      for(const [step,answer] of ['Studio','Plan a product launch','Team brief','Atlas','Leo, Iris, Mira','Pilot plan','confirm'].entries()){
        await request('/guild/setup','POST',{step,answer})
      }
@@ -222,9 +221,112 @@ const mobile=viewport==='mobile'
    const login=await claim()
    assert.equal(login.kind,'login')
    await post('worker/event',{id:login.id,lease:login.lease,type:'status',connected:true},token)
-   await page.evaluate(async()=>{await (await import('/assets/api.js')).request('/guild/config','POST',{background:true})})
    const finish=({id,lease},outcome,text)=>post('worker/event',{id,lease,type:'result',outcome,text},token)
    return {token,state,claim,finish}
+ }
+ const dawnChat=async()=>{
+   const {token,claim}=await connectStudio()
+   await page.evaluate(async()=>{
+     const {command}=await import('/assets/api.js')
+     const boot=await fetch('/api/v1/bootstrap').then(r=>r.json())
+     const {fieldAccess,canPause,...atlas}=boot.bases.find(b=>b.name==='Atlas')
+     const harbor=await command('bases.save',{...atlas,id:'',version:0,name:'Harbor',prefix:'HBR'})
+     for(const [baseId,title] of [[atlas.id,'Test the release build'],[harbor.id,'Verify checkout']])
+       await command('records.save',{baseId,title,kind:'task',status:'backlog',priority:'high'})
+   })
+   await page.reload()
+   await page.goto(base+'/#dawn')
+   const log=page.locator('[data-transcript]')
+   const composer=page.locator('form[data-op=chat]')
+   const editor=composer.locator('textarea[name=text]')
+   const submit=async(path,act)=>{
+     const response=page.waitForResponse(r=>r.url()===base+'/guild/'+path&&r.request().method()==='POST')
+     await act()
+     const result=await response
+     assert.equal(result.status(),200)
+     return result
+   }
+   const send=async message=>{
+     const response=await submit('chat',()=>editor.press('Enter'))
+     const {jobId}=await response.json()
+     await log.locator('[data-run="'+jobId+'"]').waitFor()
+     assert.equal(await editor.inputValue(),'')
+     const claimed=await api.post('/guild/worker/claim',{data:{mode:'byos'},headers:{Authorization:'Bearer '+token,'X-Dayguild-Chat-MCP':'1'}})
+     assert.equal(claimed.status(),200)
+     const turn=await claimed.json()
+     assert.equal(turn.kind,'chat')
+     assert.equal(turn.id,jobId)
+     assert.equal(turn.prompt,message)
+     assert.ok(turn.chatMcpToken)
+     // Only a runner-initiated read supplies evidence, including on a follow-up.
+     for(const [name,title] of [['Atlas','Test the release build'],['Harbor','Verify checkout']]){
+       const response=await api.post('/guild/worker/mcp',{
+         headers:{Authorization:'Bearer '+turn.chatMcpToken,Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-06-18'},
+         data:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'project_status',arguments:{query:name}}}
+       })
+       assert.equal(response.status(),200)
+       const body=await response.json()
+       const {projects}=JSON.parse(body.result.content[0].text)
+       assert.equal(projects.length,1)
+       assert.equal(projects[0].name,name)
+       assert.ok(projects[0].sample.some(row=>row.title===title))
+     }
+     return turn
+   }
+   const first='Are Atlas and Harbor ready to launch?'
+   const next='Which should I check first?'
+   const followup=next+'\nGive me one step.'
+   const threadId='fixture-dawn-chat'
+   await editor.fill(first)
+   const one=await send(first)
+   assert.ok(!one.threadId)
+   const event=(turn,turnId,type,text)=>post('worker/event',{id:turn.id,lease:turn.lease,threadId,turnId,type,text},token)
+   // Live progress and the final reply must not redraw a half-written message.
+   await editor.fill(next)
+   await editor.press('Shift+Enter')
+   await editor.pressSequentially('Give me one step.')
+   const draft=async()=>{
+     assert.equal(await editor.inputValue(),followup)
+     assert.ok(await editor.evaluate(el=>document.activeElement===el&&el.selectionStart===el.value.length))
+   }
+   await event(one,'turn-one','progress','Checking both projects…')
+   await log.getByText('Checking both projects…').waitFor()
+   await draft()
+   await event(one,'turn-one','result','Both have an open check.\n\n| Project | Before launch |\n|---|---|\n| Atlas | Test the release build |\n| Harbor | Verify checkout |')
+   await log.getByRole('cell',{name:'Verify checkout'}).waitFor()
+   await draft()
+   const two=await send(followup)
+   assert.equal(two.threadId,threadId)
+   await event(two,'turn-two','result','Start with **Harbor**. Place a test order and check that it appears in the orders list.')
+   const history=async()=>{
+     await log.locator('.chat-body strong').filter({hasText:'Harbor'}).waitFor()
+     assert.deepEqual(await log.locator('.chat-bubble').allTextContents(),[first,followup])
+     assert.equal(await log.locator('tbody tr').count(),2)
+     assert.ok(await log.getByRole('table').isVisible())
+     assert.ok(await log.locator('.chat-body').last().isVisible())
+     assert.ok(await composer.evaluate(el=>{
+       const box=el.getBoundingClientRect()
+       const transcript=document.querySelector('[data-transcript]').getBoundingClientRect()
+       return box.top>=transcript.bottom-1&&box.bottom<=window.innerHeight+1&&box.height>0
+     }),'The reply box should be visible below the transcript')
+   }
+   await history()
+   await page.reload()
+   await history()
+   assert.ok(await page.locator('.dawn-chat').evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.querySelector('[data-guild-action=thread-new]').getBoundingClientRect().right<=window.innerWidth),'Chat controls must fit the viewport')
+   await snapshot('chat-conversation')
+   await submit('thread',()=>page.locator('[data-guild-action=thread-new]').click())
+   await log.locator('.chat-empty').waitFor()
+   assert.equal(await log.locator('[data-run]').count(),0)
+   const toggle=page.locator('[data-toggle-chats]')
+   if(await toggle.isVisible())await toggle.click()
+   await submit('thread',()=>page.locator('[data-chats] [data-guild-action=thread-resume]').first().click())
+   const resume=await claim()
+   assert.equal(resume.operation.action,'resume')
+   assert.equal(resume.threadId,threadId)
+   await post('worker/event',{id:resume.id,lease:resume.lease,type:'thread',threadId},token)
+   await history()
+   assert.deepEqual(errors,[])
  }
  const specialistHiring=async()=>{
    const {state,claim,finish}=await connectStudio()
@@ -289,6 +391,244 @@ const mobile=viewport==='mobile'
    const jobs=(await state()).jobs.filter(j=>j.agentId===agent.id&&j.recordId===record.id)
    assert.deepEqual(jobs.map(j=>j.id),[next.id])
    await finish(next,'complete','Keyboard navigation audit is ready for review.')
+   assert.deepEqual(errors,[])
+ }
+ const automaticRecovery=async()=>{
+   const {token,state}=await connectStudio()
+   const boot=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
+   const baseId=boot.bases.find(b=>b.name==='Atlas').id
+   await page.evaluate(async data=>(await import('/assets/api.js')).command('records.save',data),
+     {baseId,title:'Review the launch plan',kind:'task',status:'backlog',priority:'normal',assignees:[boot.resources.find(r=>r.name==='Leo').id]})
+   const headers={Authorization:'Bearer '+token,'X-Dayguild-Parallelism':'4','X-Dayguild-Autonomy':'1','X-Dayguild-Recovery':'ready'}
+   const claim=async()=>await (await api.post('/guild/worker/claim',{data:{mode:'byos'},headers})).json()
+   const task=await claim()
+   assert.equal(task.recoveryEnabled,true)
+   await post('worker/event',{id:task.id,lease:task.lease,type:'error',threadId:'fixture-thread',turnId:'fixture-turn',uncertain:true,runtimeFailure:true,error:'Codex did not respond in time'},token)
+   const check=await claim()
+   assert.equal(check.id,undefined)
+   assert.equal(check.receiptChecks.length,1)
+   assert.equal(check.receiptChecks[0].id,task.id)
+   const data=[{...check.receiptChecks[0],verdict:'aborted_before_tools'}]
+   for(let i=0;i<2;i++)assert.equal((await api.post('/guild/worker/recovery',{data,headers})).status(),204)
+   const latest=async()=> (await state()).jobs.find(j=>j.id===task.id)
+   assert.equal((await latest()).recovery,'waiting')
+   assert.doesNotMatch(JSON.stringify(await latest()),/fixture-thread|fixture-turn|RecoveryPair/)
+   await page.goto(base+'/#dawn')
+   await page.reload()
+   const panel=page.locator('[data-panel=recovery]')
+   await panel.locator('summary').first().click()
+   await panel.getByText('Retry scheduled',{exact:false}).first().waitFor()
+   await panel.getByText(/No tool ran/).waitFor()
+   await snapshot('automatic-recovery')
+   await panel.getByRole('button',{name:'Stop automatic recovery'}).click()
+   const done=page.waitForResponse(r=>r.url()===base+'/guild/job'&&r.request().method()==='POST')
+   await page.locator('dialog [data-confirm]').click()
+   assert.equal((await done).status(),200)
+   await panel.waitFor({state:'detached'})
+   assert.equal((await latest()).recovery,'stopped')
+   assert.equal((await api.post('/guild/worker/claim',{data:{mode:'byos'},headers})).status(),204)
+   assert.deepEqual(errors,[])
+ }
+ const workActivity=async()=>{
+   const {token,state,claim,finish}=await connectStudio()
+   const call=(path,data)=>page.evaluate(async({path,data})=>(await import('/assets/api.js')).request('/guild/'+path,'POST',data),{path,data})
+   const boot=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
+   const baseId=boot.bases.find(b=>b.name==='Atlas').id
+   for(const [name,title] of [['Leo','Plan support coverage'],['Mira','Design onboarding']]){
+     const agent=boot.resources.find(r=>r.name===name)
+     await page.evaluate(async data=>(await import('/assets/api.js')).command('records.save',data),
+       {baseId,title,kind:'task',status:'backlog',priority:'normal',assignees:[agent.id]})
+   }
+   await page.reload()
+   const panel=page.locator('[data-work-activity]')
+   const header=page.locator('[data-session-link]')
+   const active=panel.locator('[data-active-run]')
+   const windowSelect=panel.locator('[data-work-window]')
+   const visibleCount=(locator,n)=>locator.filter({hasText:new RegExp('^'+n+'$')}).waitFor()
+   const counts=async(sessions,tasks)=>{
+     await visibleCount(panel.locator('[data-sessions]'),sessions)
+     await visibleCount(panel.locator('[data-working-tasks]'),tasks)
+     await visibleCount(header.locator('[data-session-count]'),sessions)
+     assert.equal(await active.count(),sessions)
+   }
+   const metrics=async(created,worked,completed)=>{
+     for(const [key,n] of Object.entries({created,worked,completed})){
+       await visibleCount(panel.locator('[data-metric='+key+']'),n)
+     }
+   }
+   const changeWindow=async(minutes,change)=>{
+     const res=page.waitForResponse(r=>r.url()===base+'/guild/task-metrics?minutes='+minutes)
+     await change()
+     assert.equal((await res).status(),200)
+   }
+   // Creation and assignment alone are not work. Only the leased task is active.
+   await metrics(2,0,0)
+   await counts(0,0)
+   const worker=await claim()
+   assert.equal(JSON.parse(worker.prompt).agent,'Leo')
+   await counts(1,1)
+   await metrics(2,1,0)
+   assert.equal(await active.getAttribute('data-active-run'),worker.id)
+   assert.match(await active.innerText(),/Leo/)
+   assert.match(await active.innerText(),/Plan support coverage/)
+   assert.doesNotMatch(await active.innerText(),/Mira/)
+   assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+   await snapshot('work-active')
+   await changeWindow(5,()=>windowSelect.selectOption('5'))
+   await metrics(2,1,0)
+   await windowSelect.selectOption('custom')
+   const minutes=panel.locator('[data-work-minutes]')
+   await changeWindow(37,()=>minutes.fill('37'))
+   await metrics(2,1,0)
+   assert.equal(await minutes.inputValue(),'37')
+   assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+   await snapshot('work-custom')
+   await active.click()
+   await page.locator('[data-run="'+worker.id+'"]').waitFor()
+   await header.click()
+   await page.waitForURL(base+'/#dawn/activity')
+   await counts(1,1)
+   // Paused for input is still state=running on the worker, but not active work.
+   const ids={id:worker.id,lease:worker.lease,threadId:'fixture-thread',turnId:'fixture-turn'}
+   const progress=data=>post('worker/event',{...ids,type:'progress',interactive:true,...data},token)
+   await progress({question:{requestId:'shift',questions:[{id:'slot',header:'Schedule',question:'Tried: Checked the rota.\nOnly you: Your availability is private.\nQuestion: Which shift?',isOther:true}]}})
+   await counts(0,0)
+   const waiting=(await state()).jobs.find(j=>j.id===worker.id)
+   assert.equal(waiting.state,'running')
+   await call('live',{id:worker.id,turnRef:waiting.turnRef,kind:'answer',requestId:'shift',answers:{slot:['Noon']}})
+   const answer=await post('worker/live',{id:worker.id,lease:worker.lease},token)
+   await progress({ack:answer.id})
+   await counts(1,1)
+   await finish(worker,'complete','The noon shift is covered.')
+   await counts(0,0)
+   // A run ready for review is not a completed task.
+   await changeWindow(30,()=>windowSelect.selectOption('30'))
+   await metrics(2,1,0)
+   await call('job',{id:worker.id,action:'approve'})
+   await metrics(2,1,1)
+   // Active conversations use Codex but do not count as tasks.
+   await call('chat',{text:'Help with the event plans'})
+   const chat=await claim()
+   assert.equal(chat.kind,'chat')
+   await counts(1,0)
+   await metrics(2,1,1)
+   assert.match(await active.innerText(),/Dawn/)
+   await page.goto(base+'/#portfolio')
+   await page.getByRole('heading',{name:'Workspace overview'}).waitFor()
+   await metrics(2,1,1)
+   await counts(1,0)
+   assert.equal(await windowSelect.inputValue(),'30')
+   await snapshot('work-overview')
+   await finish(chat,'complete','The plan is ready.')
+   await counts(0,0)
+   await header.click()
+   await page.waitForURL(base+'/#dawn/activity')
+   await counts(0,0)
+   assert.deepEqual(errors,[])
+ }
+ const pausedPrerequisite=async()=>{
+   await connectStudio()
+   const boot=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
+   const baseId=boot.bases.find(b=>b.name==='Atlas').id
+   const record=await page.evaluate(async baseId=>(await import('/assets/api.js')).command('records.save',
+     {baseId,kind:'task',title:'Review pilot schedule',priority:'normal',status:'backlog'}),baseId)
+   const dependent=await page.evaluate(async({project,from})=>{
+     const {command}=await import('/assets/api.js')
+     const {fieldAccess,canPause,...schema}=project
+     const other=await command('bases.save',{...schema,id:'',version:0,name:'Logistics',prefix:'LOG'})
+     const next=await command('records.save',{baseId:other.id,kind:'task',title:'Prepare materials',priority:'normal',status:'backlog'})
+     await command('dependencies.save',{from,to:next.id})
+     return next.id
+   },{project:boot.bases.find(b=>b.id===baseId),from:record.id})
+   // Setup used the API, so reload the initial empty workspace before routing.
+   await page.reload()
+   await page.locator('.sidebar [data-nav="base/'+baseId+'"]').waitFor({state:'attached'})
+   await page.goto(base+'/#base/'+baseId)
+   const activeTab=await ctx.newPage()
+   activeTab.setDefaultTimeout(7500)
+   activeTab.on('pageerror',err=>errors.push(err.message))
+   await activeTab.goto(base+'/#record/'+dependent)
+   const draft=activeTab.locator('dialog[open] input[name=title]')
+   await draft.fill('Keep this draft')
+   await activeTab.locator('[data-extra-tab=dependencies]').click()
+   await activeTab.locator('.dependency-row').waitFor()
+   await page.getByRole('button',{name:'Pause project',exact:true}).click()
+   await activeTab.getByText('A prerequisite is in a paused project.',{exact:false}).waitFor()
+   assert.equal(await activeTab.locator('.dependency-row').count(),0)
+   assert.equal(await draft.inputValue(),'Keep this draft')
+   await page.getByRole('button',{name:'Resume project',exact:true}).click()
+   await activeTab.locator('.dependency-row').waitFor()
+   assert.equal(await draft.inputValue(),'Keep this draft')
+   await activeTab.close()
+   assert.deepEqual(errors,[])
+ }
+ const projectPause=async()=>{
+   const {claim,finish,state}=await connectStudio()
+   const boot=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
+   const baseId=boot.bases.find(b=>b.name==='Atlas').id
+   const save=data=>page.evaluate(async data=>(await import('/assets/api.js')).command('records.save',data),data)
+   const record=await save({baseId,kind:'task',title:'Review pilot schedule',priority:'normal',status:'backlog',assignees:['dawn']})
+   const task=await claim()
+   await finish(task,'block','Tried: Checked both dates.\nOnly you: Your availability is private.\nQuestion: When should we launch?\nA. Monday\nB. Friday')
+   await save({baseId,kind:'decision',priority:'high',status:'review',title:'Choose a format',
+     description:'Stay within the existing budget.\nA. A small meetup\nB. A video call'})
+   await page.reload()
+   const nav=page.locator((mobile?'.global-tools':'.sidebar')+' [data-nav=decisions]')
+   const badge=nav.locator('[data-decision-count],[data-decision-mobile]')
+   const project=page.locator('.sidebar [data-nav="base/'+baseId+'"]')
+   const openProject=async()=>{
+     if(mobile)await page.getByRole('button',{name:'Open navigation'}).click()
+     await project.click()
+     await page.waitForURL(base+'/#base/'+baseId)
+   }
+   await badge.filter({hasText:/^2$/}).waitFor()
+   await openProject()
+   const pause=page.getByRole('button',{name:'Pause project',exact:true})
+   const resume=page.getByRole('button',{name:'Resume project',exact:true})
+   await page.getByText('Review pilot schedule',{exact:true}).first().waitFor()
+   await pause.waitFor()
+   await snapshot('project-active')
+   // Other tabs may have a question or task open when a teammate pauses.
+   const inboxTab=await ctx.newPage(), itemTab=await ctx.newPage()
+   for(const tab of [inboxTab,itemTab]){
+     tab.setDefaultTimeout(7500)
+     tab.on('pageerror',err=>errors.push(err.message))
+   }
+   await inboxTab.goto(base+'/#decisions')
+   await inboxTab.locator('.di [data-item]').first().waitFor({state:'attached'})
+   await itemTab.goto(base+'/#record/'+record.id)
+   await itemTab.locator('dialog[open] input[name=title]').waitFor()
+   await pause.click()
+   await resume.waitFor()
+   await page.locator('[data-project-paused]').waitFor()
+   assert.match(await project.textContent(),/Paused/)
+   assert.doesNotMatch(await page.locator('body').innerText(),/Review pilot schedule|Choose a format|When should we launch/)
+   assert.equal((await state()).decisions.length,0)
+   await inboxTab.locator('.di [data-item]').first().waitFor({state:'detached'})
+   await itemTab.locator('dialog[open]').waitFor({state:'detached'})
+   await itemTab.locator('[data-project-paused]').waitFor()
+   assert.doesNotMatch(await inboxTab.locator('body').innerText(),/Choose a format|When should we launch/)
+   await itemTab.close()
+   await inboxTab.close()
+   await page.reload()
+   await resume.waitFor()
+   await snapshot('project-paused')
+   await nav.click()
+   await page.locator('.di').waitFor()
+   assert.equal(await page.locator('.di [data-item]').count(),0)
+   assert.doesNotMatch(await page.locator('body').innerText(),/Review pilot schedule|Choose a format|When should we launch/)
+   assert.doesNotMatch(await nav.textContent(),/[1-9]/)
+   await snapshot('paused-decisions')
+   await openProject()
+   await resume.click()
+   await pause.waitFor()
+   await badge.filter({hasText:/^2$/}).waitFor()
+   await page.getByText('Review pilot schedule',{exact:true}).first().waitFor()
+   await nav.click()
+   await page.locator('.di [data-item]').first().waitFor({state:'attached'})
+   assert.equal(await page.locator('.di [data-item]').count(),2)
+   assert.equal((await state()).decisions.length,1)
+   await snapshot('resumed-decisions')
    assert.deepEqual(errors,[])
  }
  const decisionInbox=async()=>{
@@ -495,13 +835,105 @@ const mobile=viewport==='mobile'
    await inbox.locator('[data-tab=pending][aria-pressed=true]').waitFor({state:'attached'})
    assert.equal(await panel.locator('form').count(),0)
    assert.equal(await rows.count(),0)
+   await page.evaluate(async data=>(await import('/assets/api.js')).command('records.save',data),
+      {baseId,title:'Check a test build',kind:'task',status:'backlog',priority:'normal',assignees:[boot.resources.find(r=>r.name==='Leo').id]})
+   const task=await (await api.post('/guild/worker/claim',{data:{mode:'byos'},headers:{Authorization:'Bearer '+token,'X-Dayguild-Parallelism':'4'}})).json()
+   assert.equal(task.humanApproval,true)
+   const command='echo "<example>"'
+   const live={id:task.id,lease:task.lease,threadId:'approval-thread',turnId:'approval-turn',type:'progress',interactive:true}
+   for(const [requestId,label] of [['one','Decline'],['two','Approve once']]){
+     await post('worker/event',{...live,question:{requestId,approval:{command,cwd:'/project',reason:'Check the test build'},questions:[{id:'command',question:'Allow this command once?'}]}},token)
+     if(requestId==='one'){
+       await page.goto(base+'/#decisions/'+task.id)
+     }else{
+       await panel.locator('.di-reply p').waitFor()
+       await showList()
+       await page.evaluate(()=>window.dispatchEvent(new Event('guild-refresh-activity')))
+       await rows.filter({hasText:'Codex approval'}).click()
+     }
+     await panel.getByRole('heading',{name:'Allow this command once?'}).waitFor()
+     assert.equal(await panel.locator('pre').first().textContent(),command)
+     assert.equal(await panel.locator('textarea').count(),0)
+     await snapshot('approval-'+requestId)
+     const posted=page.waitForResponse(r=>r.url()===base+'/guild/live')
+     await panel.getByRole('button',{name:label}).click()
+     assert.equal((await posted).status(),200)
+     const received=await post('worker/live',{id:task.id,lease:task.lease},token)
+     assert.equal(received.kind,'approval')
+     assert.equal(received.requestId,requestId)
+     assert.deepEqual(received.answers,{command:[label]})
+     await post('worker/event',{...live,ack:received.id},token)
+   }
+   await finish(task,'complete','Tested')
+   assert.deepEqual(errors,[])
+ }
+ const membership=async()=>{
+   const sidebar=page.locator('.sidebar')
+   const openMenu=async()=>{if(mobile)await page.getByRole('button',{name:'Open navigation'}).click()}
+   await page.goto(base+'/#settings')
+   await openMenu()
+   const navigation=sidebar.getByRole('navigation')
+   await navigation.getByRole('button',{name:'My work'}).waitFor()
+   const routes=await navigation.locator('[data-nav]').evaluateAll(nodes=>nodes.map(n=>n.dataset.nav))
+   assert.equal(new Set(routes).size,routes.length)
+   for(const route of ['guild','settings','access','account','specialists','codex','agents','agent-runs','portfolio','notifications','my-work','dawn','project','brands','resources','time','documents','activity','jobs','operations','automations','delivery','github','inbox'])assert.ok(routes.includes(route),route)
+   await sidebar.evaluate(el=>Promise.all(el.getAnimations().map(anim=>anim.finished)))
+   await snapshot('sidebar')
+   await navigation.getByRole('button',{name:'Members & invites'}).click()
+   await page.locator('form[data-op=invite]').waitFor()
+   await openMenu()
+   await navigation.getByRole('button',{name:'Settings',exact:true}).click()
+   await page.getByRole('button',{name:'People & access'}).click()
+   const invite=page.locator('form[data-op=invite]')
+   await invite.waitFor()
+   assert.equal(page.url(),base+'/#guild')
+   await invite.locator('input[name=email]').fill('guest@example.test')
+   await snapshot('invite')
+   const sent=page.waitForResponse(r=>r.url()===base+'/guild/invite' && r.request().method()==='POST')
+   await invite.getByRole('button',{name:'Send invitation'}).click()
+   assert.equal((await sent).status(),200)
+   await page.getByText('Invitation requested.',{exact:true}).waitFor()
+   await openMenu()
+   await navigation.locator('summary').filter({hasText:'Access & security'}).click()
+   await navigation.getByRole('button',{name:'Access control'}).click()
+   const inviteLink=page.getByRole('link',{name:'Invite guest'})
+   await inviteLink.waitFor()
+   assert.equal(await sidebar.locator('details[open] [aria-current=page]').getAttribute('data-nav'),'access')
+   assert.equal(await page.locator('[data-action=access-user]').count(),0)
+   await inviteLink.click()
+   await invite.waitFor()
+   assert.deepEqual(errors,[])
+ }
+ const site=async()=>{
+   await page.goto(base+'/site')
+   await page.locator('#preview .issue').waitFor()
+   assert.equal(await page.locator('header a[href="/guild/login?mode=login"]').count(),1)
+   assert.ok(await page.locator('a[href="/guild/login?mode=signup"]').count()>=1)
+   const checkHero=async()=>{
+     const text=await page.locator('.hero .intro').boundingBox()
+     const art=await page.locator('.hero .ticket').boundingBox()
+     assert.ok(text.x+text.width<=art.x+1 || text.y+text.height<=art.y+1,'Hero copy overlaps the artwork')
+   }
+   await checkHero()
+   await snapshot('site')
+   await page.locator('.ticket [data-duration="1 hour"]').click()
+   await page.locator('.see-draft').click()
+   assert.match(await page.locator('#draft').innerText(),/5% of shoppers.*1 hour/)
+   await page.locator('#approve').click()
+   assert.equal(await page.locator('#tour-state').innerText(),'Done')
+   await page.locator('#review [data-reset]').click()
+   await page.locator('.step-title[data-go="1"]').click()
+   await page.locator('#preview [data-duration="30 minutes"]').click()
+   assert.match(await page.locator('#draft').innerText(),/5% of shoppers.*30 minutes/)
+   if(!mobile){
+     await page.setViewportSize({width:768,height:920})
+     await checkHero()
+   }
    assert.deepEqual(errors,[])
  }
  try{
-   if(flow==='project-pause')return await projectPause()
-   if(flow!=='connect')await page.goto(base+'/guild/login')
-   if(flow==='specialist-hiring')return await specialistHiring()
-   if(flow==='decision-inbox')return await decisionInbox()
+   if(flow==='site')return await site()
+   await page.goto(base+'/guild/login')
    if(flow==='decisions'){
      const {token}=await connectStudio()
      const bootstrap=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
@@ -565,6 +997,37 @@ const mobile=viewport==='mobile'
      assert.deepEqual(errors,[])
      return
    }
+   if(flow==='paused-prerequisite')return await pausedPrerequisite()
+   if(flow==='project-pause')return await projectPause()
+   if(flow==='specialist-hiring')return await specialistHiring()
+   if(flow==='recovery')return await automaticRecovery()
+   if(flow==='work-activity')return await workActivity()
+   if(flow==='decision-inbox')return await decisionInbox()
+   if(flow==='dawn')return await dawnProject()
+   if(flow==='dawn-chat')return await dawnChat()
+   if(flow==='membership')return await membership()
+   await page.goto(base+'/#codex')
+   const install=page.locator('.g-connect')
+   await install.getByText('Download Dayguild Connect').waitFor()
+   await snapshot('install')
+   for(const [system,archive] of [['macOS','darwin-arm64.zip'],['Linux','linux-amd64.tar.gz']]){
+     const summary=install.locator('summary').filter({hasText:system})
+     await summary.click()
+     const section=summary.locator('..')
+     await section.locator('a[href="/guild/download/'+archive+'"]').waitFor()
+     assert.match(await section.innerText(),/--headless/)
+     assert.match(await section.innerText(),/resume/)
+     assert.doesNotMatch(await section.innerText(),/Codex CLI|go build/)
+     await summary.evaluate(el=>el.scrollIntoView({block:'start'}))
+     await snapshot('install-'+system)
+     await summary.click()
+   }
+   await page.getByText('Advanced · Run on my machine with a pairing token',{exact:true}).click()
+   await page.locator('.g-method summary').filter({hasText:'Linux'}).click()
+   await page.getByText('"./Dayguild Connect/dayguild-worker" pair '+base,{exact:true}).waitFor()
+   await page.getByRole('button',{name:'Create pairing token'}).waitFor()
+   await page.goto('about:blank')
+   await ctx.clearCookies()
    const link=await post('link/start',{})
    await page.goto(base+'/#connect='+link.id)
    const login=page.getByRole('link',{name:'Sign in',exact:true})
@@ -579,7 +1042,8 @@ const mobile=viewport==='mobile'
    if(!mobile)await figure('pair',page.locator('.g-connect'))
    await form.locator('button[type=submit]').click()
    assert.equal(await form.locator(':invalid').count(),1)
-   for(const box of await form.getByRole('checkbox').all())await box.check()
+   assert.ok(await form.locator('[name=pairBackground]').isChecked())
+   await form.locator('[name=match]').check()
    const approval=page.waitForResponse(r=>r.url()===base+'/guild/link/approve')
    await form.locator('button[type=submit]').click()
    assert.equal((await approval).status(),200)
@@ -598,6 +1062,8 @@ const mobile=viewport==='mobile'
    const config=page.locator('[data-op=config]')
    await config.locator('[name=model]').selectOption('sample')
    await config.locator('[name=effort]').selectOption('high')
+   assert.ok(await config.locator('[name=background]').isChecked())
+   assert.ok(!await config.locator('[name=autoClose]').isChecked())
    const saved=page.waitForResponse(r=>r.url()===base+'/guild/config')
    await config.getByRole('button',{name:'Save defaults'}).click()
    assert.equal((await saved).status(),200)
@@ -775,30 +1241,6 @@ const mobile=viewport==='mobile'
    const contents=require('fs').readFileSync(await file.path(),'utf8')
    assert.match(contents,/"Title"\t"Body"/)
    assert.match(contents,/"Launch pilot"\t"Demo, one"/)
-   await page.goto(base+'/site')
-   await page.locator('#preview .issue').waitFor()
-   assert.equal(await page.locator('header a[href="/guild/login?mode=login"]').count(),1)
-   assert.ok(await page.locator('a[href="/guild/login?mode=signup"]').count()>=1)
-   const checkHero=async()=>{
-     const text=await page.locator('.hero .intro').boundingBox()
-     const art=await page.locator('.hero .ticket').boundingBox()
-     assert.ok(text.x+text.width<=art.x+1 || text.y+text.height<=art.y+1,'Hero copy overlaps the artwork')
-   }
-   await checkHero()
-   await snapshot('site')
-   await page.locator('.ticket [data-duration="1 hour"]').click()
-   await page.locator('.see-draft').click()
-   assert.match(await page.locator('#draft').innerText(),/5% of shoppers.*1 hour/)
-   await page.locator('#approve').click()
-   assert.equal(await page.locator('#tour-state').innerText(),'Done')
-   await page.locator('#review [data-reset]').click()
-   await page.locator('.step-title[data-go="1"]').click()
-   await page.locator('#preview [data-duration="30 minutes"]').click()
-   assert.match(await page.locator('#draft').innerText(),/5% of shoppers.*30 minutes/)
-   if(!mobile){
-     await page.setViewportSize({width:768,height:920})
-     await checkHero()
-   }
    assert.deepEqual(errors,[])
  }catch(error){
    console.error(errors)

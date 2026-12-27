@@ -16,7 +16,20 @@ func (w *Worker) startProcess(c *exec.Cmd) (func(), error) {
 	if node, err := exec.LookPath("node"); err == nil && filepath.IsAbs(node) {
 		path += ":" + filepath.Dir(node)
 	}
-	c.Env = []string{"PATH=" + path, "HOME=" + w.State, "CODEX_HOME=" + filepath.Join(w.State, "codex"), "LANG=C.UTF-8"}
+	if len(c.Env) > 0 {
+		path += ":/usr/local/go/bin:/opt/homebrew/bin"
+	}
+	home, profile := w.State, filepath.Join(w.State, "codex")
+	if w.profileHome != "" {
+		home, profile = w.profileHome, filepath.Join(w.profileHome, ".codex")
+		path += ":" + filepath.Join(home, ".local", "bin") + ":/opt/homebrew/bin"
+		for _, key := range []string{"DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"} {
+			if v := os.Getenv(key); v != "" {
+				c.Env = append(c.Env, key+"="+v)
+			}
+		}
+	}
+	c.Env = append([]string{"PATH=" + path, "HOME=" + home, "CODEX_HOME=" + profile, "LANG=C.UTF-8"}, c.Env...)
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if w.uid != 0 {
 		c.SysProcAttr.Credential = &syscall.Credential{Uid: w.uid, Gid: w.uid}

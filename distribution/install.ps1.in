@@ -41,6 +41,9 @@ function Install-DayguildBundle([string]$Folder, [string]$Zip, [string]$Scratch)
     if (!(Test-Path -LiteralPath (Join-Path $bundle 'engine/bin/codex.exe') -PathType Leaf)) {
         throw 'Missing Codex engine.'
     }
+    if (!(Test-Path -LiteralPath (Join-Path $bundle 'engine/bin/codex-code-mode-host.exe') -PathType Leaf)) {
+        throw 'Missing Codex code mode host.'
+    }
     Copy-Item -LiteralPath $exe -Destination (Join-Path $bundle '@CMD@.exe')
     Set-Content -LiteralPath (Join-Path $bundle '.dayguild-install') -Value $expected -Encoding ASCII
     if (Test-Path -LiteralPath $target) { [IO.Directory]::Move($target, $prior) }

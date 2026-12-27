@@ -140,3 +140,14 @@ test('only agent-supplied choices are offered and free replies stay available',(
     assert.equal(decisionCount({jobs:[live,{...live,pending:'answer'},{...live,state:'cancelled'}],decisions:[d]}),2);
     assert.equal(decisionCount({jobs:[{...live,followup:true}],decisions:[{...d,followup:true}]}),0);
 });
+
+test('native approval shows the exact command as text, with no free reply or permanent grant',async()=>{
+    const {approvalCard}=await import('../public/assets/decision-inbox.js');
+    const approval={command:'echo "<script>"\nnext',cwd:'/work/<folder>',reason:'<img onerror=alert()>'};
+    const html=approvalCard(approval);
+    assert.match(html,/Approve once/);
+    assert.match(html,/Decline/);
+    assert.match(html,/&lt;script&gt;/);
+    assert.doesNotMatch(html,/<script>|<img|textarea|session/i);
+    assert.match(liveControls({state:'running',id:'job',question:{approval}}),/#decisions\/job/);
+});

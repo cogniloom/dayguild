@@ -56,7 +56,9 @@ def build(target):
         # Keep the upstream Windows resource layout for the sandbox helpers.
         # Extract regular files from an explicit list and never run npm scripts.
         cli = bin_dir / ("engine/bin/codex.exe" if windows else "codex")
-        mapping = {"bin/codex":cli}
+        # Codex expects its code mode host beside the CLI on every platform.
+        host = cli.with_name("codex-code-mode-host.exe" if windows else "codex-code-mode-host")
+        mapping = {"bin/codex":cli,"bin/codex-code-mode-host":host}
         if windows:
             paths=["bin/codex.exe","bin/codex-code-mode-host.exe","codex-package.json","codex-path/rg.exe",
                    "codex-resources/codex-command-runner.exe","codex-resources/codex-windows-sandbox-setup.exe"]
@@ -77,13 +79,14 @@ def build(target):
         if mapping:
             raise ValueError(f"Missing files in {target}: {list(mapping)}")
         cli.chmod(0o755)
+        host.chmod(0o755)
         env = dict(os.environ, GOOS=platform, GOARCH=arch, CGO_ENABLED="0")
-        flags = "-s -w -X main.defaultOrigin=" + origin + " -X main.bundledDigest=" + digest(cli).hex()
+        flags = "-s -w -X main.defaultOrigin=" + origin + " -X main.bundledDigest=" + digest(cli).hex() + " -X main.bundledHostDigest=" + digest(host).hex()
         subprocess.run(["go","build","-buildvcs=false","-trimpath","-ldflags",flags,"-o",str(bin_dir/("Dayguild Connect.exe" if windows else "dayguild-worker")),"./cmd/dayguild-worker"],cwd=ROOT,env=env,check=True)
         shutil.copyfile(ROOT/"LICENSE", docs/"LICENSE-Dayguild.txt")
         for license in ("LICENSE-Codex.txt", "LICENSE-Go.txt"):
             shutil.copyfile(HERE/license,docs/license)
-        (docs/"NOTICE.txt").write_text("Dayguild Connect includes the unmodified OpenAI Codex CLI 0.179.0 native executable from @openai/codex. Source https://github.com/openai/codex. Apache License 2.0.\n")
+        (docs/"NOTICE.txt").write_text("Dayguild Connect includes the unmodified OpenAI Codex CLI 0.179.0 and code mode host from @openai/codex. Source https://github.com/openai/codex. Apache License 2.0.\n")
         if windows:
             shutil.copyfile(HERE/"LICENSE-ripgrep.txt",docs/"LICENSE-ripgrep.txt")
             shutil.copyfile(ROOT/"vendor/golang.org/x/sys/LICENSE",docs/"LICENSE-x-sys.txt")
@@ -105,9 +108,9 @@ def build(target):
             script(folder/("Open Dayguild Studio"+(".command" if mac else ".sh")), "exec "+runner+" studio")
         for action in ("enable","disable"):
             if windows:
-                windows_script(folder/(action.title()+" start at login.cmd"), "autostart "+action)
+                windows_script(folder/(action.title()+" background service.cmd"), "autostart "+action)
                 continue
-            script(folder/(action.title()+" start at login"+(".command" if mac else ".sh")), "exec "+runner+" autostart "+action)
+            script(folder/(action.title()+" background service"+(".command" if mac else ".sh")), "exec "+runner+" autostart "+action)
         docs_url = ("https://dayguild.com" if origin == "https://app.dayguild.com" else "https://dayguild.dev.teraniq.com") + "/docs/"
         (folder/"Read me.txt").write_text(
             f"Dayguild Connect for {origin}\n\nExtract the whole archive into a private, permanent folder. "
@@ -115,9 +118,10 @@ def build(target):
             + ("In Windows Explorer choose Extract All, then open Dayguild Connect.exe from the extracted folder. Keep the engine folder beside it. This preview is unsigned. Keep Windows security checks enabled. Use only a computer you control." if windows else
                "Open Dayguild Connect.app in Finder. This preview is not Developer ID signed or notarized. Do not bypass macOS security controls." if mac else
                "Open Start Dayguild Connect in a graphical session with xdg-open and Zenity, or run ./dayguild-worker --headless from a terminal.")
-            + "\n\nSign in to your own Dayguild workspace. Compare the eight digits and approve only your own device. Follow the separate OpenAI device login in Dayguild. Your Codex session and worker credential stay in your private home folder. Keep the computer awake for assignments.\n\nOpen Dayguild Studio in a terminal to manage local Codex sessions, permissions, extensions, projects and advanced features. Studio uses another private profile. Run login once there.\n\nAutomatic startup is optional. Open Enable start at login or Disable start at login to change it. To revoke access, disconnect then unpair in Dayguild. Stop any foreground copies separately.\n"
+            + "\n\nSign in to your own Dayguild workspace. Compare the eight digits and approve only your own device. Approval starts a background service. Follow the separate OpenAI device login in Dayguild. Agents can use tools connected to your matching local Codex profile for chat and background assignments. To use only the Connect profile, run the Connect executable with tools paired while idle. Your Codex session and worker credential stay in your private home folder. Keep the computer awake for assignments.\n\nOpen Dayguild Studio in a terminal to manage local Codex sessions, permissions, extensions, projects and advanced features. Studio uses another private profile. Run login once there.\n\nPairing starts a service that stays running after logout and reboot. Wait for startup confirmation before closing the terminal. Linux needs systemd user services and lingering. macOS needs administrator approval. Windows needs permission to register a startup task. Open Disable background service to stop it. To revoke access, disconnect then unpair in Dayguild.\n"
+            + "\nOptional agent execution starts off. Run the Connect executable with execution approve-for-me to allow up to four concurrent projects. This lets agents edit separate local project folders, run commands, search the web and use Codex automatic review. Dawn and independent QA consume your account allowance. Use execution status to inspect settings or execution off to disable. Wait for active runs to finish before changing settings.\n"
             + f"\nInstallation guide  {docs_url}install/\nSystem settings  {docs_url}configure/\nTroubleshooting  {docs_url}troubleshooting/\n"
-            + f"\nBefore removing Connect, disable start at login. Keep your private profile if you intend to reinstall.\nUninstall instructions  {docs_url}uninstall/\n")
+            + f"\nBefore removing Connect, disable background service. Keep your private profile if you intend to reinstall.\nUninstall instructions  {docs_url}uninstall/\n")
         output = tmp/name
         if mac or windows:
             with zipfile.ZipFile(output,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=1) as z:

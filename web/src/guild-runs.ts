@@ -1,4 +1,4 @@
-import type { Guild, Run } from './guild-state.js';
+import { assignmentSummary, usageWait, type Guild, type Run } from './guild-state.js';
 import { esc, icon } from './ui.js';
 
 const status=(name:string)=>esc(name.replace(/([a-z])([A-Z])/g,'$1 $2').replaceAll('_',' ').toLowerCase());
@@ -17,13 +17,15 @@ export function activity(job:Run) {
       ${a.items?.length?`<details data-panel="events"><summary>Activity · ${a.items.length}</summary>
         <ol>${a.items.map(i=>`<li><span><small>${status(i.type)}</small> ${esc(i.label)}</span><small>${status(i.status)}</small></li>`).join('')}</ol></details>`:''}
       ${a.diff?`<details data-panel="diff"><summary>Review changes</summary><pre tabindex="0">${a.diff.split('\n').map(l=>`<span class="${l.startsWith('+')?'g-added':l.startsWith('-')?'g-removed':''}">${esc(l)}</span>`).join('\n')}</pre></details>`:''}
-      ${u?`<details data-panel="usage"><summary>${u.total.toLocaleString()} tokens used</summary>
+      ${u?`<details data-panel="usage"><summary>${u.total.toLocaleString()} tokens in this thread</summary>
         <dl>${[['Input',u.input],['Cached input',u.cached],['Output',u.output],['Context window',u.context]].map(([label,n])=>`<dt>${label}</dt><dd>${esc(n?.toLocaleString())}</dd>`).join('')}</dl></details>`:''}
     </section>`;
 }
 
 export function liveControls(job:Run){
     if(job.state!=='running')return '';
+    if(job.pending==='approval')return '<p role="status">Decision sent. Waiting for Codex to confirm receipt.</p>';
+    if(job.question?.approval)return `<a class="btn" href="#decisions/${encodeURIComponent(job.id)}">Review command in Decisions</a>`;
     if(job.pending)return `<p role="status">${job.pending==='answer'?'Answer':'Guidance'} queued. Waiting for the runner…</p>`;
     const q=job.question;
     const one=q?.questions.length===1?q.questions[0]:undefined;
@@ -76,18 +78,22 @@ function management(g:Guild){
 }
 
 export function chatTools(g:Guild){
-    if(!management(g))return g.assistant.mode==='byos'&&g.assistant.connected?
-        '<small><a href="#codex">Discover runner tools in Codex</a> to manage conversations with Dawn.</small>':'';
-    const operation=g.jobs?.find(j=>j.kind==='thread'&&['running','queued'].includes(j.state));
-    const threads=g.threads||[];
-    const active=threads.find(t=>t.active);
-    const others=threads.filter(t=>!t.active&&!t.archived);
-    return `<div class="g-stack"><div class="g-line"><strong>${esc(active?.name||'New conversation')}</strong>
-        ${button('New chat','thread-new')}<a href="#codex" class="btn">Manage chats</a></div>
-        ${operation?`<p role="status">Updating conversations · ${esc(operation.input)} · ${esc(operation.state)}</p>`:''}
-        ${active?.goal?`<p>Goal · ${esc(active.goal)}</p>`:''}
-        ${others.length?`<details data-panel="chats"><summary>Switch conversation</summary><div class="g-line">
-        ${others.map(t=>button(t.name||'Untitled chat','thread-resume',t.id)).join('')}</div></details>`:''}</div>`;
+    const chats=(g.threads||[]).filter(t=>!t.archived);
+    const list=chats.map(t=>{
+        const title=esc(t.name||'Untitled chat');
+        const date=new Date(t.updated);
+        const stamp=Number.isFinite(+date)?esc(date.toLocaleDateString([],{month:'short',day:'numeric'})):'';
+        const content=`<strong>${title}</strong><small>${t.active?'Current chat':stamp}</small>`;
+        if(t.active)return `<div class="chat-row" aria-current="true">${content}</div>`;
+        return `<button type="button" class="chat-row" data-guild-action="thread-resume" data-id="${esc(t.id)}">${content}</button>`;
+    }).join('');
+    return `<h3>Chats</h3>
+        <div class="chat-rows">${list||'<p>Your chats will appear here after your first message.</p>'}</div>
+        <div class="chat-links">
+          ${management(g)?`<a href="#codex">${icon('settings')} Manage chats</a>`:g.assistant.mode==='byos'&&g.assistant.connected?
+            '<a href="#codex">Discover runner tools in Codex</a>':''}
+          <button type="button" data-chat-activity>${icon('bolt')} Activity &amp; assignments</button>
+        </div>`;
 }
 
 export function usageWindows(g:Guild){
@@ -115,6 +121,9 @@ export function runnerTools(g:Guild){
     const labels=['Skills','Plugins','Apps','Model Context Protocol servers','Profiles','Model providers','Features','Warnings'];
     return `<article class="g-card"><h2>Runner tools</h2>
       <p>Discover what your ${a.mode==='byok'?'hosted':'personal'} runner reports. Listed tools may still need setup or authorization.</p>
+      <p>Updated runners give Dawn, specialists and QA on-demand Dayguild access. ${a.mode==='byos'?'Connect also uses your enabled Codex apps, MCP servers, plugins and skills when the user and workspace match, including for background tasks.':'Hosted runners use the tools available to your API connection.'}</p>
+      ${a.mode==='byos'?`<details data-panel="profile"><summary>Choose a Codex profile</summary>
+       <p>Run <code>dayguild tools status</code> on this computer to check which profile is active. To use only your separate Connect profile, run <code>dayguild tools paired</code>. Restore the default with <code>dayguild tools profile</code>. Changing profiles restarts Connect. Wait until it is idle.</p></details>`:''}
       ${a.online&&a.connected?button('Discover runner tools','discover'):'<small>Connect your runner to discover tools.</small>'}
       ${f?.version?`<h3>Runner · ${esc(f.version)}</h3>
       ${categories.map((k,i)=>`<details data-panel="${k}"><summary>${labels[i]} · ${f[k]?.length||0}</summary>
@@ -129,9 +138,9 @@ export function runnerTools(g:Guild){
     </article>${management(g)?`<article class="g-card"><div class="g-line"><h2>Dawn conversations</h2>${button('New chat','thread-new')}</div>
       <p>A new chat starts with your next message. Resume an earlier chat or fork it to continue in a separate conversation. Changing your shared memory note starts a fresh conversation list.</p><p>Goals stay paused until you send Dawn a message. Saving a goal won’t start work or spend your allowance.</p>
       ${g.threads?.map(t=>`<details data-panel="thread-${esc(t.id)}"><summary>${esc(t.name||'Untitled chat')} ${t.active?'· Current':t.archived?'· Archived':''}</summary>
-        <div class="g-stack"><div class="g-line">${t.archived?button('Restore','thread-unarchive',t.id):
+        <div class="g-stack"><div class="g-line">${t.local?(t.active?'':button('Resume','thread-resume',t.id)):t.archived?button('Restore','thread-unarchive',t.id):
             (t.active?'':button('Resume','thread-resume',t.id))+button('Fork','thread-fork',t.id)+button('Compact context','thread-compact',t.id)+button('Archive','thread-archive',t.id)}</div>
-        ${t.archived?'':`<form data-op="thread-rename" data-id="${esc(t.id)}"><label class="field">Conversation name<input required maxlength="96" name="text" value="${esc(t.name)}"></label><button class="btn">Rename</button></form>
+        ${t.archived||t.local?'':`<form data-op="thread-rename" data-id="${esc(t.id)}"><label class="field">Conversation name<input required maxlength="96" name="text" value="${esc(t.name)}"></label><button class="btn">Rename</button></form>
         <form data-op="thread-goal" data-id="${esc(t.id)}"><label class="field">Conversation goal<textarea rows="2" required maxlength="2000" name="text">${esc(t.goal)}</textarea></label>
         <div class="g-line"><button class="btn">Save goal</button>${t.goal?button('Clear goal','thread-clearGoal',t.id):''}</div></form>`}</div>
       </details>`).join('')||'<a class="btn" href="#dawn">Start with Dawn</a>'}
@@ -193,15 +202,123 @@ export function patchLive(root:HTMLElement,html:string){
     merge(root,template.content);
 }
 
+export function recoveryHint(job:Run){
+    const time=job.recoverAt&&job.recoverAt*1000>Date.now()?new Date(job.recoverAt*1000).toLocaleTimeString():'';
+    switch(job.recovery){
+        case 'checking': return 'Connect is checking local records for tool activity before retrying.';
+        case 'waiting': return 'No tool ran. Automatic retry '+((job.recoveryCount||0)+1)+' of 3 '+(time?'can start after '+time:'will start when a slot is free')+'.';
+        case 'held': return 'Retry on hold. Connect must be online and healthy with background access, autonomy, capacity and an unchanged assignment.';
+        case 'limit': return 'Automatic retries reached the limit. Check the worker and the previous attempts before restarting.';
+        case 'unverified': return 'Automatic retry withheld. Verify whether the previous attempt took action before retrying.';
+        case 'stopped': return 'Automatic recovery stopped by the owner.';
+    }
+    return '';
+}
+
 export function runLabel(job:Run) {
+    if(job.recovery==='checking')return 'Checking run history';
+    if(job.recovery==='waiting')return 'Retry scheduled';
+    if(job.recovery==='held'||job.recovery==='limit')return 'Recovery paused';
     if(job.state==='running'&&job.question&&!job.pending)return 'Waiting for you';
     if(job.state==='running'&&job.question&&job.pending)return 'Delivering your reply';
     if(job.state==='running'&&job.working===false&&(job.kind==='task'||job.kind==='chat'))return 'Waiting for runner confirmation';
     if(job.waitingForBackground)return 'Waiting for connection';
     if(job.state==='handed_off'&&job.handoffName)return 'Handed off to '+job.handoffName;
     if(job.state==='queued'&&job.queuePosition)return 'Queued · #'+job.queuePosition;
-    const labels:Record<string,string>={queued:'Queued',running:'Running',review:'Ready for review',blocked:'Blocked',
-        done:'Done',handed_off:'Handed off',failed:'Failed',
+    const labels:Record<string,string>={submitted:'Submitted for QA',queued:'Queued',running:'Running',review:'Ready for review',blocked:'Blocked',
+        done:job.kind==='chat'&&!job.projectId?'Reply':'Done',handed_off:'Handed off',failed:'Failed',
         uncertain:'Outcome unknown',cancelled:'Cancelled',answered:'Answered',declined:'Hire declined'};
     return labels[job.state]||job.state;
+}
+
+export function queueReason(g:Guild,job:Run) {
+    if(job.state!=='queued')return '';
+    if(g.assistant.recovery==='unavailable')return 'Connect detected a missing or changed executable. Reinstall Connect to resume the queue.';
+    if(!g.assistant.online&&g.assistant.mode==='byok')return 'Waiting for the hosted runner to come online.';
+    if(!g.assistant.online)return 'Waiting for the runner to come online. Open Dayguild Connect on your paired computer.';
+    if(!g.assistant.connected)return 'Waiting for Codex sign-in. Check your connection in Codex.';
+    const current=g.jobs.find(j=>j.state==='running');
+    if(job.autonomyRole&&!g.assistant.autonomy)return 'Dawn and independent QA are paused on this computer.';
+    const capacity=g.assistant.parallelism||1;
+    if(current&&capacity>1) {
+        const busy=g.jobs.filter(j=>j.state==='running').length;
+        if(busy>=capacity)return 'All '+capacity+' sessions are busy. This run will start when a compatible session is free.';
+        return 'Independent projects can run together. Work in the same project waits for the current run.';
+    }
+    if(current?.question&&!current.pending)return 'The runner needs your answer on the current run before it can continue.';
+    if(current)return 'The runner handles one request at a time. Another run is still in progress.';
+    if(job.kind==='task'&&g.assistant.background===false)return 'Background work is off in Codex settings.';
+    const limit=(job.kind==='task'||job.kind==='chat')&&usageWait(g);
+    return limit||'Saved. Waiting for the runner to start.';
+}
+
+function idleHint(g:Guild) {
+    const a=g.assistant;
+    if(!a.paired)return 'Connect a runner in Codex to start work.';
+    if(!a.online)return a.mode==='byok'?'The hosted runner is offline.':'Open Dayguild Connect on your paired computer.';
+    if(!a.connected)return 'Finish signing in to Codex.';
+    if(a.recovery==='unavailable')return 'Connect detected a missing or changed executable. Reinstall Connect to resume the queue.';
+    if(!a.background)return 'Background work is off in Codex settings.';
+    const recovery=g.jobs.find(j=>j.recovery==='waiting'||j.recovery==='checking')||g.jobs.find(j=>j.recovery&&j.recovery!=='stopped');
+    if(recovery)return recoveryHint(recovery);
+    const counts=g.assignmentCounts;
+    if(!counts)return '';
+    if(counts.blocked)return 'If an agent needs evidence, add the missing details in a task comment.';
+    if(counts.uncertain||counts.failed)return 'Check the last result before retrying a task.';
+    if(counts.review)return 'Review the results under Agent assignments.';
+    return 'No work is queued for your runner.';
+}
+
+export function executionSettings(g:Guild,projects:{name:string,id:string,paused?:boolean}[]=[]) {
+    const a=g.assistant;
+    if(a.mode!=='byos'||!a.paired)return '';
+    const n=a.parallelism||0;
+    return `<article class="g-card"><h3>Agent execution</h3>
+        ${n?`<p><strong>Approve for me</strong> · ${n===1?'1 session':'Up to '+esc(n)+' sessions'}</p>
+        <p>${a.autonomy?'Dawn checks stalled tasks. Independent QA verifies submissions before closure.':'Automatic coordination and independent QA are off.'}</p>
+        ${a.online?'':'<p>Last reported by your offline computer.</p>'}`:'<p>This computer has not reported project execution. Agents can still use connected tools.</p>'}
+        ${a.recovery==='ready'?'<p>Automatic recovery checks interrupted assignments and retries only verified failures before tool execution.</p>':a.recovery==='unavailable'?'<p role="alert">Connect needs repair. Reinstall the current version to resume work.</p>':''}
+        <details><summary>Configure on this computer</summary>
+        <p>Use an updated Dayguild Connect on your paired computer. This lets agents run commands, edit project files and search the web. Codex reviews requests for extra access. When Codex requires a human, open Decisions to approve the exact command once or decline it. Automated checks use your account allowance.</p>
+        <pre>dayguild execution approve-for-me 4
+dayguild execution status
+dayguild execution off</pre>
+        <p>The default is 4 sessions. Choose 1 to 4. Each project starts in a separate folder. To use an existing checkout, run <code>dayguild execution bind PROJECT_ID FOLDER</code> locally. Only bind folders you trust. Use the worker executable in place of <code>dayguild</code> for a manual installation.</p>
+        ${projects.length?`<details><summary>Find a project folder</summary>
+        <p>Run the command for your project on the paired computer. The folder is created on its first run.</p>
+        ${projects.filter(p=>!p.paused&&/^[a-zA-Z0-9_-]{1,128}$/.test(p.id)).map(p=>`<p>${esc(p.name)}</p><pre>dayguild execution status ${esc(p.id)}</pre>`).join('')}</details>`:''}
+        <p>To pause Dawn’s checks and QA while keeping tools, run <code>dayguild execution autonomy off</code>. Use <code>on</code> to resume. These commands restart Connect, so wait for active work to finish.</p></details></article>`;
+}
+
+export function runOverview(g:Guild){
+    const tasks=g.jobs.filter(j=>j.kind==='task');
+    const counts=g.jobCounts?.task;
+    const total=(state:string)=>counts?.[state]??tasks.filter(j=>j.state===state).length;
+    const queued=total('queued');
+    const current=g.jobs.find(j=>j.state==='running');
+    const next=g.jobs.find(j=>j.queuePosition===1)||g.jobs.find(j=>j.state==='queued');
+    const title=current?runLabel(current):next?'Waiting to start':'No active run';
+    const item=current||next;
+    const focus=item&&['task','chat'].includes(item.kind);
+    const text=focus?item.input:item?.kind;
+    const hint=current?.activity?.message||current?.text||(current?'':next?queueReason(g,next):idleHint(g));
+    const summary=!item&&assignmentSummary(g);
+    const steps=current?.activity?.plan||[];
+    const complete=steps.filter(step=>step.status==='completed').length;
+    const stage=steps.find(step=>['inProgress','in_progress'].includes(step.status))?.step;
+    const running=tasks.filter(j=>j.state==='running');
+    const paused=running.filter(j=>j.question||j.working===false).length;
+    const rows=[['Running',running.length-paused],['Queued',queued],['Waiting',paused],['For review',total('review')],['Blocked',total('blocked')],
+        ['Uncertain',total('uncertain')],['Failed',total('failed')],['Submitted for QA',total('submitted')],['Handed off',total('handed_off')],['Cancelled',total('cancelled')],['Answered',total('answered')],['Hire declined',total('declined')],['Done',total('done')]];
+    const count=counts?Object.values(counts).reduce((a,b)=>a+b,0):tasks.length;
+    return `<div class="g-line"><h3>Runner activity</h3><span class="g-tag">${g.assistant.online?'Online':'Offline'}</span></div>
+        <div class="g-now"><strong>${esc(title)}</strong>${text?`<p>${esc(text)}</p>`:''}
+        ${summary?`<small>Current assignments · ${esc(summary)}</small>`:''}
+        ${hint&&!current?.question?`<small>${esc(hint.slice(0,160))}${hint.length>160?'…':''}</small>`:''}
+        ${steps.length?`<progress value="${complete}" max="${steps.length}" aria-label="Run progress"></progress>
+            <small>${complete} of ${steps.length} steps complete${stage?' · '+esc(stage):''}</small>`:''}
+        ${focus?`<button type="button" class="btn small" data-show-run="${esc(item.id)}">${current?.question&&!current.pending?'Answer question':'View run'} ${icon('arrow')}</button>`:''}</div>
+        <div class="g-task-totals"><strong>Task runs · ${count} total</strong>
+        ${rows.filter(([,n],index)=>n||index<2).map(([name,n])=>`<div><span>${name}</span><strong>${esc(n)}</strong></div>`).join('')}</div>
+        ${tasks.length?'<button type="button" class="btn" data-show-run="">View assignments</button>':''}`;
 }

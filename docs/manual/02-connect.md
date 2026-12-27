@@ -20,6 +20,8 @@ dayguild pair https://origin
 dayguild resume [pair-ID]
 dayguild autostart enable
 dayguild autostart disable
+dayguild tools status|paired|profile
+dayguild execution status|approve-for-me|off
 dayguild studio
 ```
 
@@ -30,10 +32,16 @@ dayguild studio
 | `--headless` | Prints a link for use in another browser. Can also be used with the automatic launcher. |
 | `pair` | Advanced interactive enrollment using a token created in Codex settings. Check the host, type `yes`, then enter the token at the hidden prompt. |
 | `resume` | Loads the named local profile or the current one. No browser launch. Example ID format is `pair-12345`. |
-| `autostart` | Registers or removes OS login supervision. Registration requires an existing current pairing. |
+| `autostart` | Starts or removes a background service. Registration requires an existing current pairing. |
+| `tools` | Inspect tools with `status`, select Connect alone with `paired` or restore the matching local Codex profile with `profile`. |
+| `execution` | Inspect local execution with `status`. Enable project work with `approve-for-me` or remove execution settings and folder mappings with `off`. |
 | `studio` | Starts a separate interactive terminal client. |
 
-To inspect status, use **Codex → Check connection**. An idle foreground worker exits on Ctrl+C. A Studio session exits with `quit`.
+To inspect status, use **Codex → Check connection**. Use `dayguild autostart disable` to stop the service. A Studio session exits with `quit`.
+
+Personal Connect uses the local Codex profile by default when its account and workspace match the pairing. Agents can use authorized apps, MCP servers, plugins and skills in chats and assignments. Hosted workers and containers do not inherit this profile. Wait for active runs to finish before changing settings. Switching profiles restarts the service. Start a new chat after switching.
+
+Local command execution starts off. With `dayguild execution approve-for-me`, Codex reviews requests for additional access. Assignments may edit project files and run commands. Work in a given project stays sequential, with up to four projects in parallel. Use `dayguild execution bind PROJECT_ID FOLDER` for a trusted checkout. Inspect the selected folder with `dayguild execution status PROJECT_ID`. QA has read-only project access and scratch space for checks.
 
 ## File locations and ownership
 
@@ -77,17 +85,17 @@ If a second copy wins command resolution, stop it before testing the intended in
 
 ## Start and stop at login
 
-A login entry resumes the existing pairing under the same OS user. **Allow background work on assignments** is a separate account preference. Login supervision cannot switch on a sleeping computer.
+Pairing and resume start a service under the pairing account. It runs after logout and reboot. **Allow background work on assignments** is a separate account preference. The service cannot switch on a sleeping computer.
 
 ### Register and verify
 
 1. Place the full bundle in its final location. Pair it and verify an interactive request.
-2. Run `dayguild autostart enable` or open **Enable start at login** beside the app. Expect `Automatic startup enabled at your next login.`
-3. Let active work finish. Stop the foreground copy. Sign out of the OS and sign back in. Check **Codex → Check connection** without opening a second copy.
+2. Wait for startup confirmation. To restart after disabling the service, run `dayguild autostart enable`.
+3. Keep the computer awake. Check **Codex → Check connection** without opening a second copy.
 
 ### Linux
 
-The user unit is `~/.config/systemd/user/dayguild-connect.service`. Expect `enabled` and then `active` after a new login. Failure restarts wait 30 seconds.
+Connect enables systemd user lingering. Disabling Connect leaves lingering enabled. The user unit is `~/.config/systemd/user/dayguild-connect.service`. Expect `enabled` and then `active` after a new login. Failure restarts wait 30 seconds.
 
 ```bash
 systemctl --user is-enabled dayguild-connect.service
@@ -96,23 +104,23 @@ systemctl --user is-active dayguild-connect.service
 
 ### macOS
 
-The LaunchAgent is `~/Library/LaunchAgents/com.teraniq.dayguild.connect.plist`. It has a 30-second throttle and retries unsuccessful exits. Inspect state privately.
+Administrator approval installs a LaunchDaemon for the pairing user. It has a 30-second throttle and retries unsuccessful exits. Inspect state privately.
 
 ```bash
-launchctl print "gui/$(id -u)/com.teraniq.dayguild.connect" |
+launchctl print "system/com.teraniq.dayguild.connect.$(id -u)" |
   grep 'state ='
 ```
 
 ### Windows
 
-Check the current user Run entry. The hidden supervisor launches at sign-in. Verify that Startup apps is enabled for Connect in Windows Settings.
+Check the boot task for the pairing user. Registration may need administrator approval and batch logon rights.
 
 ```powershell
-$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-Get-ItemPropertyValue -Path $key -Name 'Dayguild Connect'
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+Get-ScheduledTask -TaskName "Dayguild Connect $sid"
 ```
 
-**Disable** · Run `dayguild autostart disable` or the matching disable helper before moving any program files. Stop independent foreground workers separately. Preview and public builds share the login entry.
+**Disable** · Run `dayguild autostart disable` or the matching disable helper before moving any program files. Stop independent foreground workers separately. Preview and public builds share the service.
 
 ## Headless and container operation
 
@@ -124,7 +132,7 @@ On a privately controlled computer, keep the terminal and logs private. Do not s
 dayguild connect https://app.dayguild.com --headless
 ```
 
-Open the printed URL yourself on a second device. Compare the digits against the terminal, then authorize both Dayguild and OpenAI. Expect `Dayguild Connect is running.` Closing the terminal can stop the foreground process. On the next start run `dayguild resume`.
+Open the printed URL yourself on a second device. Compare the digits against the terminal, then authorize both Dayguild and OpenAI. Wait for background service confirmation before closing the terminal. On the next start run `dayguild resume`.
 
 ### Personal Docker container
 
@@ -180,7 +188,7 @@ If a normal launch reports a consent or token-file error, check the service envi
 
 ## Grant read access to selected files
 
-By default, a board assignment cannot inspect your repository. A personal worker may attach selected snapshots to matching task runs. Their content goes to the model provider. Use the included non-sensitive examples for the first check.
+Snapshot grants require local execution to be off. Connected services may have separate access. A personal worker may attach selected snapshots to matching task runs. Their content goes to the model provider. Use the included non-sensitive examples for the first check.
 
 1. In the project URL copy the ID between `#base/` and the following slash. Stop competing copies of the worker.
 2. Open the manual’s `examples` directory. Confirm `brief.md` and `scope.txt` contain only content you may share. Replace the sample project ID in the appropriate command.
@@ -209,7 +217,7 @@ dayguild resume
 
 ### Changes and revocation
 
-Proposed whole-file replacements land in `pair-…/state/proposal-….json`. The result is blocked for local review. Compare each original with its recorded digest before applying a change yourself. Stop the worker and close the shell. Resume from a clean environment to revoke future access.
+Proposed whole-file replacements land in `pair-…/state/proposal-….json`. The result is blocked for local review. Compare each original with its recorded digest before applying a change yourself. Run `dayguild autostart disable` and close the shell. Resume from a clean environment to revoke future access.
 
 ## Upgrade, move or roll back
 
@@ -217,11 +225,11 @@ Proposed whole-file replacements land in `pair-…/state/proposal-….json`. The
 
 ### Upgrade in place
 
-1. Under **Codex → My Codex defaults** pause automatic assignments and save. Check **Dawn → Conversations & assignments**. Let active work finish.
-2. If enabled, disable start at login **using the existing launcher**. Quit Studio and stop any independent foreground worker.
+1. Under **Codex → My Codex defaults** pause automatic assignments and save. Check **Dawn → Activity & assignments**. Let active work finish.
+2. Stop the background service **using the existing launcher**. Quit Studio and stop any independent foreground worker.
 3. Download a fresh installer. Check its source. Run the platform installation steps as the original OS user. For manual installs, extract the complete new bundle in a separate directory.
 4. Confirm the selected path. Run `dayguild resume`. Verify **Online** and **Authorized** under Codex and request a small test response.
-5. Restore the assignment preference and register startup from the new copy. Sign out and back in once before retiring the previous version.
+5. Check the selected tools before restoring the assignment preference. Sign out and back in once before retiring the previous version.
 
 ### What changes
 
@@ -249,7 +257,7 @@ In Studio enter `logout`, confirm and then `quit` if retiring that session. Pres
 
 ### 2. Remove the startup entry
 
-If enabled, run the following from the original account before removing the program. With a ZIP install, use **Disable start at login.cmd** beside the executable.
+Run the following from the original account before removing the program. With a ZIP install, use **Disable background service.cmd** beside the executable.
 
 ```powershell
 dayguild autostart disable
@@ -266,8 +274,8 @@ In a new PowerShell window check both entries. Expect no output.
 
 ```powershell
 Get-Command dayguild -ErrorAction SilentlyContinue
-$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-Get-ItemPropertyValue -Path $key -Name 'Dayguild Connect' -ErrorAction SilentlyContinue
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+Get-ScheduledTask -TaskName "Dayguild Connect $sid" -ErrorAction SilentlyContinue
 ```
 
 ### 4. Optional local erasure
@@ -280,11 +288,11 @@ Only after reviewing all pairings and Studio history, remove `%LOCALAPPDATA%\Day
 
 ### 1. Stop supervision
 
-If enabled, run `dayguild autostart disable` before moving any files. For manual installations use the **Disable start at login** helper with the `.command` or `.sh` extension. Stop independent foreground copies with Ctrl+C.
+Run `dayguild autostart disable` before moving any files. For manual installations use the **Disable background service** helper with the `.command` or `.sh` extension. Stop independent foreground copies with Ctrl+C.
 
 | Platform | Check the following file is gone |
 | --- | --- |
-| macOS | `~/Library/LaunchAgents/com.teraniq.dayguild.connect.plist` |
+| macOS | `/Library/LaunchDaemons/com.teraniq.dayguild.connect.<uid>.plist` |
 | Linux | `~/.config/systemd/user/dayguild-connect.service` |
 
 ### 2. Identify exactly what belongs to Connect

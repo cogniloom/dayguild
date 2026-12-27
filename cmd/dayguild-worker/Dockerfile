@@ -25,6 +25,6 @@ ENTRYPOINT ["/usr/local/bin/dayguild-host"]
 FROM runtime AS worker
 COPY --from=build /worker /usr/local/bin/dayguild-worker
 USER node
-ENV DAYGUILD_STATE=/state DAYGUILD_TOKEN_FILE=/run/secrets/pairing
+ENV DAYGUILD_CONTAINER=1 DAYGUILD_STATE=/state DAYGUILD_TOKEN_FILE=/run/secrets/pairing
 WORKDIR /state
 ENTRYPOINT ["/usr/local/bin/dayguild-worker"]

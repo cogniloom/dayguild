@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/cogniloom/dayguild/internal/winutil"
 	"golang.org/x/sys/windows"
@@ -81,163 +79,89 @@ func messageBox(message string, flags uint32) int32 {
 
 func dialog(message string) { messageBox(message, windows.MB_OK) }
 
-func confirmStartup(ctx context.Context) bool {
-	const idYes = 6
-	return ctx.Err() == nil && messageBox("Dayguild linked. Return to Dayguild in your browser to finish Codex sign-in. Keep this window open while working.\n\nStart Dayguild Connect whenever you sign in to Windows? Authorized work can use your Codex allowance in the background. Keep this folder in place.", windows.MB_YESNO|windows.MB_DEFBUTTON2) == idYes
+// Use a noninteractive task under the pairing account. No user password,
+// worker token or shell command is included in the action. The boot trigger
+// and unlimited execution time keep the worker independent of logon sessions.
+const taskScript = `
+$ErrorActionPreference = 'Stop'
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$name = 'Dayguild Connect ' + $identity.User.Value
+if ($env:DAYGUILD_SERVICE_ACTION -eq 'start') {
+    $task = Get-ScheduledTask -TaskPath '\' | Where-Object { $_.TaskName -eq $name }
+    if ($task -and $task.State -eq 'Running' -and $task.Actions.Execute -eq $env:DAYGUILD_SERVICE_EXE) { exit 0 }
 }
-
-const runKey = `Software\Microsoft\Windows\CurrentVersion\Run`
-const runName = "Dayguild Connect"
-
-func loginCommand(self string) (string, error) {
-	if !filepath.IsAbs(self) || strings.ContainsAny(self, "\r\n\x00\"") {
-		return "", usage
-	}
-	command := `"` + self + `" login`
-	if len(windows.StringToUTF16(command)) > 260 {
-		return "", errors.New("Move Dayguild Connect to a shorter path before enabling startup")
-	}
-	return command, nil
+$manage = {
+param($sid, $mode, $pathData)
+$ErrorActionPreference = 'Stop'
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+if ($identity.User.Value -ne $sid) { throw 'Use the same account that paired Connect.' }
+$name = 'Dayguild Connect ' + $sid
+$task = Get-ScheduledTask -TaskPath '\' | Where-Object { $_.TaskName -eq $name }
+if ($task) {
+    Stop-ScheduledTask -InputObject $task
+    if ($mode -eq 'disable') {
+        Unregister-ScheduledTask -InputObject $task -Confirm:$false
+    }
 }
+if ($mode -eq 'disable') { exit 0 }
+$principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType S4U -RunLevel Limited
+$exe = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($pathData))
+$action = New-ScheduledTaskAction -Execute $exe -Argument 'background'
+$trigger = New-ScheduledTaskTrigger -AtStartup
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskName $name -TaskPath '\' -Action $action -Principal $principal -Trigger $trigger -Settings $settings -Force | Out-Null
+Start-ScheduledTask -TaskName $name -TaskPath '\'
+}
+# Only registration needs elevation. Pass the file name as data, and check
+# that the account approving the system prompt is the pairing account.
+$mode = $env:DAYGUILD_SERVICE_ACTION
+$pathData = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$env:DAYGUILD_SERVICE_EXE))
+if ((New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    & $manage $identity.User.Value $mode $pathData
+} else {
+    $arguments = '-NoProfile -NonInteractive -Command "& {' + $manage.ToString() + '} ' + $identity.User.Value + ' ' + $mode + ' ' + $pathData + '"'
+    $child = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments -Verb RunAs -Wait -PassThru
+    exit $child.ExitCode
+}
+`
 
-func startup(action string) error {
-	switch action {
-	case "enable":
-		root, err := profileRoot()
-		if err != nil {
-			return err
-		}
-		if _, err := load(root, ""); err != nil {
-			return err
-		}
-		self, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		command, err := loginCommand(self)
-		if err != nil {
-			return err
-		}
-		key, _, err := registry.CreateKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)
-		if err != nil {
-			return err
-		}
-		defer key.Close()
-		if err := key.SetStringValue(runName, command); err != nil {
-			return err
-		}
-		fmt.Println("Automatic startup enabled at your next login.")
-	case "disable":
-		key, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)
-		if err == nil {
-			defer key.Close()
-			err = key.DeleteValue(runName)
-		}
-		if err != nil && !errors.Is(err, registry.ErrNotExist) {
-			return err
-		}
-		fmt.Println("Automatic startup disabled. Stop any foreground worker separately.")
-	default:
+func manageService(ctx context.Context, self string, refresh bool) error {
+	action := "start"
+	if self == "" {
+		action = "disable"
+	} else if !filepath.IsAbs(self) || strings.ContainsAny(self, "\r\n\x00\"%") {
 		return usage
+	} else if refresh {
+		action = "restart"
+	}
+	system, err := windows.GetSystemDirectory()
+	if err != nil {
+		return err
+	}
+	// Migrate the old sign-in supervisor, which observes deletion of its Run value.
+	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Run`, registry.SET_VALUE)
+	if err == nil {
+		defer key.Close()
+		err = key.DeleteValue("Dayguild Connect")
+	}
+	if err != nil && !errors.Is(err, registry.ErrNotExist) {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", taskScript)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	cmd.Env = append(os.Environ(), "DAYGUILD_SERVICE_ACTION="+action, "DAYGUILD_SERVICE_EXE="+self)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("Windows Task Scheduler requires permission to create a startup task and log on as a batch job. Retry from an administrator PowerShell under the same Windows account: %w %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
-func startupEnabled(self string) bool {
-	want, err := loginCommand(self)
+func processAlive(pid int) bool {
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
 		return false
 	}
-	key, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE)
-	if err != nil {
-		return false
-	}
-	defer key.Close()
-	value, _, err := key.GetStringValue(runName)
-	return err == nil && strings.EqualFold(value, want)
-}
-
-func hidden(self, arg string) *exec.Cmd {
-	cmd := exec.Command(self, arg)
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
-	return cmd
-}
-
-// The short-lived login command releases the desktop console. The supervisor
-// retries crashes but exits on clean shutdown, revocation or a missing pairing.
-func platformLaunch(ctx context.Context, args []string) (bool, int) {
-	if len(args) != 1 {
-		return false, 0
-	}
-	switch args[0] {
-	case "supervised":
-		ctx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		// The supervisor owns the write end. EOF stops the worker even if it crashes.
-		go func() { _, _ = io.Copy(io.Discard, os.Stdin); cancel() }()
-		return true, launch(ctx, []string{"background"})
-	case "login", "supervise":
-		self, err := os.Executable()
-		if err != nil {
-			return true, 1
-		}
-		if args[0] == "login" {
-			if !startupEnabled(self) {
-				return true, 0
-			}
-			cmd := hidden(self, "supervise")
-			if cmd.Start() != nil {
-				return true, 1
-			}
-			_ = cmd.Process.Release()
-			return true, 0
-		}
-		for ctx.Err() == nil && startupEnabled(self) {
-			if superviseOnce(ctx, self) == nil {
-				return true, 0
-			}
-			select {
-			case <-ctx.Done():
-				return true, 0
-			case <-time.After(30 * time.Second):
-			}
-		}
-		return true, 0
-	}
-	return false, 0
-}
-
-func superviseOnce(ctx context.Context, self string) error {
-	cmd := hidden(self, "supervised")
-	pipe, err := cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-	defer pipe.Close()
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	ticker := time.NewTicker(3 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case err := <-done:
-			return err
-		case <-ticker.C:
-			if startupEnabled(self) {
-				continue
-			}
-		case <-ctx.Done():
-		}
-		_ = pipe.Close()
-		select {
-		case <-done:
-		case <-time.After(15 * time.Second):
-			_ = cmd.Process.Kill()
-			<-done
-		}
-		return nil
-	}
+	defer windows.CloseHandle(handle)
+	status, err := windows.WaitForSingleObject(handle, 0)
+	return err == nil && status == uint32(windows.WAIT_TIMEOUT)
 }

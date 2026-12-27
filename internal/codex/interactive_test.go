@@ -284,3 +284,61 @@ func TestInteractiveCLI(t *testing.T) {
 		t.Fatal("interactive configuration mismatch")
 	}
 }
+
+func TestRequiredHumanApproval(t *testing.T) {
+	for label, decision := range map[string]string{"Approve once": "accept", "Decline": "decline"} {
+		t.Run(decision, func(t *testing.T) {
+			in, out := io.Pipe()
+			defer in.Close()
+			defer out.Close()
+			s := server{workspace: "/project", humanApproval: true, messages: make(chan message, 4), in: out}
+			m := update(approvalMethod, object{"kind": "humanCommand", "itemId": "i", "command": "echo hello", "cwd": "/project", "reason": "test"})
+			m.ID = json.RawMessage(`"callback"`)
+			s.messages <- m
+			data := make(chan string, 1)
+			go func() { var v json.RawMessage; _ = json.NewDecoder(in).Decode(&v); data <- string(v) }()
+			replies := make(chan *Control, 2)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			j := Job{Interactive: true, Kind: "task", Poll: func(context.Context) (*Control, error) {
+				select {
+				case c := <-replies:
+					return c, nil
+				default:
+					return nil, nil
+				}
+			}}
+			finished := false
+			_, err := s.stream(ctx, j, func(e Event) error {
+				if q := e.Question; q != nil {
+					if q.Approval == nil || q.Approval.Command != "echo hello" || q.RequestID == "callback" {
+						t.Fatal("unbound approval")
+					}
+					for _, id := range []string{"stale", q.RequestID} {
+						replies <- &Control{ID: "response", Kind: "approval", RequestID: id, Answers: map[string][]string{"command": {label}}}
+					}
+				} else if e.Ack == "response" {
+					s.messages <- completion()
+				}
+				return nil
+			}, &Event{ThreadID: "thread", TurnID: "turn"}, &finished, time.Millisecond)
+			if err != nil || !finished {
+				t.Fatal(err)
+			}
+			if got := <-data; got != `{"id":"callback","result":{"decision":"`+decision+`"}}` {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+func TestApprovalBoundaries(t *testing.T) {
+	for _, p := range []object{{"kind": "command", "command": "echo hello"}, {"kind": "humanCommand", "command": "TOKEN=secret curl"}, {"kind": "humanCommand", "command": "echo \u202ehello"}, {"kind": "humanCommand", "command": ""}} {
+		p["cwd"] = "/project"
+		p["itemId"] = "i"
+		m := update(approvalMethod, p)
+		m.ID = json.RawMessage("1")
+		if new(liveTurn).askApproval(m) {
+			t.Fatal("unsupported command exposed")
+		}
+	}
+}

@@ -1,10 +1,11 @@
-import { decisionCount, syncDecisionCount, updateDecisionBadges } from './decision-inbox.js';
-import { mountDecisions } from './decisions.js';
+import { activityPanel, mountWorkActivity, sessionLink } from './work-activity.js';
 import { productOptions, showImport } from './transfer-ui.js';
 import { products } from './product-formats.js';
 import { exportFor } from './transfers.js';
 import { captureConnect, resumeConnect } from './guild-connect.js';
 import { nativeReady, nativeSignOut } from './guild-native.js';
+import { decisionCount, syncDecisionCount, updateDecisionBadges } from './decision-inbox.js';
+import { mountDecisions } from './decisions.js';
 import { guild, guildMode, guildPages, detectGuild, mountGuild, refreshProjectVisibility, ssoEntry, watchGuild } from './guild.js';
 import { renderQueryProfile } from './query-profile.js';
 import { workspaceEntry } from './workspaces.js';
@@ -123,12 +124,81 @@ function nav(label: string, target: string, ico: string): string { return `<butt
 function drawSidebar(): void {
     if (!boot || !root.querySelector('.sidebar'))
         return;
-    $('.sidebar', root).innerHTML = `<div class="brand"><span class="brand-mark"><img src="/assets/dayguild-mark.svg" alt=""></span><span class="brand-name">Dayguild</span><small>${esc(boot.version.split('.').slice(0, 2).join('.'))}</small></div><button type="button" class="workspace-switch" data-nav="${guild?'guild':boot.workspacesEnabled?'workspaces':'portfolio'}"><span class="workspace-logo">D</span><span><strong data-guild-name>${esc(guild?.name||boot.workspaceName||'Your workspace')}</strong><small>${guild?'Switch & manage':'One source of truth'}</small></span>${icon('down')}</button><nav class="sidebar-scroll" aria-label="Workspace navigation"><div class="nav-section"><div class="nav-label">Workspace</div>${guild?nav('Dawn','dawn','dawn')+nav('Decisions','decisions','decisions')+nav('Notifications','notifications','bell')+nav('Your guild','guild','users')+nav('Codex','codex','bolt')+nav('Agent profiles','specialists','robot'):''}${nav('Overview', 'portfolio', 'grid')}${nav('Brands & attention', 'brands', 'layers')}${nav('Inbox', 'inbox', 'file')}${nav('Project', 'project', 'folder')}${nav(guild?'Manual agents':'Agents', 'agents', 'users')}${nav(guild?'Manual runs':'Agent runs', 'agent-runs', 'play')}${nav('My work', 'my-work', 'checkCircle')}</div><div class="nav-section"><div class="nav-label">Workspace bases ${can(ctx, 'bases.write') ? iconButton('Create a base', 'create-base', 'plus') : ''}</div>${boot.bases.filter(b => !b.archived).map(b => `<button class="nav-item ${base?.id === b.id ? 'active' : ''}" data-nav="base/${b.id}" ${base?.id === b.id ? 'aria-current="page"' : ''}><i class="base-dot" style="background:${esc(b.color)}"></i><span class="nav-text">${esc(b.name)}</span>${b.paused ? '<span class="project-status">Paused</span>' : b.kind === 'portfolio' ? icon('layers', 'small') : ''}</button>`).join('') || '<p class="sidebar-empty">No bases yet. Create a project, product or portfolio to begin.</p>'}</div><div class="nav-section"><div class="nav-label">Plan & deliver</div>${nav('Resources', 'resources', 'users')}${nav('Delivery', 'delivery', 'branch')}${nav('GitHub', 'github', 'code')}${nav('Automations', 'automations', 'bolt')}${nav('Documents', 'documents', 'file')}${nav('Time & costs', 'time', 'clock')}</div><div class="nav-section"><div class="nav-label">Workspace</div>${nav('Activity', 'activity', 'history')}${nav('Operation history','operations','checkCircle')}${nav('Background jobs','jobs','clock')}${boot.user.role==='admin'?nav('Access control','access','shield'):''}${!guild&&boot.access?.identityManagement?nav('People & onboarding','people','users'):''}${!guild&&boot.workspacesEnabled?nav('Workspaces','workspaces','layers'):''}${guild?'':nav('Account security','account','lock')}${nav('Settings', 'settings', 'settings')}</div></nav><a class="sidebar-about" href="/site">About Dayguild <span aria-hidden="true">↗</span></a><div class="sidebar-footer"><span class="comment-avatar">${esc(initials(boot.user.name))}</span><div class="user-info"><strong>${esc(boot.user.name)}</strong><small>${esc(boot.user.role)}</small></div>${iconButton('Sign out', 'logout', 'logout')}</div>`;
+    const sidebar = $<HTMLElement>('.sidebar', root);
+    const scrollTop = sidebar.querySelector('.sidebar-scroll')?.scrollTop ?? 0;
+    const expanded = new Set([...sidebar.querySelectorAll<HTMLDetailsElement>('details[open]')].map(el => el.dataset.group));
+    type Link = [label: string, target: string, icon: string];
+    const group = (name: string, ico: string, links: Link[]) => {
+        const current = links.some(([, target]) => target === pageName);
+        return `<details class="nav-group" data-group="${esc(name)}" ${current || expanded.has(name) ? 'open' : ''}>
+            <summary class="nav-item">${icon(ico)}<span class="nav-text">${esc(name)}</span>${icon('chevron', 'nav-arrow')}</summary>
+            <div class="nav-children">${links.map(link => nav(...link)).join('')}</div>
+        </details>`;
+    };
+    const agents: Link[] = guild ? [['Codex', 'codex', 'bolt'], ['Agent profiles', 'specialists', 'robot']] : [];
+    agents.push([guild ? 'Manual agents' : 'Agents', 'agents', 'users'], [guild ? 'Manual runs' : 'Agent runs', 'agent-runs', 'play']);
+    const access: Link[] = [];
+    if (!guild && boot.access?.identityManagement) access.push(['People & onboarding', 'people', 'users']);
+    if (!guild && boot.workspacesEnabled) access.push(['Workspaces', 'workspaces', 'layers']);
+    if (boot.user.role === 'admin') access.push(['Access control', 'access', 'shield']);
+    access.push(['Account security', 'account', 'lock']);
+    const bases = boot.bases.filter(b => !b.archived);
+    const createBase = can(ctx, 'bases.write');
+    sidebar.innerHTML = `<div class="brand"><span class="brand-mark"><img src="/assets/dayguild-mark.svg" alt=""></span><span class="brand-name">Dayguild</span><small>${esc(boot.version.split('.').slice(0, 2).join('.'))}</small></div><button type="button" class="workspace-switch" data-nav="${guild?'guild':boot.workspacesEnabled?'workspaces':'portfolio'}"><span class="workspace-logo">${esc(initials(guild?.name || boot.workspaceName || "Dayguild").slice(0, 1))}</span><span><strong data-guild-name>${esc(guild?.name||boot.workspaceName||'Your workspace')}</strong><small>${guild?'Switch guild':'Workspace'}</small></span>${icon('down')}</button>
+    <nav class="sidebar-scroll" aria-label="Workspace navigation">
+        <div class="nav-section">
+            ${guild ? nav('Dawn', 'dawn', 'dawn')+nav('Decisions','decisions','decisions') : ''}
+            ${nav('Overview', 'portfolio', 'grid')}
+            ${nav('My work', 'my-work', 'checkCircle')}
+            ${nav('Inbox', 'inbox', 'archive')}
+            ${guild ? nav('Notifications', 'notifications', 'bell') : ''}
+        </div>
+        ${bases.length || createBase ? `<div class="nav-section">
+            <div class="nav-label">Bases ${createBase ? iconButton('Create a base', 'create-base', 'plus') : ''}</div>
+            ${bases.map(b => `<button class="nav-item ${base?.id === b.id ? 'active' : ''}" data-nav="base/${esc(b.id)}" ${base?.id === b.id ? 'aria-current="page"' : ''}>
+                <i class="base-dot" style="background:${esc(b.color)}"></i><span class="nav-text">${esc(b.name)}</span>${b.paused ? '<span class="project-status">Paused</span>' : b.kind === 'portfolio' ? icon('layers', 'small') : ''}
+            </button>`).join('') || '<p class="sidebar-empty">No bases yet</p>'}
+        </div>` : ''}
+        <div class="nav-section">
+            <div class="nav-label">Tools</div>
+            ${group('Planning', 'folder', [
+                ['Project', 'project', 'folder'], ['Brands & attention', 'brands', 'layers'],
+                ['Documents', 'documents', 'file'], ['Resources', 'resources', 'users'], ['Time & costs', 'time', 'clock']
+            ])}
+            ${group(guild ? 'Agents & Codex' : 'Agents', 'robot', agents)}
+            ${group('Delivery & automation', 'branch', [
+                ['Delivery', 'delivery', 'branch'], ['GitHub', 'github', 'code'], ['Automations', 'automations', 'bolt']
+            ])}
+            ${group('Activity & history', 'history', [
+                ['Activity', 'activity', 'history'], ['Operation history', 'operations', 'checkCircle'], ['Background jobs', 'jobs', 'clock']
+            ])}
+        </div>
+        <div class="nav-section">
+            <div class="nav-label">${guild ? 'Your guild' : 'Workspace'}</div>
+            ${guild ? nav(guild.owner ? 'Members & invites' : 'Members', 'guild', 'users') : ''}
+            ${group('Access & security', 'shield', access)}
+            ${nav('Settings', 'settings', 'settings')}
+        </div>
+    </nav><a class="sidebar-about" href="/site">About Dayguild <span aria-hidden="true">↗</span></a><div class="sidebar-footer"><span class="comment-avatar">${esc(initials(boot.user.name))}</span><div class="user-info"><strong>${esc(boot.user.name)}</strong><small>${esc(boot.user.role)}</small></div>${iconButton('Sign out', 'logout', 'logout')}</div>`;
+    const scroll = $<HTMLElement>('.sidebar-scroll', sidebar);
+    scroll.scrollTop = scrollTop;
+    scroll.querySelector('[aria-current="page"]')?.scrollIntoView({block: 'nearest'});
 }
 function drawShell(): void {
-    root.innerHTML = `<div class="app-shell"><aside class="sidebar" id="workspace-navigation"></aside><button class="mobile-backdrop" aria-label="Close navigation" hidden></button><main class="main" id="main" tabindex="-1"><header class="global-header">${iconButton('Open navigation', 'menu', 'menu', 'aria-controls="workspace-navigation" aria-expanded="false"')}<div class="breadcrumbs" aria-label="Location"><span>Workspace</span>${icon('chevron')}<span data-breadcrumb>Overview</span></div><div class="global-tools">${guild?`<button class="icon-btn g-alert mobile-decisions" aria-label="Decisions" data-nav="decisions">${icon('decisions')}<span data-decision-mobile hidden></span></button><button class="icon-btn g-alert" data-nav="notifications" aria-label="Notifications">${icon('bell')}<span data-unread hidden></span></button>`:''}<button class="search-trigger" data-action="command-palette" aria-label="Search workspace">${icon('search')}<span>Search workspace</span><kbd>⌘ K</kbd></button><span class="live-indicator" role="status" data-connection><i></i>Connecting</span>${iconButton('Switch colour theme', 'theme', 'moon')}${iconButton('Help and keyboard shortcuts', 'help', 'help')}</div></header><div data-page-head></div><div class="stale-banner" data-refresh-banner hidden>${icon('history')}<p>New workspace changes are available. Refresh when you’re ready.</p>${button('Refresh', 'refresh', 'history', 'small')}</div><div data-view-controls></div><section class="workspace-content" data-content aria-label="Workspace content" aria-live="polite"></section></main></div>`;
+    root.innerHTML = `<div class="app-shell"><aside class="sidebar" id="workspace-navigation"></aside><button class="mobile-backdrop" aria-label="Close navigation" hidden></button><main class="main" id="main" tabindex="-1"><header class="global-header">${iconButton('Open navigation', 'menu', 'menu', 'aria-controls="workspace-navigation" aria-expanded="false"')}<div class="breadcrumbs" aria-label="Location"><span>Workspace</span>${icon('chevron')}<span data-breadcrumb>Overview</span></div><div class="global-tools">${guild?`${sessionLink(guild)}<button class="icon-btn g-alert mobile-decisions" aria-label="Decisions" data-nav="decisions">${icon('decisions')}<span data-decision-mobile hidden></span></button><button class="icon-btn g-alert" data-nav="notifications" aria-label="Notifications">${icon('bell')}<span data-unread hidden></span></button>`:''}<button class="search-trigger" data-action="command-palette" aria-label="Search workspace">${icon('search')}<span>Search workspace</span><kbd>⌘ K</kbd></button><span class="live-indicator" role="status" data-connection><i></i>Connecting</span>${iconButton('Switch colour theme', 'theme', 'moon')}${iconButton('Help and keyboard shortcuts', 'help', 'help')}</div></header><div data-page-head></div><div class="stale-banner" data-refresh-banner hidden>${icon('history')}<p>New workspace changes are available. Refresh when you’re ready.</p>${button('Refresh', 'refresh', 'history', 'small')}</div><div data-view-controls></div><section class="workspace-content" data-content aria-label="Workspace content" aria-live="polite"></section></main></div>`;
     // Add the mobile class separately to avoid duplicate HTML class attributes.
     root.querySelector('[data-action=menu]')?.classList.add('mobile-menu');
+    root.querySelector('[data-session-link]')?.addEventListener('click',event=>{
+        // Jump back to activity within Dawn without remounting an unsent draft.
+        if(pageName!=='dawn'||!(event instanceof MouseEvent)||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+        const panel=root.querySelector<HTMLElement>('[data-work-activity]');
+        if(!panel)return;
+        event.preventDefault();
+        history.replaceState(null,'','#dawn/activity');
+        routeKey='dawn/activity';
+        panel.scrollIntoView({block:'start'});
+        panel.focus({preventScroll:true});
+    });
     $('.mobile-backdrop', root).addEventListener('click', closeNavigation);
     drawSidebar();
     syncNavigation();
@@ -164,7 +234,7 @@ async function route(): Promise<void> {
     controller?.abort();
     routeKey = hash;
     pageName = hash.split('/')[0];
-    if(guild && ['people','account','workspaces'].includes(pageName)) { navigate('guild'); return; }
+    if(guild && ['people','workspaces'].includes(pageName)) { navigate('guild'); return; }
     base = pageName === 'base' ? boot.bases.find(b => b.id === hash.split('/')[1]) : undefined;
     if (pageName === 'base' && !base) {
         toast('This base no longer exists or is not available.', 'error');
@@ -269,6 +339,10 @@ async function renderData(): Promise<void> {
         drawSummary();
         content.innerHTML = (pageName === 'my-work' && !myResources().length ? `<div class="hint-box">${icon('users')}<span>No resource is linked to your user account. An administrator can link your resource under Resources. Nothing is being hidden by a default assignment.</span></div>` : '') + `<div class="view-surface ${view.density === 'compact' ? 'compact' : ''}">${renderView(ctx, q, view, { month, selected: new Set(selected.keys()), collapsed })}</div>${q.total > q.limit && !['table', 'list'].includes(view.type) ? `<p class="view-note">${q.total} records match. Headline totals cover all matches; detailed panels show the first ${q.limit}. Narrow the filters to inspect a smaller set.</p>` : ''}${['table', 'list'].includes(view.type) ? `<footer class="page-footer"><span>${q.total ? `${q.offset + 1}–${Math.min(q.offset + q.records.length, q.total)} of ${num(q.total)}` : '0'} items</span><div class="button-group"><label class="sr-only" for="page-size">Items per page</label><select id="page-size" data-page-size>${[50, 100, 200].map(n => option(String(n), n + ' / page', String(pageSize))).join('')}</select>${button('Previous', 'page-prev', 'back', 'small', offset === 0 ? 'disabled' : '')}${button('Next', 'page-next', 'arrow', 'small', offset + q.records.length >= q.total ? 'disabled' : '')}</div></footer>` : ''}${renderQueryProfile(q.diagnostics,q.total)}`;
         if (guild) mountDecisions(content,ctx,ctx.records);
+        if (guild && pageName==='portfolio' && view.type==='dashboard') {
+            content.insertAdjacentHTML('afterbegin',activityPanel);
+            mountWorkActivity(content,guild,ctx,signal);
+        }
         refreshNeeded = latestRevision > q.revision;
         showRefreshBanner();
     }

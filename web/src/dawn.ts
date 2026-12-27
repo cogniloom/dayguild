@@ -30,10 +30,11 @@ export function presence(g:Guild):[Expression,string] {
     if(own.some(j=>j.state==='running'))return g.assistant.online
         ?['working','I’m working on it. I’ll put my notes here.']
         :['concern','I lost contact with your computer. Let’s check the last update.'];
-    if(own.some(j=>j.state==='review'))return ['review','I have work ready for you to review.'];
     if(own.some(j=>j.state==='queued'))return g.assistant.online
-        ?['welcome','Your request is next in line.']
+        ?['welcome','Your request is queued. You can follow its progress below.']
         :['concern','I’ve saved your request. Open Dayguild Connect when you’re ready.'];
+    if(own[0]?.kind==='chat'&&own[0].projectId&&own[0].state==='done')return ['celebrate','Your project is ready. Open it below.'];
+    if(own.some(j=>j.state==='review'))return ['review','I have work ready for you to review.'];
     const last=own[0];
     if(last?.kind==='task'&&last.state==='blocked'){
         if(g.decisions?.some(d=>d.id===last.id))return ['question','I have a question in Decisions.'];

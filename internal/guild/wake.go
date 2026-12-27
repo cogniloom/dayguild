@@ -2,8 +2,12 @@ package guild
 
 import (
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
+
+	"github.com/cogniloom/dayguild/internal/codex"
+	"github.com/cogniloom/dayguild/internal/core"
 )
 
 // Never hold a database, transaction, or API request slot while the user
@@ -34,7 +38,26 @@ func (h *wakeHub) signal(key string) {
 	default:
 	}
 }
+
+func workerMCPOptions(r *http.Request) core.GuildClaimOptions {
+	supported := func(name string) bool {
+		return len(r.Header.Values(name)) == 1 && r.Header.Get(name) == "1"
+	}
+	return core.GuildClaimOptions{ChatMCP: supported("X-Dayguild-Chat-MCP"), AgentMCP: supported("X-Dayguild-Agent-MCP")}
+}
+
 func (s *Server) waitForWork(w http.ResponseWriter, r *http.Request, guild, id, token, mode string) {
+	options := workerMCPOptions(r)
+	if mode == "byos" && len(r.Header.Values("X-Dayguild-Parallelism")) == 1 {
+		value := r.Header.Get("X-Dayguild-Parallelism")
+		if n, err := strconv.Atoi(value); err == nil && n >= 1 && n <= codex.MaxParallelism && value == strconv.Itoa(n) {
+			options.Parallelism = n
+			options.Autonomy = len(r.Header.Values("X-Dayguild-Autonomy")) == 1 && r.Header.Get("X-Dayguild-Autonomy") == "1"
+			if options.Autonomy && len(r.Header.Values("X-Dayguild-Recovery")) == 1 {
+				options.Recovery = r.Header.Get("X-Dayguild-Recovery")
+			}
+		}
+	}
 	wait := r.Header.Get("Prefer") == "wait=25"
 	i, release, err := s.acquire(guild)
 	if err != nil {
@@ -59,7 +82,7 @@ func (s *Server) waitForWork(w http.ResponseWriter, r *http.Request, guild, id, 
 	}
 	// Register before checking for work, so a concurrent commit cannot
 	// fall between an empty claim and the start of the wait.
-	job, err := i.svc.GuildClaim(id, token, mode)
+	job, err := i.svc.GuildClaimWithOptions(id, token, mode, options)
 	release()
 	if err != nil {
 		fail(w, err)
@@ -83,7 +106,7 @@ func (s *Server) waitForWork(w http.ResponseWriter, r *http.Request, guild, id, 
 				fail(w, e)
 				return
 			}
-			job, err = i.svc.GuildClaim(id, token, mode)
+			job, err = i.svc.GuildClaimWithOptions(id, token, mode, options)
 			done()
 			if err != nil {
 				fail(w, err)

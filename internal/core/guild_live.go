@@ -14,8 +14,13 @@ import (
 var threadPattern = regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$")
 
 type guildConversation struct {
-	ID, RunnerID, Name, Goal, Updated string
-	Archived                          bool
+	ID, RunnerID, Name, Goal, Updated, AccessStamp string
+	Archived                                       bool
+}
+
+func (a *GuildPrivate) resetConversations() {
+	a.Conversations = nil
+	a.ChatThread, a.LocalChat = "", ""
 }
 
 func (a *GuildPrivate) conversation(id string) *guildConversation {
@@ -26,11 +31,54 @@ func (a *GuildPrivate) conversation(id string) *guildConversation {
 	}
 	return nil
 }
+
+func conversationName(text string) string {
+	name := strings.Join(strings.Fields(text), " ")
+	chars := []rune(name)
+	if len(chars) > 60 {
+		return string(chars[:60]) + "…"
+	}
+	if name == "" {
+		return "Dawn conversation"
+	}
+	return name
+}
+
 func (a *GuildPrivate) rememberThread(j *GuildJob, name string) {
-	if a.Config.Mode != "byos" || !threadPattern.MatchString(j.ThreadID) || j.MemoryGeneration != a.MemoryGeneration {
+	if j.MemoryGeneration != a.MemoryGeneration {
 		return
 	}
-	a.ChatThread = j.ThreadID
+	if j.Kind == "chat" && j.ConversationID != "" {
+		c := a.conversation(j.ConversationID)
+		if c == nil || c.ID != a.activeConversationID() {
+			// Profile or pairing reset during the run. Never restore an old thread.
+			return
+		}
+		c.Updated = Now()
+		if a.Config.Mode == "byos" {
+			// A changed project scope requires a fresh runner. Do not mark
+			// the old thread safe if no usable replacement was returned.
+			if !threadPattern.MatchString(j.ThreadID) {
+				return
+			}
+			if c.RunnerID != j.ThreadID {
+				for _, other := range a.Conversations {
+					if other.RunnerID == j.ThreadID {
+						return
+					}
+				}
+				c.RunnerID = j.ThreadID
+				a.ChatThread, a.LocalChat = c.RunnerID, ""
+			}
+		}
+		c.AccessStamp = j.EvidenceDigest
+		return
+	}
+	// A fork or a pre-upgrade job can return a newly registered runner thread.
+	if a.Config.Mode != "byos" || !threadPattern.MatchString(j.ThreadID) {
+		return
+	}
+	a.ChatThread, a.LocalChat = j.ThreadID, ""
 	for i := range a.Conversations {
 		t := &a.Conversations[i]
 		if t.RunnerID == j.ThreadID {
@@ -40,22 +88,16 @@ func (a *GuildPrivate) rememberThread(j *GuildJob, name string) {
 		}
 	}
 	if name == "" {
-		name = strings.Join(strings.Fields(j.Input), " ")
-	}
-	chars := []rune(name)
-	if len(chars) > 60 {
-		name = string(chars[:60]) + "…"
-	}
-	if name == "" {
-		name = "Dawn conversation"
+		name = j.Input
 	}
 	j.ConversationID = ID()
-	a.Conversations = append(a.Conversations, guildConversation{ID: j.ConversationID, RunnerID: j.ThreadID, Updated: Now(), Name: name})
+	a.Conversations = append(a.Conversations, guildConversation{ID: j.ConversationID, RunnerID: j.ThreadID, Updated: Now(), Name: conversationName(name), AccessStamp: j.EvidenceDigest})
 }
 func (a *GuildPrivate) publicThreads() []map[string]any {
 	result := []map[string]any{}
+	selected := a.activeConversationID()
 	for _, v := range a.Conversations {
-		result = append(result, map[string]any{"id": v.ID, "name": v.Name, "active": a.ChatThread == v.RunnerID, "archived": v.Archived, "goal": v.Goal, "updated": v.Updated})
+		result = append(result, map[string]any{"id": v.ID, "name": v.Name, "active": selected == v.ID, "local": v.RunnerID == "", "archived": v.Archived, "goal": v.Goal, "updated": v.Updated})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i]["updated"].(string) > result[j]["updated"].(string) })
 	return result
@@ -66,8 +108,8 @@ func (s *Service) GuildThread(p Principal, b GuildAction) error {
 			return err
 		}
 		a := t.personal(p.ID)
-		if !a.Config.Connected || a.Config.Mode != "byos" {
-			return Bad("Connect a personal runner to manage its conversations.")
+		if !a.Config.Connected {
+			return Bad("Connect a runner to manage its conversations.")
 		}
 		for _, j := range all[GuildJob](t, guildRun) {
 			if j.Owner == p.ID && j.live() && (j.Kind == "chat" || j.Kind == "thread") {
@@ -76,7 +118,7 @@ func (s *Service) GuildThread(p Principal, b GuildAction) error {
 		}
 		t.silent = true
 		if b.Action == "new" {
-			a.ChatThread = ""
+			a.ChatThread, a.LocalChat = "", ""
 			return t.put(guildPrivate, a)
 		}
 		entry := a.conversation(b.ID)
@@ -84,6 +126,17 @@ func (s *Service) GuildThread(p Principal, b GuildAction) error {
 			return Missing()
 		}
 		if entry.Archived != (b.Action == "unarchive") {
+			return Conflict()
+		}
+		if entry.RunnerID == "" {
+			if b.Action != "resume" {
+				return Bad("This chat can only be resumed.")
+			}
+			a.ChatThread, a.LocalChat = "", entry.ID
+			entry.Updated = Now()
+			return t.put(guildPrivate, a)
+		}
+		if a.Config.Mode != "byos" {
 			return Conflict()
 		}
 		b.Text = strings.TrimSpace(b.Text)
@@ -102,6 +155,7 @@ func (s *Service) GuildThread(p Principal, b GuildAction) error {
 			return Bad("Unknown conversation action.")
 		}
 		j := newGuildJob(p.ID, "thread")
+		j.TokenID, j.TokenScope = p.TokenID, p.TokenScope
 		j.ConversationID = entry.ID
 		j.MemoryGeneration = a.MemoryGeneration
 		j.Operation = &codex.Operation{Action: b.Action, Text: b.Text}
@@ -120,13 +174,14 @@ func (j *GuildJob) threadResult(t *Tx, a *GuildPrivate) error {
 	c.Updated = Now()
 	switch j.Operation.Action {
 	case "resume":
-		a.ChatThread = c.RunnerID
+		a.ChatThread, a.LocalChat = c.RunnerID, ""
 	case "fork":
 		for _, existing := range a.Conversations {
 			if existing.RunnerID == j.ThreadID {
 				return Conflict()
 			}
 		}
+		j.EvidenceDigest = c.AccessStamp
 		a.rememberThread(j, "Branch · "+c.Name)
 	case "rename":
 		c.Name = j.Operation.Text
@@ -152,7 +207,7 @@ func (j *GuildJob) threadResult(t *Tx, a *GuildPrivate) error {
 }
 
 func (j *GuildJob) saveUnconfirmedAnswer() {
-	if j.Pending != nil && (j.Pending.Kind == "answer" || j.Pending.Kind == "decision") {
+	if j.Pending != nil && (j.Pending.Kind == "answer" || j.Pending.Kind == "approval" || j.Pending.Kind == "decision") {
 		if prompt, answer := j.liveResponse(); prompt != nil && answer != "" {
 			j.recordLiveReply(prompt, answer, j.ID)
 			j.LiveReplies[len(j.LiveReplies)-1].Unconfirmed = true
@@ -161,7 +216,8 @@ func (j *GuildJob) saveUnconfirmedAnswer() {
 }
 
 func (j *GuildJob) clearLive() {
-	if j.Pending != nil && j.Pending.Kind == "answer" {
+	j.ChatMCP, j.AgentMCP, j.ChatMCPHash = false, false, ""
+	if j.Pending != nil && (j.Pending.Kind == "answer" || j.Pending.Kind == "approval") {
 		j.saveUnconfirmedAnswer()
 	}
 	// If a worker disappears before confirming the interruption, retain the
@@ -223,6 +279,7 @@ func (j *GuildJob) finishLiveDecision(t *Tx, v codex.Event) error {
 	}
 	next := newGuildJob(j.Owner, "chat")
 	next.DecisionFrom = j.ID
+	next.TokenID, next.TokenScope = j.TokenID, j.TokenScope
 	next.Input, next.Model, next.Effort = j.Input, j.Model, j.Effort
 	next.MemoryGeneration, next.ConversationID = j.MemoryGeneration, j.ConversationID
 	next.Text = prompt.Question + "\nMember reply\n" + answer
@@ -263,7 +320,7 @@ func (j *GuildJob) updateLive(t *Tx, v codex.Event) error {
 		if j.Pending == nil || j.Pending.ID != v.Ack {
 			return Conflict()
 		}
-		if j.Pending.Kind == "answer" {
+		if j.Pending.Kind == "answer" || j.Pending.Kind == "approval" {
 			prompt, answer := j.liveResponse()
 			if prompt == nil || answer == "" {
 				return Conflict()
@@ -302,7 +359,15 @@ func (j *GuildJob) updateLive(t *Tx, v codex.Event) error {
 			}
 			seen[item.ID] = true
 		}
-		if j.Kind == "task" && j.RequireReason {
+		if j.Question != nil && j.Question.RequestID == q.RequestID && (j.Question.Approval != nil || q.Approval != nil) && (j.Question.Approval == nil || q.Approval == nil || *j.Question.Approval != *q.Approval) {
+			return Conflict()
+		}
+		if q.Approval != nil {
+			if !j.CanApprove || j.Kind != "task" || !v.Interactive || v.Type != "progress" || j.TurnID == "" || !q.Approval.Valid() {
+				return Conflict()
+			}
+			q.Questions = []codex.PromptQuestion{q.Approval.Prompt()}
+		} else if j.Kind == "task" && j.RequireReason {
 			v.Question = memberQuestions(q)
 			if v.Question == nil {
 				if v.Type != "progress" || !v.Interactive || j.TurnID == "" || j.Pending != nil {
@@ -321,14 +386,18 @@ func (j *GuildJob) updateLive(t *Tx, v codex.Event) error {
 				j.saveUnconfirmedAnswer()
 			}
 			j.Pending = nil
-			if !t.isDecisionFollowup(j) {
+			if q.Approval != nil {
+				if err := j.notice(t, "Codex has a question", "Open Decisions to approve or decline a command.", q.RequestID); err != nil {
+					return err
+				}
+			} else if !t.isDecisionFollowup(j) {
 				if err := j.notice(t, "Codex has a question", body, q.RequestID); err != nil {
 					return err
 				}
 			}
 		}
 	}
-	if j.Question != nil && v.Question == nil && j.Pending != nil && (j.Pending.Kind == "answer" || decision) {
+	if j.Question != nil && v.Question == nil && j.Pending != nil && (j.Pending.Kind == "answer" || j.Pending.Kind == "approval" || decision) {
 		j.saveUnconfirmedAnswer()
 		j.Pending = nil
 	}
@@ -351,7 +420,18 @@ func (s *Service) GuildLive(p Principal, c codex.Control) error {
 		if c.TurnRef == "" || c.TurnRef != j.TurnRef || j.Deadline <= time.Now().Unix() || !j.Interactive || j.State != "running" || j.Until <= time.Now().Unix() || j.Pending != nil || j.TurnID == "" {
 			return Conflict()
 		}
+		if j.Question != nil && j.Question.Approval != nil && c.Kind != "approval" {
+			return Conflict()
+		}
 		switch c.Kind {
+		case "approval":
+			if !j.CanApprove || j.Question == nil || j.Question.Approval == nil || j.Question.RequestID != c.RequestID || c.Text != "" || len(c.Answers) != 1 {
+				return Conflict()
+			}
+			vals := c.Answers["command"]
+			if len(vals) != 1 || (vals[0] != "Approve once" && vals[0] != "Decline") {
+				return Bad("Choose Approve once or Decline.")
+			}
 		case "steer":
 			if j.Question != nil || !text(c.Text, 8192) || c.RequestID != "" || len(c.Answers) > 0 {
 				return Bad("Enter an instruction for the current turn.")

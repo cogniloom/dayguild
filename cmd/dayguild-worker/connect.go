@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/cogniloom/dayguild/internal/codex"
@@ -23,6 +24,7 @@ const productionOrigin = "https://app.dayguild.com"
 
 var defaultOrigin = productionOrigin
 var bundledDigest string
+var bundledHostDigest string
 var errExpired = errors.New("Connection expired or already used. Reopen Dayguild Connect")
 var errLink = errors.New("Dayguild could not link this device. Check the site address and try again")
 var linkID = regexp.MustCompile("^[0-9a-f]{32}$")
@@ -45,11 +47,25 @@ func executable() (string, error) {
 	if runtime.GOOS == "windows" {
 		dir = filepath.Join(dir, "engine", "bin")
 	}
+	if err := verifyCodeHost(dir, bundledHostDigest); err != nil {
+		return "", err
+	}
 	return bundledExecutable(dir, bundledDigest)
 }
 
+func verifyCodeHost(dir, digest string) error {
+	path := filepath.Join(dir, "codex-code-mode-host"+filepath.Ext(codexName))
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() || (runtime.GOOS != "windows" && st.Mode().Perm()&0111 == 0) {
+		return errors.New("Codex code mode host is missing or not executable. Reinstall Dayguild Connect")
+	}
+	_, err = verifiedExecutable(path, digest)
+	return err
+}
 func bundledExecutable(dir, digest string) (string, error) {
-	path := filepath.Join(dir, codexName)
+	return verifiedExecutable(filepath.Join(dir, codexName), digest)
+}
+func verifiedExecutable(path, digest string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", errors.New("Keep the bundled Codex executable beside Dayguild Connect")
@@ -70,11 +86,16 @@ type linker struct {
 
 func newLinker(headless bool) linker {
 	return linker{client: &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, delay: 3 * time.Second, display: func(link, code string) {
+		notice := "Approval starts Dayguild Connect in the background, including after logout and reboot. Agents can use your connected tools and matching Codex profile by default. Stop the service with autostart disable."
+		if os.Getenv("DAYGUILD_CONTAINER") == "1" {
+			notice = "Approval allows Dayguild to run assignments with your Codex allowance while this container is running. Stop the container to pause the worker."
+		}
+		fmt.Println(notice)
 		fmt.Println("Open", link)
 		fmt.Println("Only approve your own connection if this code matches:", code)
 		if !headless {
 			go openBrowser(link)
-			go dialog("Compare this code in your browser before approving your own connection.\n\n" + code + "\n\n" + link)
+			go dialog("Compare this code in your browser before approving your own connection.\n\n" + code + "\n\n" + notice + "\n\n" + link)
 		}
 	}}
 }
@@ -170,5 +191,32 @@ func (l linker) connect(ctx context.Context, root, origin string) (codex.Worker,
 		}
 		fmt.Printf("Dayguild linked. Return to Dayguild for your temporary device code and approve it at OpenAI. Restart with %s resume.\n", workerCommand)
 		return load(root, id)
+	}
+}
+
+// Notice a removed or replaced bundle between claims. The launcher already
+// checks both pins at startup. Rehash replacements before resuming execution.
+func bundleHealth(exe string) func() bool {
+	paths := []string{exe, filepath.Join(filepath.Dir(exe), "codex-code-mode-host"+filepath.Ext(codexName))}
+	pins := []string{bundledDigest, bundledHostDigest}
+	checked := make([]os.FileInfo, len(paths))
+	var mu sync.Mutex
+	return func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for i, path := range paths {
+			st, err := os.Lstat(path)
+			if err != nil || !st.Mode().IsRegular() || runtime.GOOS != "windows" && st.Mode().Perm()&0111 == 0 {
+				return false
+			}
+			old := checked[i]
+			if old == nil || !os.SameFile(old, st) || old.ModTime() != st.ModTime() || old.Size() != st.Size() || old.Mode() != st.Mode() {
+				if _, err := verifiedExecutable(path, pins[i]); err != nil {
+					return false
+				}
+				checked[i] = st
+			}
+		}
+		return true
 	}
 }

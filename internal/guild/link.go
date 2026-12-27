@@ -118,8 +118,9 @@ func (s *Server) approveLink(w http.ResponseWriter, r *http.Request, i *instance
 		return busy()
 	}
 	var q struct {
-		ID      string
-		Consent bool
+		ID             string
+		Consent        bool
+		PairBackground *bool
 	}
 	if e := decodeBody(w, r, &q); e != nil {
 		return e
@@ -133,7 +134,7 @@ func (s *Server) approveLink(w http.ResponseWriter, r *http.Request, i *instance
 	if v == nil || !time.Now().Before(v.expires) || v.token != "" {
 		return expiredLink()
 	}
-	token, e := i.svc.GuildAction(p, "connect", core.GuildAction{Mode: "byos"})
+	token, e := i.svc.GuildAction(p, "connect", core.GuildAction{Mode: "byos", PairBackground: q.PairBackground})
 	if e != nil {
 		return e
 	}
