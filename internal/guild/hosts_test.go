@@ -13,6 +13,7 @@ import (
 // Keep the inventory projection explicit. In particular, even the Guild
 // owner must not receive another member's private runner configuration.
 type hostRow struct {
+	Pairing                                 int
 	ID, MemberID, Member, Platform, Version string
 	LastSeen                                int64
 	Online                                  bool
@@ -143,5 +144,29 @@ func TestIndependentRunnerWaits(t *testing.T) {
 	case <-ch:
 	default:
 		t.Fatal("first runner missed wake")
+	}
+}
+
+func TestIndependentUnidentifiedHosts(t *testing.T) {
+	s := fixtureGateway(t, t.TempDir())
+	defer s.Close()
+	a := memberFixture(t, s, "a", "")
+	first, second := a.link(), a.link()
+	rows := a.hosts(2)
+	for i, h := range rows {
+		if h.Pairing != i+1 || !h.Online || h.ID != "" {
+			t.Fatalf("missing unidentified pairing: %+v", h)
+		}
+	}
+	id := strings.Repeat("c", 32)
+	a.reportHost(second, id, "linux-amd64", "2.1.0", false, 204)
+	rows = a.hosts(2)
+	if rows[0].ID != "" || rows[1].ID != id {
+		t.Fatal("identified host displaced another pairing")
+	}
+	a.reportHost(first, id, "linux-amd64", "2.1.0", false, 204)
+	rows = a.hosts(2)
+	if rows[0].ID != id || rows[1].ID != id || rows[0].Pairing == rows[1].Pairing {
+		t.Fatal("shared installation ID merged two credentials")
 	}
 }

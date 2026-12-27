@@ -65,3 +65,40 @@ func TestGuildHostCapacityDoesNotRevokePairing(t *testing.T) {
 		t.Fatal("existing installation could not update at capacity")
 	}
 }
+
+func TestUnidentifiedRunnerPresenceAfterUpgrade(t *testing.T) {
+	s, _ := queueFixture(t, true)
+	if err := s.Store.Write(admin, func(tx *Tx) error {
+		a := tx.personal(admin.ID)
+		a.Seen = time.Now().Unix()
+		a.Runners = []personalRunner{{Hash: a.WorkerHash, Connected: true}, {Hash: HashToken("second"), Connected: true}}
+		return tx.put(guildPrivate, a)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(first, second bool) {
+		t.Helper()
+		hosts, err := s.GuildHosts(admin)
+		if err != nil || len(hosts) != 2 || hosts[0].Online != first || hosts[1].Online != second {
+			t.Fatalf("unexpected runner presence: %+v %v", hosts, err)
+		}
+	}
+	check(false, false)
+	job, err := s.GuildClaim(admin.ID, "second", "byos")
+	if err != nil || job == nil {
+		t.Fatalf("claim: %v", err)
+	}
+	check(false, true)
+	if err = s.Store.Write(admin, func(tx *Tx) error {
+		a := tx.personal(admin.ID)
+		a.Runners[1].Seen = time.Now().Unix() - 60
+		return tx.put(guildPrivate, a)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check(false, false)
+	if err = s.GuildEvent(admin.ID, "second", codex.Event{Type: "heartbeat", ID: job["id"].(string), Lease: job["lease"].(string)}); err != nil {
+		t.Fatal(err)
+	}
+	check(false, true)
+}

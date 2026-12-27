@@ -51,3 +51,13 @@ test('host and member data are escaped and cannot choose download URLs',()=>{
     assert.doesNotMatch(rows,/<img| onclick="x/);
     assert.doesNotMatch(hostDetails(unsafe,data),/href=|<img/);
 });
+
+test('unidentified runners have distinct labels, details and search results',()=>{
+    const hosts=[1,2].map(pairing=>({...host,pairing,id:'',platform:'',version:''}));
+    const rows=hostRows({...data,hosts},'','');
+    assert.match(rows,/Runner 1/);
+    assert.match(rows,/Runner 2/);
+    assert.equal(new Set([...rows.matchAll(/data-host="([^"]+)"/g)].map(m=>m[1])).size,2);
+    assert.doesNotMatch(hostRows({...data,hosts},'runner 2',''),/Runner 1/);
+    assert.match(hostDetails(hosts[1],data),/Runner 2/);
+});

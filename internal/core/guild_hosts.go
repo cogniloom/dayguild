@@ -15,6 +15,7 @@ type GuildInstallation struct {
 
 type connectHost struct {
 	GuildInstallation
+	Pairing  int   `json:"pairing,omitempty"` // 1-based authenticated slot, zero on old reports
 	LastSeen int64 `json:"lastSeen"`
 }
 
@@ -26,15 +27,25 @@ type GuildHost struct {
 }
 
 func (a *GuildPrivate) observeHost(report GuildInstallation, now int64) (bool, error) {
-	if report.ID == "" || a.Config.Mode != "byos" {
+	if a.Config.Mode != "byos" {
 		return false, nil
 	}
+	changed := false
+	if len(a.Runners) > 0 && now-a.Runners[a.runner].Seen >= 15 {
+		a.Runners[a.runner].Seen = now
+		changed = true
+	}
+	if report.ID == "" {
+		return changed, nil
+	}
+	pairing := a.runner + 1
+	current := connectHost{GuildInstallation: report, Pairing: pairing, LastSeen: now}
 	for i, host := range a.Hosts {
-		if host.ID == report.ID {
-			if host.GuildInstallation == report && now-host.LastSeen < 15 {
-				return false, nil
+		if host.ID == report.ID && (host.Pairing == 0 || host.Pairing == pairing) {
+			if host.Pairing == pairing && host.GuildInstallation == report && now-host.LastSeen < 15 {
+				return changed, nil
 			}
-			a.Hosts[i] = connectHost{report, now}
+			a.Hosts[i] = current
 			return true, nil
 		}
 	}
@@ -44,7 +55,7 @@ func (a *GuildPrivate) observeHost(report GuildInstallation, now int64) (bool, e
 		// Workers treat other 4xx responses as a revoked pairing.
 		return false, &Problem{429, "Too many installation IDs for this pairing."}
 	}
-	a.Hosts = append(a.Hosts, connectHost{report, now})
+	a.Hosts = append(a.Hosts, current)
 	return true, nil
 }
 
@@ -97,17 +108,39 @@ func (s *Service) GuildHosts(p Principal) ([]GuildHost, error) {
 					Paired bool
 					Mode   string
 				}
-				Hosts []connectHost
-				Seen  int64
+				Runners []struct{ Seen int64 }
+				Hosts   []connectHost
+				Seen    int64
 			}](t, guildPrivate, u.ID)
 			if err != nil || !a.Config.Paired || a.Config.Mode != "byos" {
 				continue
 			}
 			hosts := a.Hosts
-			if len(hosts) == 0 {
-				// Pre-inventory workers and pairings awaiting their first
-				// claim have no stable identity or exact release number.
-				hosts = []connectHost{{LastSeen: a.Seen}}
+			// A single legacy pairing has only the member timestamp. Never
+			// copy that shared timestamp to multiple pre-upgrade runners.
+			if len(a.Runners) == 0 {
+				a.Runners = append(a.Runners, struct{ Seen int64 }{a.Seen})
+			}
+			reported := make(map[int]bool)
+			unassigned := 0
+			for _, h := range hosts {
+				if h.Pairing == 0 {
+					unassigned++
+				} else {
+					reported[h.Pairing] = true
+				}
+			}
+			for slot, r := range a.Runners {
+				if reported[slot+1] {
+					continue
+				}
+				// Old installation rows acquire their slot on the next claim.
+				// Avoid counting them twice while waiting for that first report.
+				if unassigned > 0 && (r.Seen == 0 || len(a.Runners) == 1) {
+					unassigned--
+					continue
+				}
+				hosts = append(hosts, connectHost{Pairing: slot + 1, LastSeen: r.Seen})
 			}
 			for _, h := range hosts {
 				out = append(out, GuildHost{h, u.ID, u.Name, h.LastSeen > now-45})
@@ -125,6 +158,9 @@ func (s *Service) GuildHosts(p Principal) ([]GuildHost, error) {
 		}
 		if a.MemberID != b.MemberID {
 			return a.MemberID < b.MemberID
+		}
+		if a.Pairing != b.Pairing {
+			return a.Pairing < b.Pairing
 		}
 		return a.ID < b.ID
 	})

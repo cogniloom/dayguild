@@ -236,7 +236,11 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 					return &Problem{429, "Personal runner limit reached."}
 				}
 				if len(a.Runners) == 0 {
-					a.Runners = []personalRunner{{Hash: a.WorkerHash, Connected: a.Config.Connected, Autonomy: a.Config.Autonomy, Recovery: a.Config.Recovery}}
+					// Before the second credential every installation belonged to the first.
+					for i := range a.Hosts {
+						a.Hosts[i].Pairing = 1
+					}
+					a.Runners = []personalRunner{{Hash: a.WorkerHash, Seen: a.Seen, Connected: a.Config.Connected, Autonomy: a.Config.Autonomy, Recovery: a.Config.Recovery}}
 				}
 				returned = "worker." + s.TenantID + "." + p.ID + "." + Secret()
 				login := newGuildJob(p.ID, "login")
@@ -904,10 +908,14 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 		t.silent = j.privateFeed()
 		j.Until = now + 45
 		a.Seen = now
+		if len(a.Runners) > 0 {
+			a.Runners[a.runner].Seen = now
+		}
 		// During a long task the worker sends events instead of claims.
 		// Refresh only the installation holding this validated lease.
 		for i := range a.Hosts {
-			if a.Hosts[i].ID == j.InstallationID {
+			if a.Hosts[i].ID == j.InstallationID && (a.Hosts[i].Pairing == 0 || a.Hosts[i].Pairing == j.Runner+1) {
+				a.Hosts[i].Pairing = j.Runner + 1
 				a.Hosts[i].LastSeen = now
 				break
 			}

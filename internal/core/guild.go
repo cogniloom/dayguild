@@ -94,6 +94,7 @@ func (s *Service) SetGuildMemory(p Principal, note *GuildMemory) error {
 }
 
 type personalRunner struct {
+	Seen      int64 `json:",omitempty"`
 	Autonomy  bool
 	Recovery  string
 	Hash      string

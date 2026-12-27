@@ -4,6 +4,7 @@ import type { Guild } from './guild-state.js';
 import { $, dialog, esc, icon } from './ui.js';
 
 interface Host {
+    pairing?:number;
     memberId:string;
     member:string;
     id:string;
@@ -45,7 +46,8 @@ export function hostRelease(h:Host,releases:Inventory['releases']) {
     return {bundle,version,label,update,status};
 }
 
-const key=(h:Host)=>h.memberId+'-'+h.id;
+const key=(h:Host)=>h.memberId+'-'+(h.pairing||0)+'-'+h.id;
+const runner=(h:Host)=>h.pairing?'Runner '+h.pairing:'';
 const shortId=(h:Host)=>h.id?h.id.slice(0,8):'ID unavailable';
 const timeFormat=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'});
 
@@ -54,20 +56,20 @@ export function hostRows(data:Inventory,query:string,filter:string) {
     const rows=data.hosts.map(h=>{
         const {label,update,status}=hostRelease(h,data.releases);
         if(filter==='online'&&!h.online || filter==='offline'&&h.online || filter==='update'&&!update ||
-            filter==='unknown'&&h.version || term&&![h.member,h.id,h.platform,label,h.version].some(s=>s.toLowerCase().includes(term)))return '';
+            filter==='unknown'&&h.version || term&&![h.member,h.id,h.platform,label,h.version,runner(h)].some(s=>s.toLowerCase().includes(term)))return '';
         const name=h.member+(h.memberId===data.userId?' (you)':'');
         const action=update?'Update':h.version||!Object.keys(data.releases).length?'Details':'Get Connect';
         const seen=h.lastSeen?timeFormat.format(new Date(h.lastSeen*1000)):'Awaiting first check-in';
         return `<tr data-id="${esc(key(h))}">
             <th scope="row"><div class="host-device"><span class="host-icon">${icon('monitor')}</span>
-                <div><strong>${esc(label)}</strong><small title="${esc(h.id)}">${esc(shortId(h))}</small></div></div></th>
+                <div><strong>${esc([runner(h),label].filter(Boolean).join(" · "))}</strong><small title="${esc(h.id)}">${esc(shortId(h))}</small></div></div></th>
             <td class="host-member">${esc(name)}</td>
             <td class="host-presence"><strong class="${h.online?'online':'offline'}">${h.online?'Online':'Offline'}</strong>
                 <small>${esc(seen)}</small></td>
             <td class="host-version"><strong>${h.version?'v'+esc(h.version):'Unknown'}</strong>
                 <small class="${update?'available':status==='Up to date'?'current':''}">${esc(status)}</small></td>
             <td class="host-action"><button type="button" class="btn small${update?' primary':''}" data-host="${esc(key(h))}"
-                aria-label="${action} · ${esc(name)} · ${esc(label)} · ${esc(shortId(h))}">${update?icon('download'):''}${action}</button></td>
+                aria-label="${action} · ${esc(name)} · ${esc(runner(h)||label)} · ${esc(shortId(h))}">${update?icon('download'):''}${action}</button></td>
         </tr>`;
     }).join('');
     return rows;
@@ -83,6 +85,7 @@ export function hostDetails(h:Host,data:Inventory) {
             ${icon('download')}Download ${p.label} · v${esc(release)}</a>`;
     }).join('');
     return `<section class="host-details">
+        ${h.pairing?`<strong>${esc(runner(h))}</strong>`:""}
         <p>${h.id?`Installation <code>${esc(h.id)}</code>`:'This worker has not reported its installation ID yet.'}</p>
         <p>${h.version?`Last reported version <strong>v${esc(h.version)}</strong>`:'Installed version unknown'}${version?` · Available <strong>v${esc(version)}</strong>`:''}</p>
         ${!links?`<p>${version?esc(status)+'.':'No verified package is available for this host. Contact the deployment administrator.'}</p>`:`
