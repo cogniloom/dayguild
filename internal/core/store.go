@@ -219,6 +219,13 @@ func (s *Store) Write(p Principal, fn func(*Tx) error) error {
 			return e
 		}
 	}
+	// A write can indirectly close, edit or reassign the worker's own task.
+	// Recheck the staged state before persisting either changes or receipts.
+	if p.guildMCP != nil && p.guildMCP.writing {
+		if e := tx.validateGuildMCP(p); e != nil {
+			return &Problem{409, "This change would invalidate the active turn. Use the normal assignment result or handoff for your own task."}
+		}
+	}
 	if len(tx.changes) == 0 && len(tx.events) == 0 && tx.receipt == nil && tx.job == nil {
 		return nil
 	}

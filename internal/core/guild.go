@@ -113,11 +113,12 @@ type GuildPrivate struct {
 	HiringVersion int64 `json:",omitempty"`
 	// The preference survives unpairing. Only Config.Background grants work
 	// and only while this member has a connected, paired runner.
-	BackgroundPreference *bool `json:",omitempty"`
-	Conversations        []guildConversation
-	LocalChat            string
-	MemoryNote           *GuildMemory
-	MemoryGeneration     string
+	BackgroundPreference  *bool `json:",omitempty"`
+	Conversations         []guildConversation
+	LocalChat             string
+	MemoryNote            *GuildMemory
+	MemoryGeneration      string
+	DawnProfileGeneration string `json:",omitempty"`
 	Meta
 	Config                         GuildConfig
 	Profiles                       []GuildProfile

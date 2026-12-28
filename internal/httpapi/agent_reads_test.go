@@ -15,13 +15,13 @@ func TestAgentReadGuardAndCatalog(t *testing.T) {
 	foreign, unscoped, admin := viewer, viewer, viewer
 	foreign.TenantID, unscoped.TokenScope, admin.Role = "two", "", "admin"
 	for _, p := range []core.Principal{{}, foreign, unscoped, admin} {
-		if _, err := CallAgentRead(context.Background(), s, p, "workspace_get", nil); core.StatusOf(err) != 403 {
+		if _, err := CallAgentTool(context.Background(), s, p, "workspace_get", nil, "", 0); core.StatusOf(err) != 403 {
 			t.Fatal("expected scoped viewer in this tenant")
 		}
 	}
-	catalog := AgentReadTools("").(map[string]any)["tools"].([]string)
+	catalog := AgentTools(viewer, "").(map[string]any)["tools"].([]string)
 	for _, name := range catalog {
-		tool := AgentReadTools(name).(map[string]any)
+		tool := AgentTools(viewer, name).(map[string]any)
 		body, err := json.Marshal(tool)
 		if err != nil || len(body) > 8192 || tool["name"] != name || tool["inputSchema"] == nil {
 			t.Fatal("invalid schema", name)
@@ -31,7 +31,7 @@ func TestAgentReadGuardAndCatalog(t *testing.T) {
 		if op.Access == "read" {
 			continue
 		}
-		if _, err := CallAgentRead(context.Background(), s, viewer, mcpName(op), json.RawMessage("{}")); err == nil || err.Error() != "Unknown Dayguild read tool." {
+		if _, err := CallAgentTool(context.Background(), s, viewer, mcpName(op), json.RawMessage("{}"), "", 0); err == nil || err.Error() != "Unknown or unavailable Dayguild tool." {
 			t.Fatal("exposed a restricted operation", op.Name)
 		}
 	}

@@ -157,6 +157,22 @@ func (t *Tx) decide(p Principal, action, base, record string) AccessDecision {
 	if p.ID == "" || !has(AccessActions, action) {
 		return d
 	}
+	// An assignment may consult other visible work. Its writes, including
+	// indirect changes from rules and bulk edits, stay in the assigned project.
+	if p.guildMCP != nil && !strings.HasSuffix(action, ".read") {
+		switch action {
+		case "records.write", "views.write", "documents.write", "comments.write", "time.write":
+			if !p.guildMCP.chat && base != p.guildMCP.base {
+				return d
+			}
+		case "bases.write", "automations.write":
+			if !p.guildMCP.chat {
+				return d
+			}
+		default:
+			return d
+		}
+	}
 	if (p.TokenScope == "read" || p.Role == "viewer") && !strings.HasSuffix(action, ".read") {
 		d.Reason = "Read-only identity or token ceiling"
 		return d
@@ -406,7 +422,11 @@ func (t *Tx) project(kind string, raw json.RawMessage) json.RawMessage {
 		var b Base
 		_ = json.Unmarshal(raw, &b)
 		if b.Kind == "project" {
-			canPause := p.CanWrite() && t.allowed(p, "bases.write", b.ID, "")
+			viewer := p
+			if p.AllowsGuildMCPWrite("bases.save") {
+				viewer = p.guildMCPWriter()
+			}
+			canPause := viewer.CanWrite() && t.allowed(viewer, "bases.write", b.ID, "")
 			b.CanPause = &canPause
 		}
 		if b.ParentID != "" && !t.allowed(p, "bases.read", b.ParentID, "") {
@@ -841,7 +861,7 @@ func (s *Service) AccessSummaryOutside(t *Tx, p Principal) map[string]any {
 		}
 		byBase[b.ID] = actions
 	}
-	return map[string]any{"workspaceActions": keys, "baseActions": byBase, "identityManagement": t.canManageIdentity(p), "scopedResults": true, "fieldPermissions": true}
+	return map[string]any{"workspaceActions": keys, "baseActions": byBase, "identityManagement": p.guildMCP == nil && t.canManageIdentity(p), "scopedResults": true, "fieldPermissions": true}
 }
 
 // A principal assembled by HTTP carries the account version and credential ID.

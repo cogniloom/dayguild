@@ -39,7 +39,7 @@ func (j *GuildJob) agentMCPVerifier(proof string) string {
 
 // Reuse the exact checks for applying a result, including assignment version,
 // live permissions, paused work, field restrictions and the QA source receipt.
-func (j *GuildJob) mcpReader(t *Tx) (Principal, error) {
+func (j *GuildJob) mcpPrincipal(t *Tx) (Principal, error) {
 	now := time.Now().Unix()
 	if !j.mcpEnabled() || j.State != "running" || j.Lease == "" || j.Until <= now || j.Deadline <= now {
 		return Principal{}, Forbidden()
@@ -60,7 +60,6 @@ func (j *GuildJob) mcpReader(t *Tx) (Principal, error) {
 		j.Kind == "task" && (!a.Config.Background || j.AutonomyRole != "" && !a.runnerAutonomy(j.Runner)) {
 		return Principal{}, Forbidden()
 	}
-	p.Role, p.TokenScope = "viewer", "read"
 	return p, nil
 }
 
@@ -74,7 +73,7 @@ func (s *Service) withGuildMCP(token string, read func(*Tx, *GuildJob, Principal
 		if err != nil || subtle.ConstantTimeCompare([]byte(j.ChatMCPHash), []byte(j.chatMCPVerifier(token))) != 1 {
 			return Forbidden()
 		}
-		p, err := j.mcpReader(t)
+		p, err := j.mcpPrincipal(t)
 		if err != nil {
 			return err
 		}
@@ -92,6 +91,7 @@ func (s *Service) GuildChatMCP(token string, lookup bool, query, focus string) (
 			return nil
 		}
 		var err error
+		p.Role, p.TokenScope = "viewer", "read"
 		out, err = t.dawnLookup(p, j, query, focus)
 		return err
 	})
@@ -101,23 +101,62 @@ func (s *Service) GuildChatMCP(token string, lookup bool, query, focus string) (
 	return out, nil
 }
 
-// GuildMCPActor is limited to the negotiated agent catalog. The normal read
-// path checks the lease again under its own store lock to close cancellation,
-// reassignment and credential revocation races between dispatch and execution.
+// GuildMCPActor always returns a reader. Only the worker catalog can dispatch
+// a supported mutation. Never pass the underlying member to general MCP.
 func (s *Service) GuildMCPActor(token string) (Principal, error) {
 	var actor Principal
-	err := s.withGuildMCP(token, func(_ *Tx, j *GuildJob, p Principal) error {
+	err := s.withGuildMCP(token, func(t *Tx, j *GuildJob, p Principal) error {
 		if !j.AgentMCP {
 			return Forbidden()
 		}
-		p.guildMCP = &guildMCPLease{j.ID, HashToken(token)}
+		lease := j.mcpLease(t, p, HashToken(token))
+		p.guildMCP = &lease
+		p.Role, p.TokenScope = "viewer", "read"
 		actor = p
 		return nil
 	})
 	return actor, err
 }
 
-type guildMCPLease struct{ id, proof string }
+type guildMCPLease struct {
+	id, proof, base, scope  string
+	chat, writable, writing bool
+}
+
+func (j *GuildJob) mcpCanWrite(p Principal) bool {
+	return j.AgentMCP && p.CanWrite() && j.AutonomyRole != "qa" &&
+		(j.TokenID == "" && j.TokenScope == "" || j.TokenID != "" && (j.TokenScope == "write" || j.TokenScope == "admin"))
+}
+
+func (j *GuildJob) mcpLease(t *Tx, p Principal, proof string) guildMCPLease {
+	l := guildMCPLease{id: j.ID, proof: proof, scope: j.TokenScope, chat: j.Kind == "chat", writable: j.mcpCanWrite(p)}
+	if !l.chat {
+		l.base = j.projectID(t)
+		l.writable = l.writable && l.base != ""
+	}
+	return l
+}
+
+func (p Principal) GuildMCPWritable() bool {
+	return p.guildMCP != nil && p.guildMCP.writable
+}
+
+func (p Principal) GuildMCPProfilesAllowed() bool {
+	return p.GuildMCPWritable() && p.guildMCP.chat && p.TokenID == "" && p.guildMCP.scope == ""
+}
+
+// Even an owner's worker never needs an administrator principal. Keep
+// IdentityRole for the policy engine and the originating scope for new jobs.
+func (p Principal) guildMCPWriter() Principal {
+	l := *p.guildMCP
+	l.writing = true
+	p.guildMCP = &l
+	p.Role, p.TokenScope = p.IdentityRole, l.scope
+	if p.Role == "admin" {
+		p.Role = "editor"
+	}
+	return p
+}
 
 func (t *Tx) validateGuildMCP(p Principal) error {
 	t = t.unrestricted()
@@ -125,9 +164,22 @@ func (t *Tx) validateGuildMCP(p Principal) error {
 	if err != nil || !j.AgentMCP || subtle.ConstantTimeCompare([]byte(j.ChatMCPHash), []byte(j.agentMCPVerifier(p.guildMCP.proof))) != 1 {
 		return Forbidden()
 	}
-	current, err := j.mcpReader(t)
-	if err != nil || p.ID != current.ID || p.UserVersion != current.UserVersion || p.IdentityRole != current.IdentityRole ||
-		p.Role != current.Role || p.TokenScope != current.TokenScope || p.TokenID != current.TokenID {
+	current, err := j.mcpPrincipal(t)
+	if err != nil {
+		return Forbidden()
+	}
+	lease := j.mcpLease(t, current, p.guildMCP.proof)
+	current.guildMCP = &lease
+	if p.guildMCP.writing {
+		if !lease.writable {
+			return Forbidden()
+		}
+		current = current.guildMCPWriter()
+	} else {
+		current.Role, current.TokenScope = "viewer", "read"
+	}
+	if *p.guildMCP != *current.guildMCP || p.ID != current.ID || p.UserVersion != current.UserVersion ||
+		p.IdentityRole != current.IdentityRole || p.Role != current.Role || p.TokenScope != current.TokenScope || p.TokenID != current.TokenID {
 		return Forbidden()
 	}
 	return nil

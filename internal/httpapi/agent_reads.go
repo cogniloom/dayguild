@@ -30,18 +30,51 @@ func operationSchema(op operation) map[string]any {
 	return sc
 }
 
-// AgentReadTools returns only names unless the caller asks for a particular
+type profileRef struct {
+	ResourceID string `json:"resourceId"`
+}
+
+type profileBatch struct {
+	Updates []core.GuildMCPProfileUpdate `json:"updates"`
+}
+
+// These settings are personal, distinct from shared resources and roles.
+// Keep them out of the public token catalog and delegated work.
+var profileOperations = []operation{
+	{"agent_profiles.list", "List visible Dayguild agents with this member's profile versions, without instructions.", "read", struct{}{}, nil},
+	{"agent_profiles.get", "Read one agent's private instructions (system prompt), model, effort and profile version.", "read", profileRef{}, []string{"resourceId"}},
+	{"agent_profiles.save", "Set this member's instructions for one agent using its current profile version. Preserves model and effort. Limit 12000 UTF-8 bytes. An empty string clears instructions.", "write", core.GuildMCPProfileUpdate{}, []string{"resourceId", "version", "instructions"}},
+	{"agent_profiles.batch", "Save instructions for 1 to 32 agents atomically. Each update requires resourceId, version from agent_profiles_list and instructions (up to 12000 UTF-8 bytes). Preserves model and effort. An empty string clears instructions.", "write", profileBatch{}, []string{"updates"}},
+}
+
+func agentOperations(p core.Principal) []operation {
+	ops := make([]operation, 0, len(operations))
+	for _, op := range operations {
+		if agentRead(op) || op.Access == "write" && p.AllowsGuildMCPWrite(op.Name) {
+			ops = append(ops, op)
+		}
+	}
+	if p.GuildMCPProfilesAllowed() {
+		ops = append(ops, profileOperations...)
+	}
+	return ops
+}
+
+// AgentTools returns only names unless the caller asks for a particular
 // tool. The catalog contains no tenant data and is never part of a claim.
-func AgentReadTools(query string) any {
+func AgentTools(p core.Principal, query string) any {
 	query = strings.ToLower(strings.TrimSpace(query))
 	names := []string{}
-	for _, op := range operations {
-		if !agentRead(op) {
-			continue
-		}
+	for _, op := range agentOperations(p) {
 		name := mcpName(op)
 		if strings.EqualFold(name, query) || strings.EqualFold(op.Name, query) {
-			return map[string]any{"name": name, "description": op.Description, "inputSchema": operationSchema(op)}
+			input := operationSchema(op)
+			if op.Name == "agent_profiles.batch" {
+				updates := input["properties"].(map[string]any)["updates"].(map[string]any)
+				updates["minItems"], updates["maxItems"] = 1, 32
+				updates["items"].(map[string]any)["required"] = []string{"resourceId", "version", "instructions"}
+			}
+			return map[string]any{"name": name, "description": op.Description, "access": op.Access, "inputSchema": input}
 		}
 		haystack := strings.ToLower(name + " " + op.Name + " " + op.Description)
 		found := true
@@ -59,16 +92,18 @@ func AgentReadTools(query string) any {
 	return map[string]any{"tools": names}
 }
 
-// CallAgentRead never treats a tool argument as an operation or actor.
-// Resolve a registered read first, then use the tenant's normal service,
-// including its identity, row, field, pause and ownership checks.
-func CallAgentRead(ctx context.Context, svc *core.Service, p core.Principal, name string, raw json.RawMessage) (any, error) {
+// Resolve the registered operation before parsing arguments. A caller cannot
+// supply a principal, select another tenant or dispatch an arbitrary command.
+func CallAgentTool(ctx context.Context, svc *core.Service, p core.Principal, name string, raw json.RawMessage, path string, offset int) (any, error) {
 	if p.ID == "" || p.UserVersion == 0 || p.TenantID == "" || svc.TenantID != p.TenantID || p.Role != "viewer" || p.TokenScope != "read" {
 		return nil, core.Forbidden()
 	}
-	for _, op := range operations {
-		if !agentRead(op) || name != mcpName(op) && name != op.Name {
+	for _, op := range agentOperations(p) {
+		if name != mcpName(op) && name != op.Name {
 			continue
+		}
+		if op.Access == "write" && (path != "" || offset != 0) {
+			return nil, core.Bad("Paging is for reads only. Verify a change with a separate read.")
 		}
 		if len(raw) == 0 {
 			raw = json.RawMessage("{}")
@@ -84,21 +119,44 @@ func CallAgentRead(ctx context.Context, svc *core.Service, p core.Principal, nam
 		}
 		check := json.NewDecoder(bytes.NewReader(raw))
 		check.DisallowUnknownFields()
-		if check.Decode(reflect.New(reflect.TypeOf(op.Input)).Interface()) != nil {
+		input := reflect.New(reflect.TypeOf(op.Input)).Interface()
+		if check.Decode(input) != nil {
 			return nil, core.Bad("Check argument names and types with dayguild_tools.")
 		}
-		// Shared Todoist reads use the same local mapping projection as
-		// ordinary MCP. No integration secrets or external clients are loaded.
-		if op.Name == "todoist.get" || op.Name == "todoist.list" {
-			return svc.SharedCommand(p, op.Name, raw)
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		value, err := svc.ExecuteContext(ctx, p, op.Name, raw)
-		if err == nil {
-			orderReadLists(value)
+		var value any
+		var err error
+		switch op.Name {
+		case "agent_profiles.list":
+			value, err = svc.GuildMCPProfiles(p)
+		case "agent_profiles.get":
+			value, err = svc.GuildMCPProfile(p, input.(*profileRef).ResourceID)
+		case "agent_profiles.save":
+			v := input.(*core.GuildMCPProfileUpdate)
+			if v.Instructions == nil {
+				return nil, core.Bad("Supply instructions.")
+			}
+			return svc.SaveGuildMCPProfile(p, v.ResourceID, v.Version, *v.Instructions)
+		case "agent_profiles.batch":
+			return svc.SaveGuildMCPProfiles(p, input.(*profileBatch).Updates)
+		case "todoist.get", "todoist.list":
+			// Local mapping projection only, no integration credentials.
+			value, err = svc.SharedCommand(p, op.Name, raw)
+		default:
+			if op.Access == "write" {
+				return svc.GuildMCPWrite(ctx, p, op.Name, raw)
+			}
+			value, err = svc.ExecuteContext(ctx, p, op.Name, raw)
 		}
-		return value, err
+		if err != nil {
+			return nil, err
+		}
+		orderReadLists(value)
+		return AgentReadPage(value, path, offset)
 	}
-	return nil, core.Bad("Unknown Dayguild read tool.")
+	return nil, core.Bad("Unknown or unavailable Dayguild tool.")
 }
 
 // Some list operations iterate over maps. Keep positions stable across
@@ -238,7 +296,7 @@ func AgentReadPage(value any, path string, offset int) (any, error) {
 		if data, _ := json.Marshal(item); len(data) <= 1024 {
 			row["value"] = json.RawMessage(data)
 		} else if object, ok := item.(map[string]any); ok {
-			for _, field := range []string{"id", "name", "prefix", "key", "title", "status", "kind"} {
+			for _, field := range []string{"id", "resourceId", "version", "name", "prefix", "key", "title", "status", "kind"} {
 				if s, ok := object[field].(string); ok && len(s) <= 240 {
 					row[field] = s
 				}

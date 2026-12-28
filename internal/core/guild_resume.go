@@ -54,7 +54,7 @@ func (t *Tx) evidenceFollowup(j *GuildJob, owner string) (*GuildJob, error) {
 // restart. A dependency must actually close or a referenced decision receive
 // an answer. Ordinary edits, worker status and notification writes do nothing.
 func (t *Tx) wakeEvidenceWaits(records []string, events []Audit) error {
-	if t.actor.ID == "" || t.actor.TokenID != "" || t.actor.TokenScope != "" {
+	if t.actor.guildMCP != nil || t.actor.ID == "" || t.actor.TokenID != "" || t.actor.TokenScope != "" {
 		return nil
 	}
 	comments := map[string]bool{}

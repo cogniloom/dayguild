@@ -10,7 +10,7 @@ import (
 	"github.com/cogniloom/dayguild/internal/httpapi"
 )
 
-// A worker lease is separate from a Guild API token. The read catalog is
+// A worker lease is separate from a Guild API token. The catalog is
 // negotiated at claim time and never authorizes general command dispatch.
 func (s *Server) chatMCP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -36,7 +36,8 @@ func (s *Server) chatMCP(w http.ResponseWriter, r *http.Request) {
 		fail(w, unauthorized())
 		return
 	}
-	if !s.limit("chat-mcp/"+parts[2], 32) {
+	// Allow discovery, edits and readback of a full team within one turn.
+	if !s.limit("chat-mcp/"+parts[2], 96) {
 		fail(w, busy())
 		return
 	}
@@ -46,7 +47,7 @@ func (s *Server) chatMCP(w http.ResponseWriter, r *http.Request) {
 		Method  string          `json:"method"`
 		Params  json.RawMessage `json:"params"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	// decodeBody bounds all requests at 512 KiB, including profile batches.
 	if err = decodeBody(w, r, &msg); err != nil || msg.JSONRPC != "2.0" {
 		fail(w, core.Bad("Expected a JSON-RPC 2.0 request."))
 		return
@@ -90,8 +91,8 @@ func (s *Server) chatMCP(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		reply["result"] = struct{}{}
 	case "tools/list":
-		_, actorErr := i.svc.GuildMCPActor(token)
-		reply["result"] = map[string]any{"tools": workerReadTools(actorErr == nil)}
+		actor, actorErr := i.svc.GuildMCPActor(token)
+		reply["result"] = map[string]any{"tools": workerTools(actorErr == nil, actor.GuildMCPWritable())}
 	case "tools/call":
 		var call struct {
 			Name      string
@@ -135,7 +136,7 @@ func (s *Server) chatMCP(w http.ResponseWriter, r *http.Request) {
 					rpcError(-32602, "Search by keyword or tool name.")
 					return
 				}
-				data = httpapi.AgentReadTools(args.Query)
+				data = httpapi.AgentTools(actor, args.Query)
 			} else {
 				var args struct {
 					Name, Path string
@@ -143,15 +144,12 @@ func (s *Server) chatMCP(w http.ResponseWriter, r *http.Request) {
 					Offset     int
 				}
 				if d.Decode(&args) != nil || args.Name == "" || len(args.Name) > 128 || len(args.Path) > 512 || args.Offset < 0 {
-					rpcError(-32602, "Provide a read tool name and optional arguments, path and offset.")
+					rpcError(-32602, "Provide a tool name and optional arguments, path and offset.")
 					return
 				}
-				data, err = httpapi.CallAgentRead(r.Context(), i.svc, actor, args.Name, args.Arguments)
-				if err == nil {
-					data, err = httpapi.AgentReadPage(data, args.Path, args.Offset)
-				}
+				data, err = httpapi.CallAgentTool(r.Context(), i.svc, actor, args.Name, args.Arguments, args.Path, args.Offset)
 				if err != nil {
-					message := "Dayguild could not complete this read."
+					message := "Dayguild could not confirm this operation. Check the current state before retrying."
 					if core.StatusOf(err) < 500 {
 						message = err.Error()
 					}
@@ -178,8 +176,8 @@ func (s *Server) chatMCP(w http.ResponseWriter, r *http.Request) {
 }
 
 // Keep the provider tool list small. Neither project evidence nor individual
-// read operation schemas are returned until the model asks for them.
-func workerReadTools(catalog bool) []any {
+// operation schemas are returned until the model asks for them.
+func workerTools(catalog, writable bool) []any {
 	tool := func(name, description string, properties map[string]any, required ...string) any {
 		schema := map[string]any{"type": "object", "additionalProperties": false, "properties": properties}
 		if len(required) > 0 {
@@ -187,7 +185,7 @@ func workerReadTools(catalog bool) []any {
 		}
 		return map[string]any{
 			"name": name, "description": description, "inputSchema": schema,
-			"annotations": map[string]bool{"readOnlyHint": true, "openWorldHint": false},
+			"annotations": map[string]bool{"readOnlyHint": name != "dayguild_call" || !writable, "openWorldHint": false},
 		}
 	}
 	query := map[string]any{"type": "string", "maxLength": 120}
@@ -197,8 +195,8 @@ func workerReadTools(catalog bool) []any {
 	})}
 	if catalog {
 		tools = append(tools,
-			tool("dayguild_tools", "Find Dayguild read tools by keyword. An exact tool name returns its input schema. Omit query for names only.", map[string]any{"query": query}),
-			tool("dayguild_call", "Run a Dayguild read tool by name. Use small limits. For large results follow the returned path or nextOffset.", map[string]any{
+			tool("dayguild_tools", "Find available Dayguild tools by keyword. An exact tool name returns access and input schema. Omit query for names only.", map[string]any{"query": query}),
+			tool("dayguild_call", "Run an available Dayguild tool by name. Check access with dayguild_tools. Only reads support path and nextOffset. Use current versions for changes and verify with a read.", map[string]any{
 				"name":      map[string]any{"type": "string", "maxLength": 128},
 				"arguments": map[string]any{"type": "object", "additionalProperties": true},
 				"path":      map[string]any{"type": "string", "maxLength": 512, "description": "JSON pointer in the result"},

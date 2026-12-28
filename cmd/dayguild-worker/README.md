@@ -4,7 +4,9 @@ Each worker polls one trusted Dayguild HTTPS origin for **one person's** work. T
 
 ## Agent tools
 
-Dawn chat, specialist assignments, coordination and independent QA can use MCP. Project information is retrieved on demand through `project_status`. Use `dayguild_tools` to discover more Dayguild reads and `dayguild_call` to run a read. No project inventory is preloaded. A temporary grant authorizes only the live turn.
+Dawn chat, specialist assignments, coordination and independent QA can use MCP. Project information is retrieved on demand through `project_status`. Use `dayguild_tools` to discover permitted operations and `dayguild_call` to run them. Look up an exact name to see its access and arguments. Read current versions before edits and verify the saved result. No project inventory is preloaded. A temporary grant authorizes only the live turn.
+
+Dawn can save your agent instructions from chat, individually or in a version-checked batch of up to 32. Your model and reasoning preferences stay unchanged. Background agents can update permitted work in their assigned project. Independent QA remains read-only. Personal profiles, credentials and human approvals are outside the assignment catalog.
 
 Install the current bundle and run `dayguild resume` when idle. Personal Connect uses the matching local Codex profile by default for the member's own work, including automatic assignments. Enabled MCP servers, plugins, apps and skills can access the services authorized on that account. The installed Codex account and workspace must both match the pairing. Local sessions can appear in the Codex history. Only threads registered for this pairing can be opened through Dayguild. Signing out of Connect leaves the desktop login alone. Hosted API jobs and delegated credentials never receive a desktop profile.
 

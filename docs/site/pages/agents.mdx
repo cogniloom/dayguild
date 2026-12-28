@@ -10,6 +10,8 @@ Try “What is blocking our sample release?” and then “Which checks are stil
 
 Use **Agent profiles** to choose Dawn or a specialist. Describe the result you expect, how the agent should use the supplied information and when to ask for help. Save the profile. A one-time model choice takes precedence over the agent profile, which takes precedence over Codex defaults.
 
+You can also ask Dawn in chat to save instructions for one or more agents and verify the changes. Dawn updates your profiles in this Guild and keeps each model and reasoning choice. If a profile changes while Dawn is preparing a batch, the entire batch waits for a fresh read.
+
 :::note
 As release reviewer, check the rollout plan and the recorded decisions for rollback criteria. List the gaps and complete the rest of the review. Leave unknown traffic figures blank.
 :::
@@ -39,7 +41,7 @@ Turning virtual hiring off invalidates pending proposals.
 
 ## Know what a board assignment can do {#know-what-a-board-assignment-can-do}
 
-Agents can look up project information as needed and use your [connected tools](/docs/connect/#check-agent-tools), even when local execution is off. Personal Connect uses the local Codex profile when the account and workspace match. Hosted API jobs and Docker workers do not inherit this profile. Review service permissions before enabling background work.
+Agents can update permitted work in their assigned project, such as saving a document or adding a comment. Independent QA has read-only Dayguild access. Agents can look up project information as needed and use your [connected tools](/docs/connect/#check-agent-tools), even when local execution is off. Personal Connect uses the local Codex profile when the account and workspace match. Hosted API jobs and Docker workers do not inherit this profile. Review service permissions before enabling background work.
 
 [Local execution](/docs/project-files/) starts off. To share only selected files for review, use a [snapshot grant](/docs/project-files/#choose-a-safe-test). With execution enabled, assignments can edit files in the project folder, run commands and search the web. Dawn can check stalled tasks. Independent QA can run tests with read-only access to the project. These checks use your account allowance. Required human reviews still apply.
 

@@ -50,6 +50,12 @@ func (s *Service) Bootstrap(p Principal) (map[string]any, error) {
 		for _, u := range users {
 			u.PasswordHash = ""
 		}
+		// Read the same projected data as before, but describe the effective
+		// worker permissions so workspace_get does not report a writable run
+		// as a viewer-only connection.
+		if p.GuildMCPWritable() {
+			p = p.guildMCPWriter()
+		}
 		out = map[string]any{"user": p, "bases": bases, "views": views, "resources": all[Resource](t, "resource"), "users": users, "revision": t.store.revision, "version": Version, "deployment": "isolated tenant store / SQLite WAL", "tenantId": s.TenantID, "workspaceName": s.WorkspaceName, "workspacesEnabled": s.WorkspacesEnabled, "access": s.AccessSummaryOutside(t, p), "today": time.Now().UTC().Format("2006-01-02")}
 		if t.store.guild != nil {
 			if d, e := get[GuildDraft](t.unrestricted(), guildDraft, "first"); e == nil {

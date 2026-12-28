@@ -187,17 +187,12 @@ func (j *GuildJob) finish(t *Tx, state, msg string) error {
 	return nil
 }
 func (a *GuildPrivate) resolve(agent, model, effort string) (string, string, string, error) {
-	instructions := ""
-	for _, v := range a.Profiles {
-		if v.ResourceID == agent {
-			instructions = v.Instructions
-			if model == "" {
-				model = v.Model
-			}
-			if effort == "" {
-				effort = v.Effort
-			}
-		}
+	profile, _ := a.profile(agent)
+	if model == "" {
+		model = profile.Model
+	}
+	if effort == "" {
+		effort = profile.Effort
 	}
 	if model == "" {
 		model = a.Config.Model
@@ -211,12 +206,12 @@ func (a *GuildPrivate) resolve(agent, model, effort string) (string, string, str
 				effort = m.DefaultEffort
 			}
 			if hasString(m.Efforts, effort) {
-				return m.ID, effort, instructions, nil
+				return m.ID, effort, profile.Instructions, nil
 			}
 		}
 	}
 	if model == "" && effort == "" {
-		return "", "", instructions, nil
+		return "", "", profile.Instructions, nil
 	}
 	return "", "", "", Bad("Refresh your account and select an available model and reasoning level.")
 }
@@ -406,22 +401,10 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				}
 			}
 		case "profile":
-			res, e := get[Resource](t, "resource", b.ResourceID)
-			if e != nil || res.Kind != "agent" || len(b.Instructions) > 12000 || !t.canEntity(p, "resource", mustJSON(res), false) {
-				return Bad("Choose an available virtual agent.")
+			if _, e := t.profileResource(p, b.ResourceID); e != nil {
+				return e
 			}
-			prof := GuildProfile{b.ResourceID, b.Instructions, b.Model, b.Effort}
-			found := false
-			for i, v := range a.Profiles {
-				if v.ResourceID == b.ResourceID {
-					a.Profiles[i] = prof
-					found = true
-				}
-			}
-			if !found {
-				a.Profiles = append(a.Profiles, prof)
-			}
-			if _, _, _, e := a.resolve(b.ResourceID, "", ""); e != nil {
+			if e := a.saveProfile(GuildProfile{b.ResourceID, b.Instructions, b.Model, b.Effort}); e != nil {
 				return e
 			}
 			if b.ResourceID == "dawn" {
