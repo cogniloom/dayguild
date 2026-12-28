@@ -4,49 +4,112 @@ import (
 	"github.com/cogniloom/dayguild/internal/codex"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
+
+// A guard stays in the request only. The shared comment contains no private
+// assignment identifiers or run output.
+type attentionComment struct {
+	ID            string `json:"id"`
+	Version       int64  `json:"version"`
+	RecordVersion int64  `json:"recordVersion"`
+}
+
+// Check the staged comment in the same transaction. Reject a stale selection
+// or an update that cannot reach the prompt before publishing anything.
+func (t *Tx) checkAttentionComment(p Principal, r *Record, c *Comment, guard *attentionComment) error {
+	if t.store.guild == nil || p.TokenID != "" || p.TokenScope != "" || p.guildMCP != nil || t.job != nil || t.dryRun {
+		return Forbidden()
+	}
+	if utf8.RuneCountInString(c.Body) > 480 {
+		return Bad("Use at most 480 characters for an agent update.")
+	}
+	j, err := t.attentionTarget(p, guard.ID, guard.Version, guard.RecordVersion)
+	if err != nil {
+		return err
+	}
+	if j.RecordID != r.ID || !t.canResumeOnComment(j, p.ID) {
+		return Conflict()
+	}
+	evidence := t.taskEvidence(p, r)
+	if evidence == nil || len(evidence.Comments) == 0 || evidence.Comments[0] != strings.TrimSpace(c.Body) ||
+		HashToken(string(mustJSON(evidence))) == j.EvidenceDigest {
+		return Bad("Add a new update that the agent can use.")
+	}
+	return nil
+}
+
+// Old runs have no evidence snapshot. Only a fresh comment by the original
+// member on this very task can reopen a legacy work result.
+func (j *GuildJob) awaitsEvidence(comment bool) bool {
+	return j.AwaitEvidence || comment && j.EvidenceDigest == "" && j.Turns == 1 &&
+		(j.DecisionFrom != "" || j.HandoffFrom != "") && !asksForDecision(j.Text)
+}
+
+func (t *Tx) canResumeOnComment(j *GuildJob, owner string) bool {
+	if j == nil || !j.awaitsEvidence(true) {
+		return false
+	}
+	r, p := t.evidenceTarget(j, owner)
+	return r != nil && t.allowed(p, "comments.read", r.BaseID, r.ID) && t.allowed(p, "comments.write", r.BaseID, r.ID)
+}
+
+func (t *Tx) evidenceTarget(j *GuildJob, owner string) (*Record, Principal) {
+	if j == nil || j.Recovery != "" && j.Recovery != codex.ReceiptOther || j.Owner != owner || j.Kind != "task" || j.State != "blocked" ||
+		j.Turns == 0 || j.PriorTurns+j.Turns >= 8 || j.WaitingForBackground || j.Question != nil ||
+		j.Decision != nil || j.Hire != nil || j.Pending != nil || j.InternalRequest != "" ||
+		j.TokenID != "" || j.TokenScope != "" || len(j.LiveReplies) != 0 {
+		return nil, Principal{}
+	}
+	if j.DecisionFrom != "" {
+		prior := t.priorDecision(j)
+		if prior == nil || prior.Decision.Unconfirmed || prior.Decision.RecordVersion != j.SourceVersion {
+			return nil, Principal{}
+		}
+	}
+	p, err := j.actor(t)
+	if err != nil {
+		return nil, Principal{}
+	}
+	a := t.personal(owner)
+	if !a.Config.Paired || !a.Config.Connected || !a.Config.Background || j.MemoryGeneration != a.MemoryGeneration {
+		return nil, Principal{}
+	}
+	r, err := get[Record](t, "record", j.RecordID)
+	if err != nil || r.Kind != "task" || len(r.Assignees) != 1 || decisionForRecord(j, r) != nil {
+		return nil, Principal{}
+	}
+	return r, p
+}
 
 // Only a member's own edit can start additional work on their account.
 // The source job stays intact. A follow-up gets a new lease and no inherited
 // thread, reply, approval or model-supplied recipient mapping.
 func (t *Tx) evidenceFollowup(j *GuildJob, owner string) (*GuildJob, error) {
-	if j == nil || j.Recovery != "" && j.Recovery != codex.ReceiptOther || j.Owner != owner || j.Kind != "task" || j.State != "blocked" ||
-		j.Turns == 0 || j.PriorTurns+j.Turns >= 8 || j.WaitingForBackground || j.Question != nil ||
-		j.Decision != nil || j.Hire != nil || j.Pending != nil || j.InternalRequest != "" ||
-		j.TokenID != "" || j.TokenScope != "" || len(j.LiveReplies) != 0 {
-		return nil, nil
-	}
-	if j.DecisionFrom != "" {
-		prior := t.priorDecision(j)
-		if prior == nil || prior.Decision.Unconfirmed || prior.Decision.RecordVersion != j.SourceVersion {
-			return nil, nil
-		}
-	}
-	p, err := j.actor(t)
-	if err != nil {
-		return nil, nil
-	}
-	a := t.personal(owner)
-	if !a.Config.Paired || !a.Config.Connected || !a.Config.Background || j.MemoryGeneration != a.MemoryGeneration {
-		return nil, nil
-	}
-	r, err := get[Record](t, "record", j.RecordID)
-	if err != nil || r.Kind != "task" || len(r.Assignees) != 1 || decisionForRecord(j, r) != nil {
+	r, p := t.evidenceTarget(j, owner)
+	if r == nil {
 		return nil, nil
 	}
 	evidence := t.taskEvidence(p, r)
 	if evidence == nil || HashToken(string(mustJSON(evidence))) == j.EvidenceDigest {
 		return nil, nil
 	}
+	return t.queueEvidenceFollowup(j, r, false)
+}
+func (t *Tx) queueEvidenceFollowup(j *GuildJob, r *Record, workspaceChanged bool) (*GuildJob, error) {
 	// Count the previous turns toward the same eight-turn assignment budget.
-	next := assignmentJob(owner, r, j.AgentID)
+	next := assignmentJob(j.Owner, r, j.AgentID)
+	next.WorkspaceChanged = workspaceChanged
 	next.PriorTurns = j.PriorTurns + j.Turns
 	next.EvidenceFrom = j.ID
 	next.continueRole(j)
+	if workspaceChanged {
+		next.Workspace = nil
+	}
 	next.DecisionFrom = j.DecisionFrom
 	next.Trail, next.HandoffFrom = j.Trail, j.HandoffFrom
 	next.Model, next.Effort = j.Model, j.Effort
-	next.MemoryGeneration = a.MemoryGeneration
+	next.MemoryGeneration = j.MemoryGeneration
 	return next, t.put(guildRun, next)
 }
 
@@ -107,10 +170,7 @@ func (t *Tx) wakeEvidenceWaits(records []string, events []Audit) error {
 		if j.Owner != t.actor.ID || j.State != "blocked" {
 			continue
 		}
-		// Old runs have no evidence snapshot. Only a fresh comment by the
-		// original member on this very task can reopen a legacy work result.
-		if !j.AwaitEvidence && !(comments[j.RecordID] && j.EvidenceDigest == "" && j.Turns == 1 &&
-			(j.DecisionFrom != "" || j.HandoffFrom != "") && !asksForDecision(j.Text)) {
+		if !j.awaitsEvidence(comments[j.RecordID]) {
 			continue
 		}
 		if !comments[j.RecordID] && !successors[j.RecordID] {

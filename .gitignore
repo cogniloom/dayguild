@@ -50,3 +50,6 @@ test-results/
 /marketing/privacy/
 /marketing/terms/
 /marketing/imprint/
+
+.wrangler/
+.dev.vars*

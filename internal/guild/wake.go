@@ -76,7 +76,7 @@ func workerMCPOptions(r *http.Request) core.GuildClaimOptions {
 	return core.GuildClaimOptions{ChatMCP: supported("X-Dayguild-Chat-MCP"), AgentMCP: supported("X-Dayguild-Agent-MCP")}
 }
 
-func (s *Server) waitForWork(w http.ResponseWriter, r *http.Request, guild, id, token, mode string) {
+func claimOptions(r *http.Request, mode string) core.GuildClaimOptions {
 	options := workerMCPOptions(r)
 	if mode == "byos" {
 		options.Installation = claimInstallation(r.Header)
@@ -91,6 +91,13 @@ func (s *Server) waitForWork(w http.ResponseWriter, r *http.Request, guild, id, 
 			}
 		}
 	}
+	options.Workspaces = options.Parallelism > 0 && len(r.Header.Values("X-Dayguild-Workspaces")) == 1 && r.Header.Get("X-Dayguild-Workspaces") == "1"
+	options.Isolation = options.Workspaces && len(r.Header.Values("X-Dayguild-Isolation")) == 1 && r.Header.Get("X-Dayguild-Isolation") == "1"
+	return options
+}
+
+func (s *Server) waitForWork(w http.ResponseWriter, r *http.Request, guild, id, token, mode string) {
+	options := claimOptions(r, mode)
 	wait := r.Header.Get("Prefer") == "wait=25"
 	i, release, err := s.acquire(guild)
 	if err != nil {

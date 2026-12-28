@@ -119,6 +119,11 @@ func (s *Service) sharedCommand(p Principal, op string, data json.RawMessage, ca
 	if e != nil {
 		return nil, e
 	}
+	// Hosted project files belong in the owner's external storage. Keep old
+	// revisions readable and leave the standalone file workflow unchanged.
+	if s.Store.guild != nil && kind == "asset" && (len(a.Content) > 100000 || strings.HasPrefix(strings.ToLower(strings.TrimSpace(a.Content)), "data:")) {
+		return nil, Bad("Hosted assets are text only (100 KB). Use project storage for files.")
+	}
 	e = s.writeRequest(p, call, &out, func(t *Tx) error {
 		if _, e := get[Base](t, "base", a.BaseID); e != nil {
 			return e

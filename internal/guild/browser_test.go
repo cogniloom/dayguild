@@ -27,6 +27,8 @@ func TestBrowserConnect(t *testing.T) {
 
 func TestBrowserHosts(t *testing.T) { runBrowserFixture(t, "hosts") }
 
+func TestBrowserSources(t *testing.T) { runBrowserFixture(t, "sources") }
+
 func TestBrowserSite(t *testing.T) { runBrowserFixture(t, "site") }
 
 func TestBrowserDecisions(t *testing.T) { runBrowserFixture(t, "decisions") }
@@ -36,6 +38,10 @@ func TestBrowserDecisionInbox(t *testing.T) { runBrowserFixture(t, "decision-inb
 func TestBrowserSpecialistHiring(t *testing.T) { runBrowserFixture(t, "specialist-hiring") }
 
 func TestBrowserAutomaticRecovery(t *testing.T) { runBrowserFixture(t, "recovery") }
+
+func TestBrowserAttentionVolume(t *testing.T) { runBrowserFixture(t, "attention-volume") }
+
+func TestBrowserAttention(t *testing.T) { runBrowserFixture(t, "attention") }
 
 func TestBrowserWorkActivity(t *testing.T) { runBrowserFixture(t, "work-activity") }
 
@@ -241,6 +247,93 @@ const mobile=viewport==='mobile'
    await post('worker/event',{id:login.id,lease:login.lease,type:'status',connected:true},token)
    const finish=({id,lease},outcome,text)=>post('worker/event',{id,lease,type:'result',outcome,text},token)
    return {token,state,claim,finish}
+ }
+ const sources=async()=>{
+   const {token}=await connectStudio()
+   const {atlas,harbor}=await page.evaluate(async()=>{
+     const {command}=await import('/assets/api.js')
+     const boot=await fetch('/api/v1/bootstrap').then(r=>r.json())
+     const {fieldAccess,canPause,...atlas}=boot.bases.find(b=>b.name==='Atlas')
+     const harbor=await command('bases.save',{...atlas,id:'',version:0,name:'Harbor',prefix:'HBR'})
+     return {atlas:atlas.id,harbor:harbor.id}
+   })
+   const installationId='39da7cf0ed6849a7a4fdc29a45a028a7'
+   const data={installationId,sources:[{id:'b'.repeat(64),label:'studio/atlas'},{id:'c'.repeat(64),label:'studio/harbor'},{id:'d'.repeat(64),label:'spare'}]}
+   const report=async(bound=[],isolation=true)=>{
+     const response=await api.post('/guild/worker/workspaces',{data:{...data,bound},headers:{
+       Authorization:'Bearer '+token,'X-Dayguild-Installation':installationId,'X-Dayguild-Platform':'linux-amd64',
+       'X-Dayguild-Parallelism':'2','X-Dayguild-Workspaces':'1','X-Dayguild-Isolation':isolation?'1':'0'
+     }})
+     assert.equal(response.status(),200)
+     return (await response.json()).links
+   }
+   await page.reload()
+   await page.goto(base+'/#sources/'+harbor)
+   const panel=page.locator('.project-sources')
+   await panel.locator('details[open]').waitFor()
+   assert.match(await panel.innerText(),/dayguild execution sources OWNER\/REPO/)
+   assert.match(await panel.innerText(),/dayguild execution isolation on/)
+   await snapshot('project-folders-setup')
+   await panel.locator('summary').click()
+   await report()
+   await panel.getByRole('button',{name:'Refresh'}).click()
+   const bulk=panel.getByRole('button',{name:'Link 2 matches'})
+   await bulk.waitFor()
+   assert.equal(await panel.locator('article').first().getAttribute('data-source-project'),harbor)
+   assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+   await snapshot('project-folders')
+   const modal=page.locator('dialog[open]')
+   const select=panel.getByLabel('Folder for Atlas')
+   await select.selectOption({index:3})
+   assert.equal(await bulk.count(),0)
+   await panel.getByRole('button',{name:'Link folder to Atlas'}).click()
+   assert.match(await modal.innerText(),/spare/)
+   await modal.getByText('Cancel').click()
+   assert.equal((await report()).length,0)
+   await select.selectOption({index:1})
+   await bulk.click()
+   assert.match(await modal.innerText(),/Codex may edit files/)
+   assert.match(await modal.innerText(),/Private copy per issue/)
+   await modal.evaluate(el=>Promise.all(el.getAnimations().map(anim=>anim.finished)))
+   await snapshot('project-folder-review')
+   await modal.getByRole('button',{name:'Link 2 folders'}).click()
+   await panel.getByText(/2 links saved/).waitFor()
+   assert.equal(await panel.getByText('Waiting for Connect').count(),2)
+   const links=await report()
+   assert.equal(links.length,2)
+   assert.ok(links.some(l=>l.projectId===atlas&&l.sourceId===data.sources[0].id))
+   assert.ok(links.some(l=>l.projectId===harbor&&l.sourceId===data.sources[1].id))
+   assert.ok(links.every(l=>l.isolated))
+   const confirmed=links.map(({projectId,sourceId})=>({projectId,sourceId,kind:'managed'}))
+   await report(confirmed)
+   await panel.getByRole('button',{name:'Refresh'}).click()
+   await panel.getByText(/2 of 2 ready/).waitFor()
+   await snapshot('project-folders-ready')
+   await report([],false)
+   await panel.getByRole('button',{name:'Refresh'}).click()
+   await panel.getByText(/0 of 2 ready/).waitFor()
+   assert.equal(await panel.getByText('Mode changed').count(),2)
+   await report(confirmed)
+   await panel.getByRole('button',{name:'Refresh'}).click()
+   await panel.getByText(/2 of 2 ready/).waitFor()
+   await panel.getByRole('button',{name:'Unlink folder from Atlas'}).click()
+   await modal.getByRole('button',{name:'Unlink folder'}).click()
+   await panel.getByText('Folder unlinked.').waitFor()
+   assert.equal((await report()).length,1)
+   // A concurrent project pause must also dismiss any open permission dialog.
+   await panel.getByRole('button',{name:'Unlink folder from Harbor'}).click()
+   await modal.waitFor()
+   await page.evaluate(async id=>{
+     const {command}=await import('/assets/api.js')
+     const {projectPauseUpdate}=await import('/assets/types.js')
+     const boot=await fetch('/api/v1/bootstrap').then(r=>r.json())
+     await command('bases.save',projectPauseUpdate(boot.bases.find(b=>b.id===id),true))
+   },harbor)
+   await modal.waitFor({state:'hidden'})
+   await panel.getByText(/0 of 1 ready/).waitFor()
+   assert.equal(await panel.locator('article').count(),1)
+   assert.doesNotMatch(await panel.locator('h3').allTextContents().then(x=>x.join(' ')),/Harbor/)
+   assert.deepEqual(errors,[])
  }
  const connectedHosts=async()=>{
    const {token}=await connectStudio()
@@ -505,6 +598,175 @@ const mobile=viewport==='mobile'
    await panel.waitFor({state:'detached'})
    assert.equal((await latest()).recovery,'stopped')
    assert.equal((await api.post('/guild/worker/claim',{data:{mode:'byos'},headers})).status(),204)
+   assert.deepEqual(errors,[])
+ }
+ // A full inbox without spending a worker turn for every fixture.
+ const attentionVolume=async()=>{
+   const {state}=await connectStudio()
+   const me=await state()
+   const attention=[]
+   const add=(project,prefix,title,text,extra={})=>{
+     const id=String(attention.length+1),key=prefix+'-'+id.padStart(3,'0')
+     attention.push({id,key,projectName:project,projectId:prefix,recordId:'issue-'+id,version:1,recordVersion:2,
+       title,kind:'task',agentName:'Leo',state:'blocked',awaitEvidence:true,text,...extra})
+   }
+   for(const [title,step] of [
+     ['Check the new checkout on mobile','Provide the preview link for the release candidate.'],
+     ['Verify the welcome page translations','Share the test link for the translated build.'],
+     ['Confirm the new navigation works','The preview URL is missing.'],
+     ['Check keyboard navigation','Share the preview link for keyboard testing.'],
+     ['Run the visual regression suite','Send the staging URL for the visual checks.'],
+     ['Verify the password reset flow','Provide the preview URL for the reset page.']
+   ])add('Atlas','ATL',title,step+' The test plan is ready. '+('Additional details. '.repeat(60)))
+   for(let i=0;i<6;i++)add('Atlas','ATL','Verify build '+(i+1),'Obtain the integrated checkout or CI receipt for this build.')
+   for(const [project,prefix] of [['Harbor','HBR'],['Northwind','NTH'],['Meridian','MER'],['Beacon','BCN']]){
+     for(let i=0;i<4;i++)add(project,prefix,'Audit screen '+(i+1),'Send the test results for this screen.')
+     for(let i=0;i<3;i++)add(project,prefix,'Validate package '+(i+1),'The source repository is missing.',{needsSource:true})
+     add(project,prefix,'Check publication','Verify whether it was published.',{state:'uncertain',awaitEvidence:false})
+   }
+   for(let i=0;i<6;i++)add('Harbor','HBR','Release notes '+(i+1),'Ready for review.',{state:'review',awaitEvidence:false})
+   assert.equal(attention.length,50)
+   let writes=0
+   await page.route('**/guild/me',route=>route.fulfill({json:{...me,attention}}))
+   page.on('request',req=>{if(req.method()==='POST'&&req.url()===base+'/guild/job')writes++})
+   await page.goto(base+'/#attention')
+   await page.reload()
+   await page.locator('.needs [data-filter=all]').filter({hasText:'All 50'}).waitFor()
+   await page.evaluate(()=>document.documentElement.dataset.theme='dark')
+   const group=page.locator('[data-needs-group]').filter({hasText:'Share a preview link'})
+   if(mobile)await snapshot('attention-queue')
+   await group.click()
+   const main=page.locator('.needs-main')
+   await main.getByRole('heading',{name:'Share a preview link'}).waitFor()
+   assert.equal(await main.locator('article').count(),3)
+   assert.doesNotMatch(await main.innerText(),/Additional details/)
+   await snapshot('attention-volume')
+   await main.locator('[data-mix]').click()
+   assert.match(await main.locator('[data-prepare]').innerText(),/12 tasks/)
+   await main.locator('[data-more]').click()
+   assert.equal(await main.locator('article').count(),12)
+   await main.locator('[data-mix]').click()
+   await main.locator('[data-select-all]').click()
+   assert.equal(await main.locator('input:checked').count(),6)
+   const draft=main.locator('textarea')
+   await main.locator('[data-write]').click()
+   assert.equal(await draft.inputValue(),'')
+   await draft.fill('Private in-progress edit')
+   if(mobile)await main.locator('[data-list]').click()
+   const search=page.getByRole('searchbox',{name:'Search assignments'})
+   await search.fill('ATL-001')
+   if(mobile)await group.click()
+   assert.doesNotMatch(await draft.inputValue(),/Private in-progress/)
+   assert.equal(await main.locator('input:checked').count(),0)
+   if(mobile)await main.locator('[data-list]').click()
+   await search.fill('')
+   if(mobile)await group.click()
+   assert.equal(await draft.inputValue(),'Private in-progress edit')
+   await draft.focus()
+   const refresh=async()=>page.evaluate(()=>window.dispatchEvent(new Event('guild-refresh-activity')))
+   attention[0].brief=attention[1].brief={id:'brief1',state:'done',text:'Check both locations. <b>Private</b>'}
+   await refresh()
+   await main.getByText(/Check both locations/).waitFor()
+   assert.equal(await main.locator('[data-brief] b').count(),0)
+   assert.equal(await draft.inputValue(),'Private in-progress edit')
+   assert.ok(await draft.evaluate(node=>document.activeElement===node))
+   if(mobile)await main.locator('[data-list]').click()
+   await search.fill('ATL-001')
+   if(mobile)await group.click()
+   assert.match(await main.locator('[data-brief]').innerText(),/ATL-001, ATL-002/)
+   if(mobile)await main.locator('[data-list]').click()
+   await search.fill('')
+   if(mobile)await group.click()
+   attention[0].version++
+   delete attention[0].brief
+   delete attention[1].brief
+   await refresh()
+   await main.locator('[data-brief]').waitFor({state:'detached'})
+   assert.equal(await main.locator('input:checked').count(),0)
+   assert.doesNotMatch(await draft.inputValue(),/Private in-progress/)
+   assert.equal(writes,0)
+   assert.deepEqual(errors,[])
+ }
+ const attention=async()=>{
+   const {claim,state,finish}=await connectStudio()
+   const boot=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
+   const baseId=boot.bases.find(b=>b.name==='Atlas').id
+   for(const [title,reason] of [
+       ['Verify the mobile checkout','Share the test link for the preview build. I checked the desktop flow and saved the results.'],
+       ['Check the translated welcome page','The preview URL is missing. All six translations are ready to test.'],
+       ['Run browser tests','The project checkout is missing. I prepared the regression cases.'],
+       ['Review the release notes','I verified the launch notes against the change log. All checks passed.']
+   ]){
+     await page.evaluate(async data=>(await import('/assets/api.js')).command('records.save',data),
+       {baseId,title,kind:'task',status:'review',priority:'normal',assignees:[boot.resources.find(r=>r.name==='Leo').id]})
+     const j=await claim()
+     await finish(j,title.startsWith('Review')?'complete':'block',reason)
+   }
+   const current=await state()
+   assert.equal(current.attention.length,4)
+   await page.goto(base+'/#base/'+baseId)
+   await page.reload()
+   await page.locator('.needs-issue').filter({hasText:'Files needed'}).first().click()
+   await page.locator('.needs-main a[href="#sources/'+baseId+'"]').waitFor()
+   assert.match(await page.locator('.needs-main').innerText(),/Run browser tests/)
+   await page.goto(base+'/#dawn')
+   await page.reload()
+   const banner=page.locator('[data-needs-call]')
+   await banner.getByText('Needs you').waitFor()
+   assert.match(await banner.innerText(),/3 blocked/)
+   await snapshot('attention-dawn')
+   await banner.click()
+   await page.locator('.needs').waitFor()
+   if(mobile)await page.getByText('Share a preview link',{exact:true}).first().click()
+   await page.locator('.needs-main h2').filter({hasText:'Share a preview link'}).waitFor()
+   assert.equal(await page.locator('.needs details[open]').count(),0)
+   assert.equal(await page.locator('.needs :checked').count(),0)
+   const draft=page.locator('.needs textarea')
+   const template=await draft.inputValue()
+   assert.match(template,/preview link/)
+   assert.doesNotMatch(template,/translations|desktop flow/)
+   await snapshot('attention')
+   await page.locator('[data-select-all]').click()
+   const send=page.getByRole('button',{name:'Send & resume 2'})
+   assert.ok(await send.isDisabled())
+   await draft.click()
+   await page.keyboard.insertText('https://preview.example.test')
+   const body=await draft.inputValue()
+   assert.ok(body.includes('https://preview.example.test')&&!body.includes('['))
+   assert.ok(await send.isEnabled())
+   await page.locator('[data-next]').click()
+   assert.doesNotMatch(await draft.inputValue(),/preview.example.test/)
+   if(mobile)await page.getByText('All groups').click()
+   await page.locator('[data-needs-group]').filter({hasText:'Share a preview link'}).click()
+   assert.equal(await draft.inputValue(),body)
+   await page.locator('[data-prepare]').click()
+   assert.match(await page.locator('dialog').innerText(),/Codex allowance/)
+   await page.locator('dialog [data-confirm]').click()
+   await page.locator('[data-brief=queued]').waitFor()
+   const brief=await claim()
+   assert.equal(brief.kind,'chat')
+   assert.equal(brief.agentMcp,undefined)
+   assert.equal(brief.interactive,undefined)
+   assert.equal(JSON.parse(brief.prompt).length,2)
+   assert.ok(!brief.prompt.includes('preview.example.test'))
+   await finish(brief,'complete','Check whether both tasks use the same release. If so, one staging URL covers both checks.')
+   await page.evaluate(()=>window.dispatchEvent(new Event('guild-refresh-activity')))
+   await page.locator('[data-brief=done]').getByText(/same release/).waitFor()
+   assert.equal((await state()).attention.length,4)
+   assert.equal(await draft.inputValue(),body)
+   await snapshot('attention-brief')
+   await send.click()
+   assert.match(await page.locator('dialog').innerText(),/preview.example.test/)
+   await page.locator('dialog [data-confirm]').click()
+   await page.getByText(/2 updates shared/).waitFor()
+   assert.equal((await state()).attention.length,2)
+   await page.locator('.needs-main a[href^="#sources/"]').waitFor()
+   if(mobile)await page.getByText('All groups').click()
+   await page.locator('[data-needs-group]').filter({hasText:'Review the result'}).click()
+   await page.getByRole('button',{name:'Approve & close'}).click()
+   await page.locator('dialog [data-confirm]').click()
+   await page.getByText(/approved\./).waitFor()
+   assert.equal((await state()).attention.length,1)
    assert.deepEqual(errors,[])
  }
  const workActivity=async()=>{
@@ -965,6 +1227,7 @@ const mobile=viewport==='mobile'
    const invite=page.locator('form[data-op=invite]')
    await invite.waitFor()
    assert.equal(page.url(),base+'/#guild')
+   await invite.locator('select[name=projectId]').selectOption('/')
    await invite.locator('input[name=email]').fill('guest@example.test')
    await snapshot('invite')
    const sent=page.waitForResponse(r=>r.url()===base+'/guild/invite' && r.request().method()==='POST')
@@ -1079,10 +1342,13 @@ const mobile=viewport==='mobile'
    if(flow==='project-pause')return await projectPause()
    if(flow==='specialist-hiring')return await specialistHiring()
    if(flow==='recovery')return await automaticRecovery()
+   if(flow==='attention-volume')return await attentionVolume()
+   if(flow==='attention')return await attention()
    if(flow==='work-activity')return await workActivity()
    if(flow==='decision-inbox')return await decisionInbox()
    if(flow==='dawn')return await dawnProject()
    if(flow==='dawn-chat')return await dawnChat()
+   if(flow==='sources')return await sources()
    if(flow==='hosts')return await connectedHosts()
    if(flow==='membership')return await membership()
    await page.goto(base+'/#codex')

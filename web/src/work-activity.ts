@@ -51,7 +51,7 @@ export function nowMarkup(g:Guild,ctx:UIContext){
     });
     const current=g.jobs.find(j=>j.state==='running');
     const summary=!current&&!g.jobs.some(j=>j.state==='queued')&&assignmentSummary(g);
-    let idle=g.assignmentCounts?'No work queued':'No agents working right now';
+    let idle=g.attention?.length?'Waiting for you':g.assignmentCounts?'No work queued':'No agents working right now';
     if(waiting)idle=waiting.pending?'Delivering your reply':'Waiting for your answer';
     else if(!g.assistant.paired)idle='Connect Codex to start work';
     else if(!g.assistant.online)idle='Runner offline';
@@ -60,7 +60,7 @@ export function nowMarkup(g:Guild,ctx:UIContext){
     else if(queued)idle=usageWait(g)||'Waiting for the runner to start';
     else if(g.assistant.background===false)idle='Background work is off in Codex settings';
     const target=waiting?(waiting.followup?'#decisions/':'#dawn/run/')+encodeURIComponent(waiting.id):
-        (!g.assistant.paired||!g.assistant.online||!g.assistant.connected)?'#codex':'';
+        (!g.assistant.paired||!g.assistant.online||!g.assistant.connected)?'#codex':g.attention?.length&&!current&&!queued?'#attention':'';
     return `<div class="work-heading"><h2><i class="work-dot ${n?'on':''}"></i>Your Codex</h2>
             <span class="work-queue">${g.assistant.parallelism&&g.assistant.online?`Limit ${num(g.assistant.parallelism)} · `:''}${num(queued)} queued</span></div>
         <div class="work-numbers"><span><strong data-sessions>${n}</strong> active ${plural(n,'session')}</span>

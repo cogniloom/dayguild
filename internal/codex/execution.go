@@ -12,11 +12,14 @@ import (
 // Execution belongs to a local pairing. Never decode these settings from a
 // claim or from text supplied by a project member.
 type Execution struct {
-	Mode     string            `json:"mode"`
-	Parallel int               `json:"parallel,omitempty"`
-	Autonomy bool              `json:"autonomy,omitempty"`
-	Root     string            `json:"root,omitempty"`
-	Projects map[string]string `json:"projects,omitempty"`
+	Publishers map[string]ResultPublisher `json:"publishers,omitempty"`
+	Isolated   bool                       `json:"isolated,omitempty"`
+	Mode       string                     `json:"mode"`
+	Parallel   int                        `json:"parallel,omitempty"`
+	Autonomy   bool                       `json:"autonomy,omitempty"`
+	Root       string                     `json:"root,omitempty"`
+	Projects   map[string]string          `json:"projects,omitempty"`
+	Sources    map[string]string          `json:"sources,omitempty"`
 }
 
 var errExecution = errors.New("Check the local Connect execution settings and project directories")
@@ -49,24 +52,16 @@ func realWorkspace(path string) bool {
 
 func (w *Worker) ValidateExecution() error {
 	x := w.Execution
-	if x.Mode == "" && x.Root == "" && len(x.Projects) == 0 && !x.Autonomy && x.Parallel == 0 {
+	if x.Mode == "" && len(x.Publishers) == 0 && x.Root == "" && len(x.Projects) == 0 && len(x.Sources) == 0 && !x.Isolated && !x.Autonomy && x.Parallel == 0 {
 		return nil
 	}
-	if w.Mode != "byos" || w.uid != 0 || w.Project != (Project{}) || x.Mode != "auto_review" || x.Parallel < 0 || x.Parallel > MaxParallelism || (x.Root == "" && len(x.Projects) == 0) || len(x.Projects) > 256 {
+	if w.Mode != "byos" || w.uid != 0 || w.Project != (Project{}) || x.Mode != "auto_review" || x.Parallel < 0 || x.Parallel > MaxParallelism || (x.Root == "" && (x.Isolated || len(x.Projects) == 0)) || len(x.Projects) > 256 || len(x.Sources) > 256 {
 		return errExecution
 	}
 	paths := []string{w.State}
 	// A paired service keeps its token and local settings beside state.
 	if pair := filepath.Dir(w.State); filepath.Base(w.State) == "state" && strings.HasPrefix(filepath.Base(pair), "pair-") {
 		paths = append(paths, filepath.Dir(pair))
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		// Do not bind a whole home or one of its ancestors as a project.
-		for _, dir := range x.Projects {
-			if dir == home || strings.HasPrefix(home, dir+string(filepath.Separator)) {
-				return errExecution
-			}
-		}
 	}
 	if x.Root != "" {
 		if !realWorkspace(x.Root) {
@@ -79,23 +74,49 @@ func (w *Worker) ValidateExecution() error {
 		}
 		paths = append(paths, x.Root)
 	}
-	for id, dir := range x.Projects {
-		if !identifier.MatchString(id) || !realWorkspace(dir) {
-			return errExecution
+	home, _ := os.UserHomeDir()
+	add := func(dir string, optional bool) bool {
+		// A missing registered folder may be on an offline volume. Keep its
+		// path reserved, but don't stop unrelated projects or advertise it.
+		if !realWorkspace(dir) {
+			if _, err := os.Lstat(dir); !optional || !os.IsNotExist(err) || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || filepath.Dir(dir) == dir || strings.ContainsAny(dir, "\r\n") {
+				return false
+			}
+		}
+		if dir == home || strings.HasPrefix(home, dir+string(filepath.Separator)) {
+			return false
 		}
 		for _, p := range paths {
 			if overlaps(dir, p) {
-				return errExecution
+				return false
 			}
 		}
 		paths = append(paths, dir)
+		return true
 	}
-	return nil
+	for id, dir := range x.Projects {
+		if !identifier.MatchString(id) || !add(dir, false) {
+			return errExecution
+		}
+	}
+	for label, dir := range x.Sources {
+		if !workspaceLabel.MatchString(label) || !add(dir, true) {
+			return errExecution
+		}
+	}
+	return x.validatePublishers(paths)
 }
 
 // An unmapped project gets a stable, private directory only if the owner opted
 // into a root. No record title, task content or remote path is used as a path.
 func (w *Worker) workspace(j Job) (string, error) {
+	if j.WorkspaceSourceID != "" || j.Isolated {
+		source, err := w.managedWorkspace(j)
+		if err != nil || !j.Isolated {
+			return source, err
+		}
+		return w.issueCheckout(j)
+	}
 	if j.Kind == "chat" && j.PersonalTools && j.AgentMCP && w.Mode == "byos" && w.Execution.Mode == "auto_review" {
 		if err := w.ValidateExecution(); err != nil {
 			return "", err

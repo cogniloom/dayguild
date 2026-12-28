@@ -66,7 +66,7 @@ type server struct {
 	agentMCP, personal bool
 	resumePath         string
 	humanApproval      bool
-	workspace          string
+	workspace, scratch string
 	cmd                *exec.Cmd
 	stop               func()
 	in                 io.WriteCloser
@@ -201,7 +201,7 @@ func (w *Worker) startSession(input bool, workspace string, job Job) (*server, e
 		out.Close()
 		return nil, errServer
 	}
-	s := &server{agentMCP: job.AgentMCP, personal: w.profileHome != "", workspace: workspace, cmd: c, stop: stop, in: in, messages: make(chan message, 16), done: make(chan struct{})}
+	s := &server{agentMCP: job.AgentMCP, personal: w.profileHome != "", workspace: workspace, scratch: tmp, cmd: c, stop: stop, in: in, messages: make(chan message, 16), done: make(chan struct{})}
 	go func() {
 		defer close(s.messages)
 		scanner := bufio.NewScanner(out)

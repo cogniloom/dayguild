@@ -76,7 +76,8 @@ func Secret() string {
 }
 func HashToken(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 func principal(u *User) Principal {
-	return Principal{ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, IdentityRole: u.Role, UserVersion: u.Version}
+	return Principal{ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, IdentityRole: u.Role, UserVersion: u.Version,
+		ReviewerProjectID: u.ReviewerProjectID, SourceAccess: u.SourceAccess}
 }
 func (s *Service) EnsureAdmin(email, name, password string) error {
 	exists := false
@@ -151,7 +152,7 @@ func (s *Service) Bearer(token string) (Principal, error) {
 				break
 			}
 			u, e := get[User](t, "user", tok.UserID)
-			if e != nil || !activeUser(u) {
+			if e != nil || !activeUser(u) || u.Role == "reviewer" {
 				break
 			}
 			out = principal(u)

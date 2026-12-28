@@ -14,12 +14,15 @@ func resolveExecutable(name string) (string, error) { return winutil.ResolveExec
 
 func (w *Worker) startProcess(c *exec.Cmd) (func(), error) {
 	if w.profileHome != "" {
-		c.Env = append(c.Env, "HOME="+w.profileHome, "USERPROFILE="+w.profileHome, "CODEX_HOME="+filepath.Join(w.profileHome, ".codex"))
+		native := c.Env
+		c.Env = append([]string{}, "HOME="+w.profileHome, "USERPROFILE="+w.profileHome, "CODEX_HOME="+filepath.Join(w.profileHome, ".codex"))
 		for _, key := range []string{"SystemRoot", "WINDIR", "APPDATA", "LOCALAPPDATA", "PATH", "TEMP", "TMP"} {
 			if v := os.Getenv(key); v != "" {
 				c.Env = append(c.Env, key+"="+v)
 			}
 		}
+		// Per-turn TEMP and TMP take precedence over the shared desktop profile.
+		c.Env = append(c.Env, native...)
 	} else {
 		c.Env = append(winutil.Environment(w.State), c.Env...)
 	}

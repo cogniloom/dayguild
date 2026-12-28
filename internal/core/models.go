@@ -199,6 +199,8 @@ type Document struct {
 }
 type User struct {
 	Meta
+	ReviewerProjectID   string `json:"reviewerProjectId,omitempty"`
+	SourceAccess        bool   `json:"sourceAccess,omitempty"`
 	Name                string `json:"name"`
 	Email               string `json:"email"`
 	Role                string `json:"role"`
@@ -216,11 +218,14 @@ type Token struct {
 	ExpiresAt string `json:"expiresAt"`
 }
 type Principal struct {
-	guildMCP      *guildMCPLease
-	readContext   context.Context
-	LinkedSession bool   `json:"-"`
-	UserVersion   int64  `json:"-"`
-	TokenID       string `json:"-"`
+	reviewerSubmission bool   // only for checking explicit denies on reviewer intake
+	ReviewerProjectID  string `json:"reviewerProjectId,omitempty"`
+	SourceAccess       bool   `json:"sourceAccess,omitempty"`
+	guildMCP           *guildMCPLease
+	readContext        context.Context
+	LinkedSession      bool   `json:"-"`
+	UserVersion        int64  `json:"-"`
+	TokenID            string `json:"-"`
 	// IdentityRole records the local role before an API-token scope ceiling.
 	IdentityRole string `json:"-"`
 	TenantID     string `json:"tenantId,omitempty"`

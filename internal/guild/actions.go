@@ -97,7 +97,12 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 			note = rec.memory
 		}
 		e = i.svc.SetGuildMemory(p, note)
-	case "create", "memory-skip", "setup", "rename", "switch", "invite", "remove", "read", "preferences":
+	case "invite":
+		if !s.exempt[p.ID] && !s.limit("invites/"+p.ID, 6) {
+			return busy()
+		}
+		e = s.inviteMember(w, r, i, p)
+	case "create", "memory-skip", "setup", "rename", "switch", "remove", "read", "preferences":
 		var x struct {
 			ID, Email, Name, Answer string
 			Step                    int
@@ -121,7 +126,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 				return tx.Exec("INSERT INTO members(guild,account) VALUES(?,?)", gid, p.ID)
 			})
 			if e == nil {
-				e = s.session(w, r, gid, p.ID)
+				e = s.session(w, r, gid, p.ID, false)
 			}
 			if e == nil {
 				e = i.svc.RevokeBrowserSession(p, p.SessionID)
@@ -145,23 +150,15 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 			s.identity.Lock()
 			defer s.identity.Unlock()
 			if x.ID != p.TenantID {
-				if e = s.session(w, r, x.ID, p.ID); e == nil {
+				if e = s.session(w, r, x.ID, p.ID, false); e == nil {
 					e = i.svc.RevokeBrowserSession(p, p.SessionID)
 				}
 			}
-		case "invite":
-			if !s.exempt[p.ID] && !s.limit("invites/"+p.ID, 6) {
-				return busy()
-			}
-			e = s.invite(r.Context(), p, x.Email)
 		case "remove":
 			s.identity.Lock()
 			defer s.identity.Unlock()
 			if e = i.svc.GuildDisable(p, x.ID); e == nil {
-				e = s.exec("DELETE FROM members WHERE guild=? AND account=?", p.TenantID, x.ID)
-				if e == nil {
-					e = s.exec("DELETE FROM hosting WHERE guild=? AND account=?", p.TenantID, x.ID)
-				}
+				e = s.removeMemberships(p.TenantID, []string{x.ID})
 			}
 		default:
 			e = i.svc.GuildPreference(p, op, x.ID, x.EmailEnabled, core.GuildPush{})
@@ -180,7 +177,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 		if e = decodeBody(w, r, &x); e != nil {
 			return e
 		}
-		if (op == "pair" || op == "control" || op == "chat") && !s.exempt[p.ID] && !s.limit("work/"+p.ID, 18) {
+		if (op == "pair" || op == "control" || op == "chat" || op == "job" && x.Action == "prepare") && !s.exempt[p.ID] && !s.limit("work/"+p.ID, 18) {
 			return busy()
 		}
 		if op == "pair" && x.Mode == "byok" && s.c.HostToken == "" {
@@ -199,6 +196,9 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 		}
 		var token string
 		token, e = i.svc.GuildAction(p, op, x)
+		if e == nil && op == "job" && x.Action == "prepare" {
+			result["jobId"] = token
+		}
 		if e == nil && (op == "pair" || op == "control" && x.Action == "unpair") {
 			if op == "pair" && x.Mode == "byok" {
 				e = s.exec("INSERT OR REPLACE INTO hosting (guild,account,token) VALUES(?,?,?)", p.TenantID, p.ID, token)

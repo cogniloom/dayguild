@@ -233,6 +233,8 @@ export function runLabel(job:Run) {
 
 export function queueReason(g:Guild,job:Run) {
     if(job.state!=='queued')return '';
+    const wait=g.attention?.find(j=>j.id===job.id)?.workspaceWait;
+    if(wait)return wait;
     if(g.assistant.recovery==='unavailable')return 'Connect detected a missing or changed executable. Reinstall Connect to resume the queue.';
     if(!g.assistant.online&&g.assistant.mode==='byok')return 'Waiting for the hosted runner to come online.';
     if(!g.assistant.online)return 'Waiting for the runner to come online. Open Dayguild Connect on your paired computer.';
@@ -243,7 +245,7 @@ export function queueReason(g:Guild,job:Run) {
     if(current&&capacity>1) {
         const busy=g.jobs.filter(j=>j.state==='running').length;
         if(busy>=capacity)return 'All '+capacity+' sessions are busy. This run will start when a compatible session is free.';
-        return 'Independent projects can run together. Work in the same project waits for the current run.';
+        return 'Waiting for a compatible session. Concurrent tasks in one project require separate issue folders.';
     }
     if(current?.question&&!current.pending)return 'The runner needs your answer on the current run before it can continue.';
     if(current)return 'The runner handles one request at a time. Another run is still in progress.';
@@ -263,6 +265,7 @@ function idleHint(g:Guild) {
     if(recovery)return recoveryHint(recovery);
     const counts=g.assignmentCounts;
     if(!counts)return '';
+    if(g.attention?.length)return 'Open Needs you to unblock agents or review results.';
     if(counts.blocked)return 'If an agent needs evidence, add the missing details in a task comment.';
     if(counts.uncertain||counts.failed)return 'Check the last result before retrying a task.';
     if(counts.review)return 'Review the results under Agent assignments.';
@@ -283,7 +286,7 @@ export function executionSettings(g:Guild,projects:{name:string,id:string,paused
         <pre>dayguild execution approve-for-me 4
 dayguild execution status
 dayguild execution off</pre>
-        <p>The default is 4 sessions. Choose 1 to 4. Each project starts in a separate folder. To use an existing checkout, run <code>dayguild execution bind PROJECT_ID FOLDER</code> locally. Only bind folders you trust. Use the worker executable in place of <code>dayguild</code> for a manual installation.</p>
+        <p>The default is 4 sessions. Choose 1 to 4. Each project starts in a separate folder. <a href="#sources">Connect project workspaces</a> to use your repositories. To use an existing checkout, run <code>dayguild execution bind PROJECT_ID FOLDER</code> locally. Only bind folders you trust. Use the worker executable in place of <code>dayguild</code> for a manual installation.</p>
         ${projects.length?`<details><summary>Find a project folder</summary>
         <p>Run the command for your project on the paired computer. The folder is created on its first run.</p>
         ${projects.filter(p=>!p.paused&&/^[a-zA-Z0-9_-]{1,128}$/.test(p.id)).map(p=>`<p>${esc(p.name)}</p><pre>dayguild execution status ${esc(p.id)}</pre>`).join('')}</details>`:''}

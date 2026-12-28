@@ -1,0 +1,123 @@
+package core
+
+import "time"
+
+// The inbox is a projection of current private work. Never publish raw
+// GuildJobs (worker credentials, private replies and recovery receipts).
+type guildAttentionDetail struct {
+	Brief         *guildBrief `json:"brief,omitempty"`
+	WorkspaceWait string      `json:"workspaceWait,omitempty"`
+	NeedsSource   bool        `json:"needsSource,omitempty"`
+	Version       int64       `json:"version"`
+	RecordVersion int64       `json:"recordVersion"`
+	Key           string      `json:"key"`
+	Title         string      `json:"title"`
+	AgentName     string      `json:"agentName"`
+	AwaitEvidence bool        `json:"awaitEvidence"`
+}
+
+// In a multi-runner account the last worker to poll may have autonomy off
+// while another connected worker is about to pick up the same assignment.
+func (a *GuildPrivate) hasAutonomousRunner(now int64) bool {
+	if len(a.Runners) == 0 {
+		return a.Config.Online && a.Config.Autonomy && a.Config.Recovery != "unavailable"
+	}
+	for _, r := range a.Runners {
+		if r.Connected && r.Seen > now-45 && r.Autonomy && r.Recovery != "unavailable" {
+			return true
+		}
+	}
+	return false
+}
+
+// Both callers select only the latest visible job per record and assignee
+// across all owners, before any history truncation.
+func (t *Tx) attentionDetail(p Principal, a *GuildPrivate, j *GuildJob, recovery string, now int64) *guildAttentionDetail {
+	var wait string
+	switch j.State {
+	case "queued":
+		for _, h := range a.Workspaces {
+			for _, link := range h.Links {
+				if link.ProjectID != j.projectID(t) {
+					continue
+				}
+				switch {
+				case !a.workspaceConnected(h.Runner) || now-h.Seen > workspaceFresh:
+					wait = "Start Dayguild Connect on the computer linked to this project."
+				case h.Isolation != link.Isolated:
+					wait = "Restore the checkout mode used for this project in Dayguild Connect."
+				case !h.has(link.SourceID):
+					wait = "The linked folder is unavailable. Reconnect it or choose another folder."
+				}
+			}
+		}
+		if wait == "" {
+			return nil
+		}
+	case "review", "blocked", "failed", "uncertain":
+	default:
+		return nil
+	}
+	switch recovery {
+	case "waiting", "checking", "held", "stopped":
+		return nil
+	}
+	if j.Kind != "task" || j.Hire != nil || j.Decision != nil || j.Question != nil || j.Pending != nil ||
+		!p.CanWrite() || !t.canRecord(p, j.RecordID, true) {
+		return nil
+	}
+	if _, err := j.actor(t); err != nil {
+		return nil
+	}
+	r, err := get[Record](t, "record", j.RecordID)
+	if err != nil || decisionForRecord(j, r) != nil || j.unstartedUsageBlock(r) {
+		// Decision prompts (including repeats and follow-ups) belong only
+		// to Decisions. A never-started quota hold resumes by itself.
+		return nil
+	}
+	if j.waitingForConnection() && a.Config.Connected && a.Config.Background && a.Config.Paired && a.Config.Online {
+		return nil
+	}
+	if a.hasAutonomousRunner(now) && (j.State == "review" && j.AutonomyRole != "qa" || j.State == "blocked" && j.coordinatorCandidate(r)) {
+		if task, actor := t.autonomyEligible(j, a); task != nil && (j.State == "review" || t.canCoordinate(actor)) {
+			return nil
+		}
+	}
+	agent, err := get[Resource](t, "resource", j.AgentID)
+	if err != nil || !t.canEntity(p, "resource", mustJSON(agent), false) {
+		return nil
+	}
+	return &guildAttentionDetail{
+		WorkspaceWait: wait, NeedsSource: j.needsSource(), Version: j.Version, RecordVersion: r.Version, Key: r.Key, Title: r.Title, AgentName: agent.Name,
+		AwaitEvidence: p.TokenID == "" && p.TokenScope == "" && t.canResumeOnComment(j, p.ID),
+	}
+}
+
+// A retry can reuse a job ID. Compare both versions and recompute eligibility
+// inside the write lock so a stale tab cannot act on a different result.
+func (t *Tx) attentionTarget(p Principal, id string, version, recordVersion int64) (*GuildJob, error) {
+	j, _, err := t.checkedAttentionTarget(p, attentionComment{id, version, recordVersion}, decisionCandidates(all[GuildJob](t, guildRun)))
+	return j, err
+}
+
+func (t *Tx) checkedAttentionTarget(p Principal, target attentionComment, latest map[decisionAssignment]*GuildJob) (*GuildJob, *guildAttentionDetail, error) {
+	j, err := get[GuildJob](t, guildRun, target.ID)
+	if err != nil || !j.visibleTo(t, p) {
+		return nil, nil, Missing()
+	}
+	if target.Version <= 0 || target.RecordVersion <= 0 || j.Version != target.Version || j.SourceVersion != target.RecordVersion {
+		return nil, nil, Conflict()
+	}
+	current := latest[decisionAssignment{j.RecordID, j.AgentID}]
+	if current == nil || current.ID != j.ID {
+		return nil, nil, Conflict()
+	}
+	a := t.personal(p.ID)
+	now := time.Now().Unix()
+	a.Config.Online = a.Seen > now-45
+	detail := t.attentionDetail(p, a, j, t.recoveryStatus(j, a, now), now)
+	if detail == nil {
+		return nil, nil, Conflict()
+	}
+	return j, detail, nil
+}

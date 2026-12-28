@@ -32,6 +32,7 @@ func (j *GuildJob) runLabel() string {
 // Only carry role-specific context into an answer or new evidence check
 // for the same assignee. A handoff does not carry the private answer.
 func (next *GuildJob) continueRole(j *GuildJob) {
+	next.Workspace = j.Workspace
 	next.RequireReview = j.RequireReview
 	if j.AutonomyRole != "" {
 		next.AutonomyRole, next.AutonomyFrom = j.AutonomyRole, j.AutonomyFrom
@@ -98,6 +99,7 @@ func (t *Tx) autonomyEligible(j *GuildJob, a *GuildPrivate) (*Record, Principal)
 // even if the member later enables automatic closure.
 func (t *Tx) startAutonomy(j *GuildJob, r *Record, role string, requireReview bool) (*GuildJob, error) {
 	next := assignmentJob(j.Owner, r, j.AgentID)
+	next.Workspace = j.Workspace
 	next.AutonomyRole, next.AutonomyFrom = role, j.ID
 	next.PriorTurns = j.PriorTurns + j.Turns
 	next.Trail = j.Trail

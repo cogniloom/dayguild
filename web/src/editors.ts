@@ -169,6 +169,15 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
                 if(panel.innerHTML!==body)panel.innerHTML=body;
                 return;
             }
+            const waiting=current?.attention?.find(j=>j.recordId===r.id);
+            if(waiting&&!waiting.waitingForBackground){
+                panel.hidden=false;
+                const body=`<strong>${waiting.state==='review'?'Ready for approval':waiting.needsSource?'Project files needed':'Agent stopped'} · ${esc(waiting.agentName)}</strong>
+                    <p>${esc(waiting.text.slice(0,240))}${waiting.text.length>240?'…':''}</p>
+                    <a class="btn small" href="#attention/${encodeURIComponent(waiting.id)}" target="_blank" rel="noopener">See next steps ↗</a>`;
+                if(panel.innerHTML!==body)panel.innerHTML=body;
+                return;
+            }
             if(!current||!jobs.length){panel.hidden=true;panel.replaceChildren();return;}
             panel.hidden=false;
             const latest=jobs.find(j=>j.state==='running')||jobs[0];
@@ -185,6 +194,18 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
         window.addEventListener('guild-activity',update);
         window.dispatchEvent(new Event('guild-refresh-activity'));
         d.el.addEventListener('close',()=>window.removeEventListener('guild-activity',update),{once:true});
+        if (base.kind==='project' && !base.archived && !r.archived) {
+            const results=document.createElement('section');
+            results.className='pr-issue-link';
+            results.innerHTML=`<strong>Results</strong><button type="button" class="btn small" data-issue-results>${icon('play')} View media and builds</button>`;
+            panel.after(results);
+            $('button',results).addEventListener('click',async()=>{
+                try {
+                    const {openProjectResults}=await import('./project-results.js');
+                    if (d.el.open) openProjectResults(base,r);
+                } catch (e) { toast(errorMessage(e),'error'); }
+            });
+        }
     }
     const markDirty = () => form.dispatchEvent(new Event('input', { bubbles: true }));
     $('[data-parent-pick]', d.el).addEventListener('click', async () => { const picked = await pickRecords(ctx, r.parentId ? [r.parentId] : [], { single: true, baseId: base.id, exclude: r.id, title: 'Choose a parent item' }); if (picked !== null) {

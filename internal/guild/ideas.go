@@ -64,6 +64,10 @@ func (s *Server) ideas(w http.ResponseWriter, r *http.Request, product string) {
 		return
 	}
 	defer release()
+	if p.Role == "reviewer" {
+		fail(w, core.Forbidden())
+		return
+	}
 	if !s.limit("ideas/"+p.ID, 60) {
 		fail(w, busy())
 		return

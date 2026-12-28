@@ -1,8 +1,9 @@
+import { attentionCall, markAssignments, updateAttention } from './attention.js';
 import { activityPanel, mountWorkActivity, sessionLink } from './work-activity.js';
 import { productOptions, showImport } from './transfer-ui.js';
 import { products } from './product-formats.js';
 import { exportFor } from './transfers.js';
-import { captureConnect, resumeConnect } from './guild-connect.js';
+import { captureConnect, clearConnect, resumeConnect } from './guild-connect.js';
 import { nativeReady, nativeSignOut } from './guild-native.js';
 import { decisionCount, syncDecisionCount, updateDecisionBadges } from './decision-inbox.js';
 import { mountDecisions } from './decisions.js';
@@ -120,7 +121,7 @@ async function refresh(full = false, snapshot?: Boot): Promise<void> {
 }
 function setContext(): void { ctx = { boot: boot!, baseId: base?.id || '', records: queryResult?.records || [], getQuery, refresh, refreshNavigation: async () => { await loadBoot(); drawSidebar(); }, openRecord: async (id?: string) => { await openRecordEditor(ctx, id); } }; }
 function navigate(hash: string): void { location.hash = hash; closeNavigation(); }
-function nav(label: string, target: string, ico: string): string { return `<button type="button" class="nav-item ${routeKey === target || pageName === target ? 'active' : ''}" data-nav="${esc(target)}" ${routeKey === target || pageName === target ? 'aria-current="page"' : ''}>${icon(ico)}<span class="nav-text">${esc(label)}</span>${target==='decisions'?`<span class="decision-count" data-decision-count ${guild&&decisionCount(guild)?'':'hidden'}>${guild?decisionCount(guild):''}</span>`:''}</button>`; }
+function nav(label: string, target: string, ico: string): string { return `<button type="button" class="nav-item ${routeKey === target || pageName === target ? 'active' : ''}" data-nav="${esc(target)}" ${routeKey === target || pageName === target ? 'aria-current="page"' : ''}>${icon(ico)}<span class="nav-text">${esc(label)}</span>${target==='attention'?`<span class="decision-count" data-needs-count ${guild?.attention?.length?'':'hidden'}>${guild?.attention?.length||0}</span>`:target==='decisions'?`<span class="decision-count" data-decision-count ${guild&&decisionCount(guild)?'':'hidden'}>${guild?decisionCount(guild):''}</span>`:''}</button>`; }
 function homeRoute(): string { return guild ? 'dawn' : 'portfolio'; }
 function drawSidebar(): void {
     if (!boot || !root.querySelector('.sidebar'))
@@ -136,7 +137,7 @@ function drawSidebar(): void {
             <div class="nav-children">${links.map(link => nav(...link)).join('')}</div>
         </details>`;
     };
-    const agents: Link[] = guild ? [['Codex', 'codex', 'bolt'], ['Connected hosts', 'hosts', 'monitor'], ['Agent profiles', 'specialists', 'robot']] : [];
+    const agents: Link[] = guild ? [['Codex', 'codex', 'bolt'], ['Project workspaces','sources','folder'], ['Connected hosts', 'hosts', 'monitor'], ['Agent profiles', 'specialists', 'robot']] : [];
     agents.push([guild ? 'Manual agents' : 'Agents', 'agents', 'users'], [guild ? 'Manual runs' : 'Agent runs', 'agent-runs', 'play']);
     const access: Link[] = [];
     if (!guild && boot.access?.identityManagement) access.push(['People & onboarding', 'people', 'users']);
@@ -148,7 +149,7 @@ function drawSidebar(): void {
     sidebar.innerHTML = `<a class="brand" href="#${homeRoute()}" aria-label="Dayguild home"><span class="brand-mark"><img src="/assets/dayguild-mark.svg" alt=""></span><span class="brand-name">Dayguild</span><small>${esc(boot.version.split('.').slice(0, 2).join('.'))}</small></a><button type="button" class="workspace-switch" data-nav="${guild?'guild':boot.workspacesEnabled?'workspaces':'portfolio'}"><span class="workspace-logo">${esc(initials(guild?.name || boot.workspaceName || "Dayguild").slice(0, 1))}</span><span><strong data-guild-name>${esc(guild?.name||boot.workspaceName||'Your workspace')}</strong><small>${guild?'Switch guild':'Workspace'}</small></span>${icon('down')}</button>
     <nav class="sidebar-scroll" aria-label="Workspace navigation">
         <div class="nav-section">
-            ${guild ? nav('Dawn', 'dawn', 'dawn')+`<div class="nav-children">${nav('Chat','dawn/chat','chat')}</div>`+nav('Decisions','decisions','decisions') : ''}
+            ${guild ? nav('Dawn', 'dawn', 'dawn')+`<div class="nav-children">${nav('Chat','dawn/chat','chat')}</div>`+nav('Needs you','attention','flag')+nav('Decisions','decisions','decisions') : ''}
             ${nav('Overview', 'portfolio', 'grid')}
             ${nav('My work', 'my-work', 'checkCircle')}
             ${nav('Inbox', 'inbox', 'archive')}
@@ -187,7 +188,7 @@ function drawSidebar(): void {
     scroll.querySelector('[aria-current="page"]')?.scrollIntoView({block: 'nearest'});
 }
 function drawShell(): void {
-    root.innerHTML = `<div class="app-shell"><aside class="sidebar" id="workspace-navigation"></aside><button class="mobile-backdrop" aria-label="Close navigation" hidden></button><main class="main" id="main" tabindex="-1"><header class="global-header">${iconButton('Open navigation', 'menu', 'menu', 'aria-controls="workspace-navigation" aria-expanded="false"')}<div class="breadcrumbs" aria-label="Location"><span>Workspace</span>${icon('chevron')}<span data-breadcrumb>Overview</span></div><div class="global-tools">${guild?`${sessionLink(guild)}<button class="icon-btn g-alert mobile-decisions" aria-label="Decisions" data-nav="decisions">${icon('decisions')}<span data-decision-mobile hidden></span></button><button class="icon-btn g-alert" data-nav="notifications" aria-label="Notifications">${icon('bell')}<span data-unread hidden></span></button>`:''}<button class="search-trigger" data-action="command-palette" aria-label="Search workspace">${icon('search')}<span>Search workspace</span><kbd>⌘ K</kbd></button><span class="live-indicator" role="status" data-connection><i></i>Connecting</span>${iconButton('Switch colour theme', 'theme', 'moon')}${iconButton('Help and keyboard shortcuts', 'help', 'help')}</div></header><div data-page-head></div><div class="stale-banner" data-refresh-banner hidden>${icon('history')}<p>New workspace changes are available. Refresh when you’re ready.</p>${button('Refresh', 'refresh', 'history', 'small')}</div><div data-view-controls></div><section class="workspace-content" data-content aria-label="Workspace content" aria-live="polite"></section></main></div>`;
+    root.innerHTML = `<div class="app-shell"><aside class="sidebar" id="workspace-navigation"></aside><button class="mobile-backdrop" aria-label="Close navigation" hidden></button><main class="main" id="main" tabindex="-1"><header class="global-header">${iconButton('Open navigation', 'menu', 'menu', 'aria-controls="workspace-navigation" aria-expanded="false"')}<div class="breadcrumbs" aria-label="Location"><span>Workspace</span>${icon('chevron')}<span data-breadcrumb>Overview</span></div><div class="global-tools">${guild?`${sessionLink(guild)}<button type="button" class="icon-btn g-alert" data-nav="attention" data-mobile-needs hidden aria-label="Needs you">${icon('flag')}<span data-needs-count></span></button><button class="icon-btn g-alert mobile-decisions" aria-label="Decisions" data-nav="decisions">${icon('decisions')}<span data-decision-mobile hidden></span></button><button class="icon-btn g-alert" data-nav="notifications" aria-label="Notifications">${icon('bell')}<span data-unread hidden></span></button>`:''}<button class="search-trigger" data-action="command-palette" aria-label="Search workspace">${icon('search')}<span>Search workspace</span><kbd>⌘ K</kbd></button><span class="live-indicator" role="status" data-connection><i></i>Connecting</span>${iconButton('Switch colour theme', 'theme', 'moon')}${iconButton('Help and keyboard shortcuts', 'help', 'help')}</div></header><div data-page-head></div><div class="stale-banner" data-refresh-banner hidden>${icon('history')}<p>New workspace changes are available. Refresh when you’re ready.</p>${button('Refresh', 'refresh', 'history', 'small')}</div><div data-view-controls></div><section class="workspace-content" data-content aria-label="Workspace content" aria-live="polite"></section></main></div>`;
     // Add the mobile class separately to avoid duplicate HTML class attributes.
     root.querySelector('[data-action=menu]')?.classList.add('mobile-menu');
     root.querySelector('[data-session-link]')?.addEventListener('click',event=>{
@@ -204,7 +205,7 @@ function drawShell(): void {
     $('.mobile-backdrop', root).addEventListener('click', closeNavigation);
     drawSidebar();
     syncNavigation();
-    if(guild)updateDecisionBadges(guild);
+    if(guild){updateDecisionBadges(guild);updateAttention(guild);}
 }
 function syncNavigation(): void { const sidebar = root.querySelector<HTMLElement>('.sidebar'); if (sidebar)
     sidebar.inert = matchMedia('(max-width:700px)').matches && !root.querySelector('.app-shell')?.classList.contains('menu-open'); }
@@ -271,9 +272,11 @@ function drawHead(): void {
     $('[data-breadcrumb]', root).textContent = base?.kind || page?.name || 'Overview';
     document.title = title + ' · Dayguild';
     const pause = base && canPauseProject(ctx, base) ? button('Pause project', 'pause-project', 'pause', '', 'title="Hide items and decisions and pause agent work for everyone"') : '';
+    const results = guild && base?.kind==='project' && !base.archived ?
+        button('Results','project-results','play')+(guild.owner?button('Invite reviewer','invite-reviewer','users'):'') : '';
     const actions = pageName==='dawn' ? `<a class="btn dawn-switch" href="#dawn/chat">${icon('chat')} Chat</a>` :
         pageName==='dawn/chat' ? `<a class="btn dawn-switch" href="#dawn">${icon('chart')} Status</a>` :
-        page || base?.paused ? '' : `${pause}${base && can(ctx, 'bases.write', base.id) ? button('Configure', 'configure-base', 'settings') : ''}${can(ctx, 'schedule.manage') ? button('Plan schedule', 'schedule', 'gantt') : ''}${(base ? can(ctx, 'records.write', base.id) : isWriter(ctx)) ? button('New item', 'new-item', 'plus', 'primary') : ''}`;
+        page || base?.paused ? '' : `${results}${pause}${base && can(ctx, 'bases.write', base.id) ? button('Configure', 'configure-base', 'settings') : ''}${can(ctx, 'schedule.manage') ? button('Plan schedule', 'schedule', 'gantt') : ''}${(base ? can(ctx, 'records.write', base.id) : isWriter(ctx)) ? button('New item', 'new-item', 'plus', 'primary') : ''}`;
     $('[data-page-head]', root).innerHTML = `<section class="page-heading"><span class="heading-icon">${icon(ico)}</span><div class="heading-copy"><h1>${esc(title)}${base ? `<span class="base-kind">${esc(base.kind)}</span>` : ''}</h1><p class="description">${esc(description)}</p></div><div class="heading-actions">${actions}</div></section>`;
 }
 function drawControls(): void {
@@ -342,11 +345,12 @@ async function renderData(): Promise<void> {
         ctx.records = q.records || [];
         drawSummary();
         content.innerHTML = (pageName === 'my-work' && !myResources().length ? `<div class="hint-box">${icon('users')}<span>No resource is linked to your user account. An administrator can link your resource under Resources. Nothing is being hidden by a default assignment.</span></div>` : '') + `<div class="view-surface ${view.density === 'compact' ? 'compact' : ''}">${renderView(ctx, q, view, { month, selected: new Set(selected.keys()), collapsed })}</div>${q.total > q.limit && !['table', 'list'].includes(view.type) ? `<p class="view-note">${q.total} records match. Headline totals cover all matches; detailed panels show the first ${q.limit}. Narrow the filters to inspect a smaller set.</p>` : ''}${['table', 'list'].includes(view.type) ? `<footer class="page-footer"><span>${q.total ? `${q.offset + 1}–${Math.min(q.offset + q.records.length, q.total)} of ${num(q.total)}` : '0'} items</span><div class="button-group"><label class="sr-only" for="page-size">Items per page</label><select id="page-size" data-page-size>${[50, 100, 200].map(n => option(String(n), n + ' / page', String(pageSize))).join('')}</select>${button('Previous', 'page-prev', 'back', 'small', offset === 0 ? 'disabled' : '')}${button('Next', 'page-next', 'arrow', 'small', offset + q.records.length >= q.total ? 'disabled' : '')}</div></footer>` : ''}${renderQueryProfile(q.diagnostics,q.total)}`;
-        if (guild) mountDecisions(content,ctx,ctx.records);
+        if (guild) { mountDecisions(content,ctx,ctx.records); markAssignments(content,guild); }
         if (guild && pageName==='portfolio' && view.type==='dashboard') {
             content.insertAdjacentHTML('afterbegin',activityPanel);
             mountWorkActivity(content,guild,ctx,signal);
         }
+        if(guild&&(base||pageName==='portfolio'))content.insertAdjacentHTML('afterbegin',attentionCall(guild,base?.id));
         refreshNeeded = latestRevision > q.revision;
         showRefreshBanner();
     }
@@ -584,6 +588,17 @@ async function action(name: string): Promise<void> {
             case 'new-item':
                 await addItem();
                 break;
+            case 'invite-reviewer':
+                if (guild?.owner && base) navigate('guild/'+base.id);
+                break;
+            case 'project-results': {
+                const project=base;
+                if (guild && project) {
+                    const {openProjectResults}=await import('./project-results.js');
+                    if (base===project) openProjectResults(project);
+                }
+                break;
+            }
             case 'pause-project':
             case 'resume-project':
                 await setProjectPaused(name === 'pause-project');
@@ -823,7 +838,7 @@ function connectEvents(): void {
         const rev = Number((e as MessageEvent).data);
         if (!boot || !Number.isFinite(rev) || rev <= boot.revision || rev <= projectRevision) return;
         latestRevision = Math.max(latestRevision, rev);
-        if(guild && pageName==='decisions'){
+        if(guild && (pageName==='decisions'||pageName==='attention'||pageName==='sources')){
             // Refresh the inbox in place. Replacing the whole page would lose drafts.
             window.dispatchEvent(new Event('guild-refresh-activity'));
             window.dispatchEvent(new Event('decision-records-changed'));
@@ -1005,7 +1020,18 @@ void (async () => {
         if(guildMode) {
             if(!guild){ssoEntry(root);return;}
             Object.assign(pageTitles,guildPages);
-            await session();
+            const principal=await session();
+            if(principal.id!==guild.userId || principal.reviewerProjectId!==guild.reviewerProjectId ||
+                !!principal.sourceAccess!==!!guild.sourceAccess) throw new Error('Membership changed while opening this Guild.');
+            if (guild.reviewerProjectId) {
+                // Reviewers never bootstrap the full workspace, subscribe to
+                // Guild changes, or activate runner or native push features.
+                clearConnect();
+                const {mountReviewer}=await import('./reviewer.js');
+                controller=new AbortController();
+                mountReviewer(root,guild,controller.signal,()=>action('logout'));
+                return;
+            }
             resumeConnect();
             if (resumeOAuthLogin()) return;
             nativeReady(guild.userId);

@@ -29,6 +29,8 @@ type Worker struct {
 	Project                                  Project
 	URL, Token, Mode, Key, State, Executable string
 	installationID                           string
+	managed                                  map[string]string // project ID to locally verified source ID
+	catalogReady                             bool
 	client                                   *http.Client
 }
 
@@ -69,10 +71,10 @@ func (w *Worker) prepare() (*os.File, error) {
 	return lock, nil
 }
 
-func (w *Worker) post(ctx context.Context, path string, v any, j *Job) error {
+func (w *Worker) workerRequest(ctx context.Context, path string, v any) (*http.Response, error) {
 	body, err := json.Marshal(v)
 	if err != nil {
-		return errGateway
+		return nil, errGateway
 	}
 	route := "/guild/worker/" + path
 	if path == "host/claim" {
@@ -80,7 +82,7 @@ func (w *Worker) post(ctx context.Context, path string, v any, j *Job) error {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.URL+route, bytes.NewReader(body))
 	if err != nil {
-		return errGateway
+		return nil, errGateway
 	}
 	req.Header.Set("Authorization", "Bearer "+w.Token)
 	req.Header.Set("Content-Type", "application/json")
@@ -89,8 +91,19 @@ func (w *Worker) post(ctx context.Context, path string, v any, j *Job) error {
 		req.Header.Set("X-Dayguild-Chat-MCP", "1")
 		req.Header.Set("X-Dayguild-Agent-MCP", "1")
 	}
+	if path == "results" {
+		req.Header.Set("X-Dayguild-Installation", w.installationID)
+	}
 	if path == "claim" {
 		req.Header.Set("Prefer", "wait=25")
+	}
+	if path == "claim" || path == "workspaces" {
+		if path == "workspaces" || w.catalogReady {
+			req.Header.Set("X-Dayguild-Workspaces", "1")
+			if w.Execution.Isolated {
+				req.Header.Set("X-Dayguild-Isolation", "1")
+			}
+		}
 		if w.Mode == "byos" && w.installationID != "" {
 			req.Header.Set("X-Dayguild-Installation", w.installationID)
 			req.Header.Set("X-Dayguild-Connect-Version", ConnectVersion())
@@ -110,7 +123,15 @@ func (w *Worker) post(ctx context.Context, path string, v any, j *Job) error {
 	}
 	res, err := w.client.Do(req)
 	if err != nil {
-		return errGateway
+		return nil, errGateway
+	}
+	return res, nil
+}
+
+func (w *Worker) post(ctx context.Context, path string, v any, j *Job) error {
+	res, err := w.workerRequest(ctx, path, v)
+	if err != nil {
+		return err
 	}
 	defer res.Body.Close()
 	if res.StatusCode >= 400 && res.StatusCode < 500 && res.StatusCode != 429 {
@@ -270,6 +291,15 @@ func (w *Worker) ServeReady(ctx context.Context, ready func() error) error {
 			return err
 		}
 	}
+	if len(w.Execution.Publishers) != 0 {
+		queue, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			w.publishResults(queue)
+		}()
+		defer func() { stop(); <-done }()
+	}
 	return w.dispatch(ctx, w.parallelism(), w.handle)
 }
 
@@ -289,6 +319,9 @@ func (w *Worker) dispatch(parent context.Context, limit int, handle func(context
 		}
 	}()
 	delay := time.Second
+	// A new service session must confirm this installation’s current links.
+	w.managed, w.catalogReady = nil, false
+	var nextSync time.Time
 	for ctx.Err() == nil {
 		select {
 		case lease := <-done:
@@ -304,6 +337,10 @@ func (w *Worker) dispatch(parent context.Context, limit int, handle func(context
 				delete(running, lease)
 				continue
 			}
+		}
+		if time.Now().After(nextSync) {
+			w.syncWorkspaces(ctx, len(running) == 0)
+			nextSync = time.Now().Add(20 * time.Second)
 		}
 		var j Job
 		started := time.Now()

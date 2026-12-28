@@ -104,9 +104,10 @@ type personalRunner struct {
 // Runners is populated on the second pairing. Index zero is the original
 // worker, including for conversations and leases stored before this upgrade.
 type GuildPrivate struct {
-	Runners []personalRunner `json:",omitempty"`
-	runner  int              // selected by authentication, never persisted
-	Hosts   []connectHost    `json:",omitempty"`
+	Workspaces []workspaceCatalog `json:",omitempty"`
+	Runners    []personalRunner   `json:",omitempty"`
+	runner     int                // selected by authentication, never persisted
+	Hosts      []connectHost      `json:",omitempty"`
 	// Independent of runner heartbeats and reconnects. A settings change
 	// invalidates proposals from every prior generation, even after re-enabling.
 	HiringEnabled bool  `json:",omitempty"`
@@ -147,10 +148,12 @@ type guildInbox struct {
 	RequestID  string `json:",omitempty"`
 }
 type GuildMember struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Email string `json:"email"`
-	Role  string `json:"role"`
+	ReviewerProjectID string `json:"reviewerProjectId,omitempty"`
+	SourceAccess      bool   `json:"sourceAccess,omitempty"`
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	Email             string `json:"email"`
+	Role              string `json:"role"`
 }
 
 const (
@@ -177,7 +180,7 @@ func NewGuildStore(path string, key []byte, limits GuildLimits) (*Store, error) 
 	}
 	return s, e
 }
-func (s *Service) GuildLogin(m GuildMember, owner bool, agent string) (string, error) {
+func (s *Service) GuildLogin(m GuildMember, owner, acceptedInvite bool, agent string) (string, error) {
 	var current *User
 	e := s.Store.Write(Principal{}, func(t *Tx) error {
 		if !entityIDPattern.MatchString(m.ID) || !validateEmail(m.Email) || !text(m.Name, 120) {
@@ -185,20 +188,32 @@ func (s *Service) GuildLogin(m GuildMember, owner bool, agent string) (string, e
 		}
 		existing, _ := get[User](t, "user", m.ID)
 		if existing != nil && activeUser(existing) {
-			if (existing.Role == "admin") != owner {
+			if (existing.Role == "admin") != owner || existing.ReviewerProjectID != m.ReviewerProjectID ||
+				existing.SourceAccess != m.SourceAccess || (existing.Role == "reviewer") != (m.ReviewerProjectID != "") {
 				return Forbidden()
 			}
 			current = existing
 			return nil
 		}
-		if owner && len(all[User](t, "user")) > 0 {
+		// Revocation commits here before registry cleanup. A stale registry
+		// row must never reactivate a removed member on login or Guild switch.
+		if existing != nil && !acceptedInvite {
+			return Forbidden()
+		}
+		if owner && len(all[User](t, "user")) > 0 || owner && m.ReviewerProjectID != "" || m.SourceAccess && m.ReviewerProjectID == "" {
 			return Forbidden()
 		}
 		role := "editor"
 		if owner {
 			role = "admin"
+		} else if m.ReviewerProjectID != "" {
+			if _, err := t.reviewProject(m.ReviewerProjectID); err != nil {
+				return err
+			}
+			role = "reviewer"
 		}
-		current = &User{Meta: Meta{ID: m.ID}, Email: m.Email, Role: role, Name: m.Name}
+		current = &User{Meta: Meta{ID: m.ID}, Email: m.Email, Role: role, Name: m.Name,
+			ReviewerProjectID: m.ReviewerProjectID, SourceAccess: m.SourceAccess}
 		if existing != nil {
 			current.Meta = existing.Meta
 		}
@@ -223,6 +238,24 @@ func (s *Service) GuildLogin(m GuildMember, owner bool, agent string) (string, e
 	token, _, e := s.NewBrowserSession(current, agent)
 	return token, e
 }
+
+// RemovedGuildMembers returns only committed revocations for registry cleanup.
+func (s *Service) RemovedGuildMembers(p Principal) ([]string, error) {
+	if !p.IsAdmin() {
+		return nil, Forbidden()
+	}
+	var ids []string
+	err := s.Store.ReadAs(p, func(t *Tx) error {
+		for _, u := range all[User](t.unrestricted(), "user") {
+			if u.Disabled && u.Role != "admin" {
+				ids = append(ids, u.ID)
+			}
+		}
+		return nil
+	})
+	return ids, err
+}
+
 func (s *Service) GuildDisable(p Principal, id string) error {
 	if !p.IsAdmin() || p.ID == id {
 		return Forbidden()
@@ -289,6 +322,10 @@ func (t *Tx) notice(id, projectID, title, body string) error {
 // New assignments start immediately. Claims also reconcile older assignments.
 // A handoff keeps the original actor and its limits.
 func (t *Tx) guildCommit() error {
+	// Reviewer intake never starts a run or wakes a blocked agent.
+	if t.actor.Role == "reviewer" {
+		return nil
+	}
 	tx := t.unrestricted()
 	var bases, users bool
 	var records []string
@@ -433,6 +470,7 @@ func (t *Tx) guildCommit() error {
 			job := assignmentJob(u.ID, r, id)
 			var trail []string
 			if handoff != nil && handoff.HandoffID == id {
+				job.Workspace = handoff.Workspace
 				job.HandoffFrom = handoff.ID
 				job.RequireReview = handoff.RequireReview
 				job.Coordinated = handoff.Coordinated
@@ -593,6 +631,10 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 		if e := t.validatePrincipal(p); e != nil {
 			return e
 		}
+		if p.Role == "reviewer" {
+			out = t.reviewerView(p, s.TenantID, s.WorkspaceName)
+			return nil
+		}
 		d, e := get[GuildDraft](t, guildDraft, "first")
 		if e != nil {
 			return e
@@ -617,10 +659,15 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 		members := []GuildMember{}
 		for _, u := range all[User](t, "user") {
 			if activeUser(u) {
-				members = append(members, GuildMember{u.ID, u.Name, u.Email, u.Role})
+				m := GuildMember{ID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role}
+				if p.IsAdmin() {
+					m.ReviewerProjectID, m.SourceAccess = u.ReviewerProjectID, u.SourceAccess
+				}
+				members = append(members, m)
 			}
 		}
 		type publicJob struct {
+			*guildAttentionDetail
 			Recovery             string          `json:"recovery,omitempty"`
 			RecoveryCount        int             `json:"recoveryCount,omitempty"`
 			RecoverAt            int64           `json:"recoverAt,omitempty"`
@@ -664,7 +711,7 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 		superseded := map[string]bool{}
 		currentAssignments := map[string]bool{}
 		for _, j := range allJobs {
-			if !j.visibleTo(t, p) {
+			if j.Kind == "brief" || !j.visibleTo(t, p) {
 				continue
 			}
 			if j.Kind == "task" && j.RecordID != "" {
@@ -704,6 +751,8 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 		selected := a.activeConversationID()
 		remaining := map[string]int{"chat": 50, "selected": 50, "task": 100, "other": 12}
 		jobs := []publicJob{}
+		attention := []publicJob{}
+		details := map[string]*guildAttentionDetail{}
 		for _, j := range visible {
 			bucket := j.Kind
 			if bucket == "chat" && selected != "" && j.ConversationID == selected {
@@ -712,13 +761,15 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 				bucket = "other"
 			}
 			recovery := ""
+			var detail *guildAttentionDetail
 			if currentAssignments[j.ID] {
 				recovery = t.recoveryStatus(j, a, now)
+				detail = t.attentionDetail(p, a, j, recovery, now)
 			}
-			if !j.live() && remaining[bucket] <= 0 && recovery == "" {
+			inHistory := j.live() || remaining[bucket] > 0 || recovery != ""
+			if !inHistory && detail == nil {
 				continue
 			}
-			remaining[bucket]--
 			projectID := j.projectID(t)
 			projectName, handoff := "", ""
 			if projectID != "" {
@@ -738,12 +789,23 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 					pending = "answer"
 				}
 			}
-			jobs = append(jobs, publicJob{
+			job := publicJob{
 				Recovery: recovery, RecoveryCount: j.RecoveryCount, RecoverAt: j.RecoverAt,
 				AutonomyRole: j.AutonomyRole, Superseded: superseded[j.ID], Working: j.activelyWorking(now),
 				Model: j.Model, Effort: j.Effort, ProjectID: projectID, ProjectName: projectName, ProjectCreated: j.ProjectCreated, HandoffName: handoff, WaitingForBackground: j.waitingForConnection(), UpdatedAt: j.UpdatedAt, QueuePosition: positions[j.ID],
-				Followup: j.Question != nil && t.isDecisionFollowup(j), TurnRef: j.TurnRef, Activity: j.Activity, Question: j.Question, Interactive: j.Interactive, Pending: pending, ConversationID: j.ConversationID, ID: j.ID, Kind: j.Kind, State: j.State, AgentID: j.AgentID, RecordID: j.RecordID, Input: j.Input, Text: j.Text, At: j.At})
+				Followup: j.Question != nil && t.isDecisionFollowup(j), TurnRef: j.TurnRef, Activity: j.Activity, Question: j.Question, Interactive: j.Interactive, Pending: pending, ConversationID: j.ConversationID, ID: j.ID, Kind: j.Kind, State: j.State, AgentID: j.AgentID, RecordID: j.RecordID, Input: j.Input, Text: j.Text, At: j.At}
+			if inHistory {
+				remaining[bucket]--
+				jobs = append(jobs, job)
+			}
+			if detail != nil {
+				details[j.ID] = detail
+				job.guildAttentionDetail = detail
+				job.Activity = nil // keep the unbounded inbox free of tool traces
+				attention = append(attention, job)
+			}
 		}
+		t.attachBriefs(p, allJobs, latest, details)
 		cards, answered := t.decisionInbox(p, allJobs, visible)
 		pending, followups := []GuildDecision{}, []GuildDecision{}
 		for _, card := range cards {
@@ -785,6 +847,7 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 		}
 		notices = visibleNotices
 		out = map[string]any{"decisions": pending, "decisionFollowups": followups, "answeredDecisions": answered, "assignmentCounts": assignments, "jobCounts": counts, "threads": a.publicThreads(), "memoryNote": a.MemoryNote, "id": s.TenantID, "userId": p.ID, "owner": p.IsAdmin(), "name": d.Name, "members": members, "limits": s.Store.guild, "setup": d, "assistant": a.Config, "pairBackground": a.BackgroundPreference == nil || *a.BackgroundPreference, "profiles": a.Profiles, "jobs": jobs, "notifications": notices, "emailEnabled": a.EmailEnabled, "pushEnabled": len(a.Push) > 0}
+		out["attention"] = attention
 		out["hiringEnabled"], out["hiringVersion"] = a.HiringEnabled, a.HiringVersion
 		return nil
 	})

@@ -38,3 +38,6 @@ build/
 *.mobileprovision
 google-services.json
 GoogleService-Info.plist
+
+.wrangler/
+.dev.vars*

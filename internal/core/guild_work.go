@@ -11,12 +11,15 @@ import (
 )
 
 type GuildJob struct {
-	Runner                               int    `json:",omitempty"`
-	AgentMCP                             bool   `json:",omitempty"`
-	MCPAccessStamp                       string `json:",omitempty"`
-	InstallationID                       string `json:",omitempty"`
-	ChatMCP                              bool   `json:",omitempty"`
-	ChatMCPHash                          string `json:",omitempty"`
+	BriefTargets                         []attentionComment `json:"briefTargets,omitempty"`
+	Workspace                            *workspaceAffinity `json:",omitempty"`
+	WorkspaceChanged                     bool               `json:",omitempty"`
+	Runner                               int                `json:",omitempty"`
+	AgentMCP                             bool               `json:",omitempty"`
+	MCPAccessStamp                       string             `json:",omitempty"`
+	InstallationID                       string             `json:",omitempty"`
+	ChatMCP                              bool               `json:",omitempty"`
+	ChatMCPHash                          string             `json:",omitempty"`
 	Recovery, RecoveryFrom, RecoveryPair string
 	RecoveryCount, RecoveryChecks        int
 	RecoverAt                            int64
@@ -69,6 +72,8 @@ type GuildJob struct {
 	Turns                                                       int
 }
 type GuildAction struct {
+	Targets                                                                 []attentionComment
+	Version, RecordVersion                                                  int64
 	AddRunner                                                               bool
 	ConversationID                                                          *string
 	PairBackground                                                          *bool
@@ -94,7 +99,7 @@ func newGuildJob(owner, kind string) *GuildJob {
 // These jobs only update the member feed. A private edit should not
 // invalidate other members' workspace views. The queue wake is independent.
 func (j *GuildJob) privateFeed() bool {
-	return j.Kind == "thread" || j.Kind == "chat" || j.Kind == "discover"
+	return j.Kind == "thread" || j.Kind == "chat" || j.Kind == "brief" || j.Kind == "discover"
 }
 func (j *GuildJob) live() bool {
 	return j.State == "running" || j.State == "queued" || j.State == "review"
@@ -220,6 +225,11 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 	var returned string
 	e := s.Store.Write(p, func(t *Tx) error {
 		a := t.personal(p.ID)
+		if operation == "job" && b.Action == "prepare" {
+			var err error
+			returned, err = t.queueBrief(p, a, b.Targets)
+			return err
+		}
 		if operation == "connect" || operation == "pair" && b.AddRunner {
 			if b.Mode != "byos" || b.APIKey != "" || a.Config.Paired && a.Config.Mode != "byos" {
 				return Conflict()
@@ -305,6 +315,7 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 			a.WorkerHash = ""
 			a.Runners = nil
 			a.Hosts = nil
+			a.Workspaces = nil
 			a.APIKey = ""
 			a.resetConversations()
 			a.Seen = 0
@@ -343,6 +354,7 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				}
 				if b.Action == "disconnect" {
 					a.Config.Connected = false
+					a.Workspaces = nil
 					a.Config.LiveSupported = false
 					a.Config.Features = nil
 					a.Config.RateLimits = nil
@@ -419,9 +431,18 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 			}
 			return enqueue("chat")
 		case "job":
-			j, e := get[GuildJob](t, guildRun, b.ID)
-			if e != nil || j.Owner != p.ID || j.paused(t) {
-				return Missing()
+			var j *GuildJob
+			var e error
+			if b.Version != 0 || b.RecordVersion != 0 {
+				j, e = t.attentionTarget(p, b.ID, b.Version, b.RecordVersion)
+				if e != nil {
+					return e
+				}
+			} else {
+				j, e = get[GuildJob](t, guildRun, b.ID)
+				if e != nil || j.Owner != p.ID || j.paused(t) {
+					return Missing()
+				}
 			}
 			switch b.Action {
 			case "cancel":
@@ -494,6 +515,8 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				j.Activity = nil
 				j.State = "queued"
 				j.WaitingForBackground = false
+				j.WorkspaceChanged = false
+				j.Workspace = nil
 				j.AwaitEvidence, j.EvidenceFrom, j.EvidenceDigest = false, "", ""
 				j.Text = ""
 				j.PriorTurns, j.Turns = 0, 0
@@ -613,6 +636,8 @@ func (s *Service) GuildClaim(id, token, mode string) (map[string]any, error) {
 // Only an upgraded personal worker may advertise local execution limits.
 // Neither the task body nor a browser account preference sets this grant.
 type GuildClaimOptions struct {
+	Isolation    bool
+	Workspaces   bool
 	Installation GuildInstallation
 	// A legacy runner can only expose project_status in an unscoped chat.
 	// Both tool protocols are independent of personal execution.
@@ -664,6 +689,8 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 		}
 		queue := []*GuildJob{}
 		localRunning := 0
+		var localDeadline int64
+		var pendingLink *workspaceCatalog
 		var running []codex.Job
 		jobs := all[GuildJob](t, guildRun)
 		for _, j := range jobs {
@@ -674,9 +701,12 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				if j.Until > now && j.Deadline > now {
 					if j.Runner == a.runner {
 						localRunning++
+						if j.InstallationID == options.Installation.ID {
+							localDeadline = max(localDeadline, j.Deadline)
+						}
 					}
-					running = append(running, codex.Job{ID: j.ID, Kind: j.Kind, ThreadID: j.ThreadID, ProjectID: j.projectID(t)})
-					if localRunning >= limit || (j.Kind != "task" && j.Kind != "chat") {
+					running = append(running, j.concurrencyJob(t, j.Workspace))
+					if localRunning >= limit || (j.Kind != "task" && j.workerKind() != "chat") {
 						return nil
 					}
 					continue
@@ -687,12 +717,25 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			}
 			if j.State == "queued" && a.acceptsJob(j) && (j.AutonomyRole == "" || options.Autonomy) && !j.paused(t) &&
 				(j.RecoveryFrom == "" || options.Recovery == "ready") {
-				queue = append(queue, j)
+				if _, ok, pending := a.workspaceRoute(t, j, options, now); ok {
+					queue = append(queue, j)
+				} else if pending != nil && pendingLink == nil {
+					if _, err := j.actor(t); err == nil {
+						pendingLink = pending
+					}
+				}
 			}
 		}
 		full := a.usageWindowFull(now)
 		if options.Recovery == "unavailable" {
 			return nil
+		}
+		draining := false
+		if pendingLink != nil && a.Config.Background && !full {
+			draining, e = a.drainForWorkspace(t, pendingLink, now, localDeadline)
+			if e != nil {
+				return e
+			}
 		}
 		var receipts []codex.ReceiptCheck
 		if (len(a.Runners) == 0 || a.Runners[a.runner].Connected) && a.Config.Connected && a.Config.Background && !full {
@@ -723,14 +766,21 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			if checked >= claimBatchLimit {
 				break
 			}
+			if draining && j.Kind == "task" {
+				continue
+			}
+			workspace, ok, _ := a.workspaceRoute(t, j, options, now)
+			if !ok {
+				continue
+			}
 			// A different computer can sign in without waiting for a long
 			// turn. Control jobs remain serialized for the shared device code.
 			if len(running) > 0 && !(j.Kind == "login" && localRunning == 0) {
-				if j.Kind != "task" && j.Kind != "chat" {
+				if j.Kind != "task" && j.workerKind() != "chat" {
 					// Drain running work before changing accounts or threads.
 					return nil
 				}
-				candidate := codex.Job{ID: j.ID, Kind: j.Kind, ThreadID: j.ThreadID, ProjectID: j.projectID(t)}
+				candidate := j.concurrencyJob(t, workspace)
 				if j.Kind == "chat" {
 					candidate.ThreadID = a.ChatThread
 				}
@@ -749,7 +799,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			switch {
 			case e != nil:
 				block = "Assignment, permissions or task version changed. Review before retrying."
-			case j.Kind == "task" && (!a.Config.Background || !a.Config.Connected) || j.Kind == "chat" && !a.Config.Connected:
+			case j.Kind == "task" && (!a.Config.Background || !a.Config.Connected) || j.workerKind() == "chat" && !a.Config.Connected:
 				block = "An authorized connection is required."
 				if j.Kind == "task" && j.Turns == 0 {
 					j.WaitingForBackground = true
@@ -768,7 +818,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				// All remaining entries are tasks for this member. Leave first
 				// turns intact until reset or a status refresh reports capacity.
 				return nil
-			case full && (j.Kind == "task" || j.Kind == "chat"):
+			case full && (j.Kind == "task" || j.workerKind() == "chat"):
 				block = usageWindowBlock
 			}
 			if block != "" {
@@ -778,7 +828,17 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				continue
 			}
 			prompt, instructions, projectID := j.Input, "", ""
-			if j.Kind == "task" || j.Kind == "chat" {
+			if j.Kind == "brief" {
+				instructions = briefInstructions
+				prompt = t.currentBrief(p, j, decisionCandidates(jobs))
+				if prompt == "" {
+					if err := j.finish(t, "cancelled", "Assignments changed."); err != nil {
+						return err
+					}
+					continue
+				}
+				j.Model, j.Effort = a.Config.Model, a.Config.Effort
+			} else if j.Kind == "task" || j.Kind == "chat" {
 				// Starting a new memory selection also starts a fresh model
 				// context. A completed older turn cannot restore that context.
 				if j.MemoryGeneration != a.MemoryGeneration {
@@ -821,7 +881,17 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			j.Lease = Secret()
 			j.Until = now + 45
 			j.Deadline = now + 920
-			reply = map[string]any{"id": j.ID, "kind": j.Kind, "lease": j.Lease, "prompt": prompt, "instructions": instructions, "projectId": projectID, "threadId": j.ThreadID, "model": j.Model, "effort": j.Effort}
+			reply = map[string]any{"id": j.ID, "kind": j.workerKind(), "lease": j.Lease, "prompt": prompt, "instructions": instructions, "projectId": projectID, "threadId": j.ThreadID, "model": j.Model, "effort": j.Effort}
+			if j.Kind == "task" && options.Workspaces {
+				reply["recordId"] = j.RecordID
+			}
+			if workspace != nil {
+				j.Workspace = workspace
+				reply["workspaceSourceId"] = workspace.SourceID
+				if workspace.Isolated {
+					reply["isolated"] = true
+				}
+			}
 			if j.AgentMCP {
 				reply["agentMcp"] = true
 			}
@@ -848,6 +918,9 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				if j.AutonomyRole != "qa" {
 					j.CanApprove = true
 					reply["humanApproval"] = true
+					if p.IsAdmin() && workspace != nil && t.resultStore(projectID).Endpoint != "" {
+						reply["publishResults"] = true
+					}
 				}
 			}
 			if j.Kind == "task" || j.Kind == "chat" {
@@ -905,6 +978,9 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 		}
 		if len(v.Text) > 128<<10 || len(v.Error) > 512 || len(v.Models) > 256 || len(v.ThreadID) > 128 || len(v.TurnID) > 128 {
 			return Bad("Invalid worker event.")
+		}
+		if j.Kind == "brief" {
+			return t.briefEvent(p, a, j, v)
 		}
 		if v.ThreadID != "" {
 			if j.ThreadID != "" && j.ThreadID != v.ThreadID {
@@ -1146,6 +1222,9 @@ func (j *GuildJob) apply(t *Tx, p Principal, outcome, handoff, msg string, appro
 			}
 		}
 		if !found {
+			if j.State == "review" {
+				return Bad("Add a Done status to this project's workflow before approving and closing the issue.")
+			}
 			return j.finish(t, "review", msg)
 		}
 		r.Progress = 100

@@ -16,7 +16,16 @@ func (j Job) CanOverlap(other Job) bool {
 	}
 	switch {
 	case j.Kind == "task" && other.Kind == "task":
-		return j.ProjectID != "" && other.ProjectID != "" && j.ProjectID != other.ProjectID
+		if j.ProjectID == "" || other.ProjectID == "" || j.RecordID != "" && j.RecordID == other.RecordID {
+			return false
+		}
+		if j.ProjectID != other.ProjectID {
+			return j.WorkspaceSourceID == "" || j.WorkspaceSourceID != other.WorkspaceSourceID
+		}
+		// Only separate issue checkouts on the same verified source can
+		// run side by side. A QA or handoff run reuses its issue checkout.
+		return j.Isolated && other.Isolated && j.RecordID != "" && other.RecordID != "" &&
+			j.WorkspaceSourceID != "" && j.WorkspaceSourceID == other.WorkspaceSourceID
 	case j.Kind == "chat" && other.Kind == "task", j.Kind == "task" && other.Kind == "chat":
 		return true
 	default:

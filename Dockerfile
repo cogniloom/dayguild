@@ -26,6 +26,7 @@ ARG DAYGUILD_VERSION
 RUN go build -mod=vendor -trimpath -ldflags="-s -w ${DAYGUILD_VERSION:+-X github.com/cogniloom/dayguild/internal/core.Version=$DAYGUILD_VERSION}" -o /bin/dayguild ./cmd/strata
 
 FROM build AS go-test
+COPY scripts/package-unreal-linux.py ./scripts/
 RUN DAYGUILD_TEST_CIPHER=1 go test -mod=vendor -count=1 ./...
 
 FROM debian:trixie-slim AS app

@@ -186,6 +186,19 @@ func (t *Tx) decide(p Principal, action, base, record string) AccessDecision {
 	if permit {
 		d.Matched = append(d.Matched, "tenant-administrator")
 	}
+	// A hosted review invitation has an exact-project ceiling. No ordinary
+	// grant, inherited base access or legacy role can expand it. Continue
+	// through policy evaluation so explicit denies still apply.
+	if identityRole == "reviewer" || p.ReviewerProjectID != "" {
+		if identityRole != "reviewer" || p.ReviewerProjectID == "" || base != p.ReviewerProjectID ||
+			(action != "bases.read" && action != "records.read" && action != "comments.read" &&
+				!(p.reviewerSubmission && (action == "records.write" || action == "comments.write"))) {
+			d.Reason = "Outside project reviewer access"
+			return d
+		}
+		permit = true
+		d.Matched = append(d.Matched, "project-reviewer")
+	}
 	if iam.LegacyRoles && (identityRole == "editor" || identityRole == "viewer") {
 		permit = true
 		d.Matched = append(d.Matched, "legacy-workspace-role")
@@ -362,7 +375,7 @@ func (t *Tx) canEntity(p Principal, kind string, raw json.RawMessage, write bool
 		}
 		return x.BaseID == "" || t.allowed(p, "bases.read", x.BaseID, "")
 	case "user":
-		return !write || p.IsAdmin()
+		return p.IsAdmin() || (!write && (p.Role != "reviewer" || x.ID == p.ID))
 	case "token":
 		return p.IsAdmin()
 	default:
@@ -447,6 +460,7 @@ func (t *Tx) project(kind string, raw json.RawMessage) json.RawMessage {
 		u.PasswordHash = ""
 		if !p.IsAdmin() && p.ID != u.ID {
 			u.Email = ""
+			u.ReviewerProjectID, u.SourceAccess = "", false
 		}
 		raw, _ = json.Marshal(u)
 	}
@@ -875,7 +889,9 @@ func (t *Tx) validatePrincipal(p Principal) error {
 		return nil
 	}
 	u, e := get[User](t.unrestricted(), "user", p.ID)
-	if e != nil || !activeUser(u) || u.Version != p.UserVersion {
+	if e != nil || !activeUser(u) || u.Version != p.UserVersion ||
+		p.ReviewerProjectID != u.ReviewerProjectID || p.SourceAccess != u.SourceAccess ||
+		(u.Role == "reviewer") != (p.Role == "reviewer") {
 		return &Problem{401, "Account changed. Sign in again."}
 	}
 	if p.SessionID != "" {

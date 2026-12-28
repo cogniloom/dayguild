@@ -89,6 +89,13 @@ func mock() {
 		case "account/rateLimits/read":
 			answer["rateLimits"] = object{"primary": object{"usedPercent": 58}, "credits": "private"}
 		case "thread/resume", "thread/start":
+			if scenario == "review-export" {
+				if !strings.Contains(fmt.Sprint(r.Params["developerInstructions"]), "dayguild-review") {
+					return
+				}
+				answer = object{"thread": object{"id": "thread-A"}, "cwd": r.Params["cwd"], "approvalPolicy": "on-request", "approvalsReviewer": "auto_review", "runtimeWorkspaceRoots": []any{r.Params["cwd"]}, "activePermissionProfile": object{"id": "dayguild"}, "sandbox": object{"type": "workspaceWrite"}}
+				break
+			}
 			if scenario == "resume" && (r.Method != "thread/resume" || r.Params["threadId"] != "thread-A" || r.Params["excludeTurns"] != true) {
 				return
 			}
@@ -111,6 +118,13 @@ func mock() {
 				text := "Hello"
 				if r.Params["outputSchema"] != nil {
 					text = `{"outcome":"handoff","text":"Draft","handoff":"design"}`
+				}
+				if scenario == "review-export" {
+					dir := filepath.Join(os.TempDir(), "dayguild-review")
+					if os.WriteFile(filepath.Join(dir, "view.png"), []byte("\x89PNG\r\n\x1a\npreview"), 0600) != nil || os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"title":"View","files":[{"name":"view.png","kind":"image"}]}`), 0600) != nil {
+						return
+					}
+					text = `{"outcome":"complete","text":"Rendered preview","handoff":""}`
 				}
 				notify("item/completed", object{"threadId": "thread-A", "turnId": "turn-B", "item": object{"type": "agentMessage", "text": text}})
 				notify("item/completed", object{"threadId": "thread-A", "turnId": "other", "item": object{"type": "agentMessage", "text": "other"}})

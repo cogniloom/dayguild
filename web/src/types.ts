@@ -127,6 +127,8 @@ export interface Principal {
     name: string;
     email: string;
     role: string;
+    reviewerProjectId?: string;
+    sourceAccess?: boolean;
 }
 export interface Boot {
     workspacesEnabled?: boolean;

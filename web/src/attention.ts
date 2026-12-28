@@ -1,0 +1,421 @@
+import {command,request} from './api.js';
+import {confirmDialog,errorMessage,esc,icon} from './ui.js';
+import {portrait} from './dawn.js';
+import {readyReply,replies,replyType,reportStep,type Need} from './attention-guide.js';
+import {decisionCount} from './decision-inbox.js';
+import type {Attention,Guild} from './guild-state.js';
+
+const qty=(n:number,s:string)=>n+' '+s+(n===1?'':'s');
+const target=(j:Attention)=>({id:j.id,version:j.version,recordVersion:j.recordVersion});
+const token=(j:Attention)=>JSON.stringify(target(j));
+const labels={offline:'Reconnect workspace',files:'Connect project files',evidence:'Share an update',review:'Review the result',
+    connection:'Check Codex',uncertain:'Verify what ran',retry:'Check the blocker'};
+type Kind=keyof typeof labels;
+export function nextStep(j:Attention):Kind {
+    if(j.workspaceWait)return 'offline';
+    if(j.state==='review')return 'review';
+    if(j.state==='uncertain'||j.recovery==='unverified')return 'uncertain';
+    if(j.waitingForBackground)return 'connection';
+    if(j.needsSource)return 'files';
+    return j.awaitEvidence?'evidence':'retry';
+}
+
+type Group={key:string;kind:Kind;need:Need;title:string;project:string;items:Attention[]};
+function reach(group:Group){
+    const shared=['files','offline','connection'].includes(group.kind)||group.need!=='other';
+    return shared?group.items.length:1;
+}
+export function groups(rows:Attention[],combined=''){
+    const groups=new Map<string,Group>();
+    for(const j of rows){
+        const kind=nextStep(j);
+        const need=kind==='evidence'&&j.projectId!==combined?replyType(j):'other';
+        const title=kind==='evidence'?replies[need].title:labels[kind];
+        const key=kind+'/'+need+'/'+j.projectId;
+        if(!groups.has(key))groups.set(key,{key,kind,need,title,project:j.projectName||'Project',items:[]});
+        groups.get(key)!.items.push(j);
+    }
+    return [...groups.values()].sort((a,b)=>reach(b)-reach(a)||b.items.length-a.items.length||
+        Object.keys(labels).indexOf(a.kind)-Object.keys(labels).indexOf(b.kind)||a.project.localeCompare(b.project));
+}
+
+export function attentionSummary(rows:Attention[]){
+    const review=rows.filter(j=>j.state==='review').length;
+    const checks=rows.filter(j=>j.state==='failed'||j.state==='uncertain').length;
+    const blocked=rows.length-review-checks;
+    return [blocked&&blocked+' blocked',review&&review+' ready for approval',checks&&checks+' to verify'].filter(Boolean).join(' · ');
+}
+
+export function attentionCall(g:Guild,project=''){
+    const rows=(g.attention||[]).filter(j=>!project||j.projectId===project);
+    const top=groups(rows)[0];
+    return `<a class="needs-call" href="#attention${project?'/'+encodeURIComponent(project):''}" data-needs-call="${esc(project)}" ${rows.length?'':'hidden'}>
+        ${icon('flag')}<span><strong>Needs you</strong> ${esc(attentionSummary(rows))}
+        ${top&&top.items.length>1?`<small>${esc(top.title)} · ${esc(top.project)} · ${qty(top.items.length,'assignment')}</small>`:''}</span>
+        ${icon('arrow')}</a>`;
+}
+// Shared issue status and the signed-in member's next action are independent.
+// Patch only the private link so a live update never rebuilds an active edit.
+export function markAssignments(root:ParentNode,g:Guild){
+    if(!root.querySelector('.view-surface'))return;
+    const rows=new Map<string,Attention>();
+    for(const j of g.attention||[])if(!rows.has(j.recordId))rows.set(j.recordId,j);
+    for(const button of root.querySelectorAll<HTMLElement>('.view-surface .record-link[data-record]')){
+        const j=rows.get(button.dataset.record||'');
+        let link=button.parentElement?.querySelector<HTMLAnchorElement>(':scope > .needs-issue');
+        if(!j){link?.remove();continue;}
+        if(!link){
+            link=document.createElement('a');
+            link.className='needs-issue';
+            link.draggable=false;
+            button.after(link);
+        }
+        const label=j.workspaceWait?'Reconnect':j.state==='review'?'Review result':j.state==='uncertain'?'Verify':j.needsSource?'Files needed':j.state==='failed'?'Failed':'Blocked';
+        if(link.textContent!==label)link.textContent=label;
+        link.href='#attention/'+encodeURIComponent(j.id);
+        link.title=labels[nextStep(j)];
+        link.setAttribute('aria-label',link.title+' · '+(j.key||j.title));
+    }
+}
+
+export function updateAttention(g:Guild){
+    markAssignments(document,g);
+    const count=g.attention?.length||0;
+    for(const node of document.querySelectorAll<HTMLElement>('[data-needs-count]')){
+        node.hidden=!count;
+        node.textContent=String(count);
+        if(node.parentElement?.matches('[data-mobile-needs]')){
+            node.parentElement.hidden=!count;
+            node.parentElement.setAttribute('aria-label','Needs you, '+qty(count,'assignment'));
+        }
+    }
+    for(const node of document.querySelectorAll<HTMLElement>('[data-needs-call]')){
+        const next=document.createElement('template');
+        next.innerHTML=attentionCall(g,node.dataset.needsCall);
+        const call=next.content.firstElementChild as HTMLElement;
+        node.hidden=call.hidden;
+        if(node.innerHTML!==call.innerHTML)node.replaceChildren(...call.childNodes);
+    }
+}
+
+function guidance(group:Group){
+    const {kind,items:jobs,need}=group;
+    return {
+        offline:'Open Dayguild Connect on the linked computer. Queued work will resume when the workspace is ready.',
+        files:'Link a checkout once for this project. Dawn can then recheck eligible tasks. If files are already available, share their location.',
+        evidence:jobs.length===1&&reportStep(jobs[0]).suggestion||replies[need].hint,
+        review:'Read each result before approving it. Approval shares the full result on the issue and closes it.',
+        connection:'Check the runner and background permission. Eligible assignments will resume when the connection is restored.',
+        uncertain:'Check what changed before retrying. Look for an existing result or receipt to avoid repeating work.',
+        retry:'Check the last report and fix the cause before starting a fresh run.'
+    }[kind];
+}
+
+const pending=(j:Attention)=>j.brief?.state==='queued'||j.brief?.state==='running';
+const names=(jobs:Attention[])=>jobs.map(j=>j.key||j.title).join(', ');
+function advice(jobs:Attention[],all:Attention[]){
+    // Searching by one key must retain the full scope of a multi-task brief.
+    const ids=new Set(jobs.flatMap(j=>j.brief?[j.brief.id]:[]));
+    return [...ids].map(id=>{
+        const batch=all.filter(j=>j.brief?.id===id);
+        const {state,text}=batch[0].brief!;
+        const label=state==='done'?'Dawn’s brief':state==='queued'?'Waiting for Dawn':
+            state==='running'?'Dawn is checking the reports…':'Dawn couldn’t prepare a brief';
+        return `<div class="needs-brief" data-brief="${esc(state)}">
+            <strong>${label}</strong> <small>${esc(names(batch))} · Private</small>
+            ${text&&!pending(batch[0])?`<p>${esc(text)}</p>`:''}</div>`;
+    }).join('');
+}
+function row(j:Attention,kind:Kind,selected:boolean,open:boolean){
+    const name=j.autonomyRole==='qa'?'Independent QA':j.autonomyRole==='dawn'?'Dawn':j.agentName;
+    const {action}=reportStep(j);
+    return `<article data-job="${esc(j.id)}">${j.awaitEvidence?`<input type="checkbox" aria-label="Include ${esc(j.key||j.title)}" ${selected?'checked':''}>`:''}
+        <details ${open?'open':''}><summary><span>${esc(j.key)} · ${esc(name)}</span>
+        <strong>${esc(j.title)}</strong>${action?`<small>${esc(action)}</small>`:''}${icon('down')}</summary>
+        <div class="needs-report">${esc(j.workspaceWait||j.text||'No report was returned.')}</div>
+        <div class="needs-actions"><a class="btn small" href="#record/${encodeURIComponent(j.recordId)}" target="_blank" rel="noopener">Open issue ↗</a>
+        ${kind==='review'?'<button class="btn primary" data-run-op="approve">Approve &amp; close</button>':
+            kind!=='connection'&&kind!=='offline'?'<button class="btn small" data-run-op="retry">Retry run</button>':''}</div></details></article>`;
+}
+
+// Scope edits to the exact visible versions. A filter, a new run reusing
+// an ID or a live update must never address an old draft to new recipients.
+export const draftKey=(jobs:Attention[])=>JSON.stringify(jobs.map(token).sort());
+type Draft={body:string;selected:Set<string>};
+const briefLimit=12;
+
+export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal){
+    let g=initial;
+    const route=decodeURIComponent(location.hash.slice('#attention/'.length));
+    let current='',combined='',filter='all',query='',busy=false,receipt='',problem='';
+    const drafts=new Map<string,Draft>(),sent=new Set<string>();
+    const expanded=new Set<string>(),unfolded=new Set<string>();
+    const deepLink=initial.attention?.find(j=>j.id===route)||
+        groups((initial.attention||[]).filter(j=>j.projectId===route))[0]?.items[0];
+    if(deepLink){
+        current=groups([deepLink])[0].key;
+        if(deepLink.id===route){
+            expanded.add(token(deepLink));
+            unfolded.add(current);
+        }
+    }
+    const items=()=> (g.attention||[]).filter(j=>!sent.has(token(j)));
+    const visible=()=>groups(items().filter(j=>(filter==='all'||(filter==='review'?j.state==='review':j.state!=='review'))&&
+        [j.projectName,j.title,j.key,j.agentName,j.text].join(' ').toLowerCase().includes(query)),combined);
+    let all:Group[]=[],group:Group|undefined,eligible:Attention[]=[],draft:Draft|undefined;
+    const checked=()=>eligible.filter(j=>draft?.selected.has(token(j)));
+    const forDawn=()=>{
+        const selection=checked();
+        const jobs=selection.length?selection:group?.items||[];
+        const remaining=jobs.filter(j=>!j.brief||!pending(j)&&j.brief.state!=='done');
+        return remaining.slice(0,briefLimit);
+    };
+    root.innerHTML=`<section class="needs" aria-label="Needs you"><div data-needs-status role="status"></div>
+        <div class="needs-layout"><aside><label>${icon('search')}<input type="search" aria-label="Search assignments" placeholder="Search projects or issues"></label>
+        <div data-needs-filters></div><div data-needs-list></div></aside><div class="needs-main" tabindex="-1"></div></div></section>`;
+    root.scrollTop=0;
+    const el=root.querySelector<HTMLElement>('.needs')!;
+    const main=el.querySelector<HTMLElement>('.needs-main')!;
+    const list=el.querySelector<HTMLElement>('[data-needs-list]')!;
+    const status=el.querySelector<HTMLElement>('[data-needs-status]')!;
+    function render(){
+        const rows=items(),decisions=decisionCount(g);
+        all=visible();
+        status.innerHTML=`${receipt?`<p>${icon('checkCircle')}${esc(receipt)}</p>`:''}${problem?`<p role="alert">${esc(problem)}</p>`:''}
+            ${decisions?`<a href="#decisions">${icon('decisions')}${qty(decisions,'decision')} waiting · Answer now ${icon('arrow')}</a>`:''}`;
+        el.querySelector('[data-needs-filters]')!.innerHTML=[['all','All',rows.length],['blocked','Stopped',rows.filter(j=>j.state!=='review').length],
+            ['review','Review',rows.filter(j=>j.state==='review').length]].map(([key,title,n])=>
+                `<button data-filter="${key}" aria-pressed="${filter===key}">${title} ${n}</button>`).join('');
+        group=all.find(b=>b.key===current)||all[0];
+        current=group?.key||'';
+        list.innerHTML=all.map((b,i)=>{
+            const note=b.items.some(pending)?'Preparing brief':b.items.some(j=>j.brief?.state==='done')?'Brief ready':
+                !i&&all.length>1&&reach(b)>1?'Suggested first':'';
+            return `<button data-needs-group="${esc(b.key)}" aria-current="${current===b.key}">
+                <span>${note?`<em>${icon('dawn')}${note}</em>`:''}<strong>${esc(b.project)}</strong><small>${b.title}</small></span><b>${b.items.length}</b></button>`;
+        }).join('');
+        eligible=group?.items.filter(j=>j.awaitEvidence)||[];
+        draft=undefined;
+        if(!group){
+            el.classList.remove('show-detail');
+            main.innerHTML=rows.length?'<h2>No matches</h2><button class="btn" data-clear>Show all assignments</button>':
+                '<h2>No assignments waiting on you</h2><a href="#dawn">See what agents are doing</a>';
+            return;
+        }
+        const {kind,items:jobs,project,need,title}=group;
+        const projectKey=jobs[0].projectId;
+        const together=combined===projectKey;
+        const mix=kind==='evidence'&&(together||all.some(b=>b!==group&&b.kind===kind&&b.items[0].projectId===projectKey));
+        const merge=mix?`<button data-mix>${together?'Separate by request':'Show all project updates'}</button>`:'';
+        const projectId=encodeURIComponent(projectKey);
+        if(eligible.length){
+            const key=draftKey(eligible);
+            draft=drafts.get(key);
+            if(!draft){
+                const single=jobs.length===1&&!query;
+                draft={body:replies[kind==='files'?'source':need].draft,selected:new Set(single?[token(eligible[0])]:[])};
+                drafts.set(key,draft);
+            }
+        }
+        const shortcut=kind==='files'||kind==='offline'?`<a class="btn primary" href="#sources/${projectId}">${icon('folder')} Set up workspace</a>`:
+            kind==='connection'?'<a class="btn primary" href="#codex">Open Codex settings</a>':'';
+        const canAsk=g.assistant.paired&&g.assistant.connected&&kind!=='connection';
+        const limit=3,more=jobs.length>limit&&!unfolded.has(current);
+        const prepared=jobs.every(j=>j.brief?.state==='done'&&j.brief.id===jobs[0].brief?.id);
+        const first=kind==='review'&&!jobs.some(j=>expanded.has(token(j)))?jobs[0]:undefined;
+        main.innerHTML=`<div class="needs-nav"><button class="needs-back" data-list>${icon('back')} All groups</button>
+            <div class="needs-meta">${esc(project)} · ${qty(jobs.length,'task')}</div>
+            ${all.length>1?`<button data-next>Next group ${icon('arrow')}</button>`:''}</div>
+            <h2>${title}</h2>
+            <div class="needs-help">${portrait(kind==='review'?'review':'working')}
+                <div>${prepared?advice(jobs,rows):`<p>${esc(guidance(group))}</p>`}
+                <div class="needs-actions">${shortcut}${canAsk&&!prepared?'<button class="btn small" data-prepare></button>':''}${merge}</div></div></div>
+            ${prepared?'':advice(jobs,rows)}
+            ${draft?`<div class="needs-select"><button data-select-all></button><span data-selected></span></div>`:''}
+            <div class="needs-rows">${(more?jobs.slice(0,limit):jobs).map(j=>row(j,kind,!!draft?.selected.has(token(j)),first===j||expanded.has(token(j)))).join('')}
+            ${more?`<button data-more>Show all ${jobs.length} tasks ${icon('down')}</button>`:''}</div>
+            ${draft?`<form><div><label for="needs-update">Edit your update</label><button type="button" data-write>Write my own</button></div><textarea id="needs-update" rows="2" required maxlength="480" placeholder="Add a link, test result or new information…">${esc(draft.body)}</textarea>
+            <div><small>Shared on each selected issue. Follow-ups use your Codex allowance. Keep secrets out.</small><button class="btn primary" type="submit"></button></div></form>`:''}`;
+        sync();
+    }
+    function sync(){
+        const selected=checked(),n=selected.length;
+        const prepare=main.querySelector<HTMLButtonElement>('[data-prepare]');
+        if(prepare){
+            const batch=forDawn();
+            prepare.hidden=!batch.length;
+            prepare.textContent='Ask Dawn about '+qty(batch.length,'task');
+        }
+        if(!draft)return;
+        main.querySelector<HTMLButtonElement>('[data-write]')!.hidden=!Object.values(replies).some(r=>r.draft===draft?.body);
+        const btn=main.querySelector<HTMLButtonElement>('[data-select-all]')!;
+        btn.textContent=n===eligible.length?'Clear selection':eligible.length===1?'Select task':eligible.length===2?'Select both':'Select all '+eligible.length;
+        main.querySelector('[data-selected]')!.textContent=n? (n<=3?names(selected):n+' selected'):'Choose tasks to update';
+        const submit=main.querySelector<HTMLButtonElement>('button[type=submit]')!;
+        submit.textContent=n?'Send & resume '+n:'Select tasks';
+        submit.disabled=!n||!readyReply(draft.body)||busy;
+    }
+    function find(node:Element){
+        const id=node.closest<HTMLElement>('[data-job]')?.dataset.job;
+        return group?.items.find(j=>j.id===id);
+    }
+    function change(next:string){
+        main.scrollTop=0;
+        current=next;
+        render();
+        if(next){el.classList.add('show-detail');main.focus();}else el.classList.remove('show-detail');
+    }
+    function lock(value:boolean){
+        busy=value;el.inert=value;el.setAttribute('aria-busy',String(value));
+    }
+    function done(){
+        if(signal.aborted)return;
+        lock(false);
+        if(visible().length===0){filter='all';query='';el.querySelector('input')!.value='';}
+        render();
+        main.scrollTop=0;
+        window.dispatchEvent(new Event('guild-refresh-activity'));
+    }
+    async function prepare(){
+        const batch=forDawn();
+        if(!batch.length||busy)return;
+        lock(true);
+        const ok=await confirmDialog('Ask Dawn for a private brief?',
+            'Dawn will compare the reports and available task evidence for '+names(batch)+
+            '. This uses your Codex allowance for one request. It won’t post, retry or approve anything.','Prepare brief');
+        if(!ok||signal.aborted){lock(false);render();return;}
+        receipt=problem='';
+        try{
+            const reply=await request<{jobId:string}>('/guild/job','POST',{action:'prepare',targets:batch.map(target)});
+            // Show the acknowledgement immediately, then follow the live projection.
+            const ids=new Set(batch.map(token));
+            g={...g,attention:g.attention?.map(j=>ids.has(token(j))?
+                {...j,brief:{id:reply.jobId,state:'queued',text:''}}:j)};
+        }catch(e){problem=errorMessage(e);}
+        done();
+    }
+    async function run(j:Attention,op:string){
+        const approve=op==='approve';
+        lock(true);
+        const ok=await confirmDialog((approve?'Approve and close ':'Retry ')+(j.key||j.title)+'?',
+            approve?'The full result will be shared as an issue comment.':'Check that earlier work had no unintended effects. This starts a fresh attempt and uses your allowance.',
+            approve?'Share & close':'Retry run');
+        if(!ok||signal.aborted){lock(false);render();return;}
+        receipt=problem='';
+        try{
+            await request('/guild/job','POST',{...target(j),action:op});
+            sent.add(token(j));receipt=(j.key||j.title)+(approve?' approved.':' queued.');
+        }catch(e){problem=errorMessage(e);}
+        done();
+    }
+    async function send(){
+        const batch=checked(),body=draft?.body.trim();
+        if(!batch.length||!body||!readyReply(body)||busy)return;
+        lock(true);
+        if(batch.length>1&&(!await confirmDialog('Share on '+qty(batch.length,'issue')+'?',
+            names(batch)+'\n\n'+body,'Send & resume '+batch.length)||signal.aborted)){lock(false);render();return;}
+        problem=receipt='';
+        const errors:string[]=[];
+        let count=0;
+        for(const j of batch){
+            if(signal.aborted)break;
+            try{
+                await command('comments.create',{recordId:j.recordId,body,attention:target(j)});
+                count++;sent.add(token(j));
+            }catch(e){errors.push((j.key||j.title)+' · '+errorMessage(e));break;}
+        }
+        if(count){
+            drafts.delete(draftKey(eligible));
+            receipt=qty(count,'update')+' shared. Follow-up work queued.';
+            const remaining=eligible.filter(j=>!sent.has(token(j)));
+            if(errors.length&&remaining.length)drafts.set(draftKey(remaining),{body,selected:new Set()});
+        }
+        if(errors.length)problem=errors.join(' ')+' Stopped sending. Check remaining tasks before trying again.';
+        done();
+    }
+    el.addEventListener('submit',e=>{e.preventDefault();void send();});
+    el.addEventListener('toggle',e=>{
+        if(!(e.target instanceof HTMLDetailsElement)||!el.contains(e.target))return;
+        const j=find(e.target);
+        if(j){if(e.target.open)expanded.add(token(j));else expanded.delete(token(j));}
+    },true);
+    el.addEventListener('input',e=>{
+        const node=e.target as HTMLInputElement;
+        if(node.type==='search'){query=node.value.trim().toLowerCase();render();}
+        if(node.type==='checkbox'&&draft){
+            const j=find(node);
+            if(j){if(node.checked)draft.selected.add(token(j));else draft.selected.delete(token(j));sync();}
+        }
+        if(node.tagName==='TEXTAREA'&&draft){draft.body=node.value;sync();}
+    });
+    function selectGap(field:HTMLTextAreaElement){
+        if(field.selectionStart!==field.selectionEnd)return;
+        const match=/\[[^\]]+\]/.exec(field.value);
+        if(match&&Object.values(replies).some(r=>r.draft===field.value)){
+            field.setSelectionRange(match.index,match.index+match[0].length);
+        }
+    }
+    let entering=false;
+    el.addEventListener('pointerdown',e=>{entering=e.target instanceof HTMLTextAreaElement&&e.target!==document.activeElement;});
+    el.addEventListener('focusin',e=>{if(e.target instanceof HTMLTextAreaElement)selectGap(e.target);});
+    el.addEventListener('click',e=>{
+        if(entering&&e.target instanceof HTMLTextAreaElement)selectGap(e.target);
+        entering=false;
+        const b=(e.target as Element).closest('button');
+        if(!b||busy)return;
+        const d=b.dataset;
+        if(d.needsGroup)change(d.needsGroup);
+        if(d.list!==undefined){el.classList.remove('show-detail');list.querySelector<HTMLElement>('[aria-current=true]')?.focus();}
+        if(d.next!==undefined&&group)change(all[(all.indexOf(group)+1)%all.length].key);
+        if(d.more!==undefined){
+            const previous=main.querySelectorAll('article').length;
+            unfolded.add(current);render();
+            main.querySelectorAll('summary')[previous]?.focus();
+        }
+        if(d.prepare!==undefined)void prepare();
+        if(d.filter||d.clear!==undefined){
+            filter=d.filter||'all';
+            if(!d.filter){query='';el.querySelector('input')!.value='';}
+            change('');
+        }
+        if(d.write!==undefined&&draft){
+            draft.body='';
+            const field=main.querySelector('textarea')!;
+            field.value='';field.focus();sync();
+        }
+        if(d.selectAll!==undefined&&draft){
+            const clear=checked().length===eligible.length;
+            draft.selected=clear?new Set():new Set(eligible.map(token));
+            if(!clear)unfolded.add(current);
+            render();main.querySelector<HTMLElement>('[data-select-all]')?.focus({preventScroll:true});
+        }
+        if(d.mix!==undefined&&group){
+            const first=group.items[0];
+            combined=combined===first.projectId?'':first.projectId;
+            change(groups([first],combined)[0].key);
+        }
+        const j=find(b);
+        if(d.runOp&&j)void run(j,d.runOp);
+    });
+    if(deepLink)el.classList.add('show-detail');
+    render();
+    if(deepLink)main.querySelector('details[open]')?.scrollIntoView({block:'nearest'});
+    return (next:Guild)=>{
+        if(signal.aborted)return;
+        const same=JSON.stringify(next.attention)===JSON.stringify(g.attention)&&decisionCount(next)===decisionCount(g)&&
+            next.assistant.connected===g.assistant.connected&&next.assistant.paired===g.assistant.paired;
+        g=next;
+        if(same||busy)return;
+        const active=document.activeElement,writing=active instanceof HTMLTextAreaElement&&main.contains(active);
+        const old=current,top=main.scrollTop,previous=draft;
+        render();
+        if(current===old){
+            if(writing&&draft===previous){
+                const field=main.querySelector('textarea');
+                field?.focus({preventScroll:true});
+                field?.setSelectionRange(active.selectionStart,active.selectionEnd);
+            }
+            main.scrollTop=top;
+        }
+    };
+}

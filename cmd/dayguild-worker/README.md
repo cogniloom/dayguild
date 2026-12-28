@@ -150,9 +150,9 @@ dayguild execution status
 
 This enables assignments to edit local project files, run commands, test changes and search the web. Codex reviews requests for additional access. Work, reviews and coordination consume the connected account's allowance. The worker checks the effective project, sandbox and automatic reviewer before starting a turn. An unavailable or denied review never silently enables unrestricted access.
 
-Each project gets its own initially empty folder under the user's Dayguild folder. In **Codex → Agent execution → Configure on this computer**, find the ID of an active project. Use `dayguild execution status PROJECT_ID` to print its folder. To work with an existing checkout, run `dayguild execution bind PROJECT_ID FOLDER` locally. Binding changes the folder used for future tasks and leaves existing files in place. Only choose a trusted project directory whose contents may be processed by Codex. Avoid directories with credentials, private data or unrelated work. Different projects cannot share overlapping directories. Use `dayguild execution unbind PROJECT_ID` to return to the project's managed folder.
+To configure a local override, use the following controls. In **Codex → Agent execution → Configure on this computer**, find the ID of an active project. Use `dayguild execution status PROJECT_ID` to print its folder. To work with an existing checkout, run `dayguild execution bind PROJECT_ID FOLDER` locally. Binding changes the folder used for future tasks and leaves existing files in place. Only choose a trusted project directory whose contents may be processed by Codex. Avoid directories with credentials, private data or unrelated work. Different projects cannot share overlapping directories. Use `dayguild execution unbind PROJECT_ID` to return to the project's managed folder.
 
-The default is four parallel sessions. Append a number from 1 to 4 to set the limit, as in `dayguild execution approve-for-me 2`. Work in a given project runs in sequence. Dawn checks eligible blocked tasks when ordinary work runs out. Independent QA receives a fresh thread with a read-only project and temporary build space. Existing human reviews remain required. The background work, automatic closure and hiring controls are separate. Unconfirmed outcomes require reconciliation.
+The default is four parallel sessions. Append a number from 1 to 4 to set the limit, as in `dayguild execution approve-for-me 2`. By default, work in a given project runs in sequence. Dawn checks eligible blocked tasks when ordinary work runs out. Independent QA receives a fresh thread with a read-only project and temporary build space. Existing human reviews remain required. The background work, automatic closure and hiring controls are separate. Unconfirmed outcomes require reconciliation.
 
 Use `dayguild execution autonomy off` to pause automatic coordination and QA while keeping tools, or `dayguild execution autonomy on` to resume. Use `dayguild execution off` to remove local execution settings and mappings. It does not erase project files. Only the paired computer can enable execution. Hosted API-key workers, scoped tokens and older gateways do not support it.
 
@@ -173,3 +173,28 @@ Matching assignment prompts include up to 12 explicitly named text files, 32 KiB
 Run `go test -race ./internal/codex -run TestSubscriptionPipeline` for a simulated device approval, connected status, model catalog, reply, blocked task, disconnect and signed-out check. For the real CLI protocol check use a network-disabled sandbox with Codex 0.179.0 on PATH and run `DAYGUILD_TEST_CLI=1 go test -count=1 -v ./internal/codex -run CLI`. That test expects the device-code request to fail at the network boundary and checks ephemeral key storage using a dummy sentinel. It cannot verify live approval or account eligibility.
 
 For full UI exercises against a disposable HTTPS test gateway only, compile `go build -buildvcs=false -o /tmp/dayguild-mockcli/codex ./internal/codex/testdata/fake` and prepend that directory to PATH for the worker process only. Use separate temporary state and a dedicated test pairing. The simulated code TEST-ONLY completes after four seconds without visiting any URL. This fake models a successful exchange and must never be installed on a real worker.
+
+### Link a working folder from the WebUI
+
+With execution enabled, open **Agents & Codex → Project workspaces**. Each unlinked project has a private working folder that Connect creates on first use. Register your sources once on the paired computer while it is idle. Choose either method for each source.
+
+* Run `dayguild execution sources OWNER/APP OWNER/SITE` to create two independent working copies with the computer's GitHub access. Supply names in place of the examples. Connect does not pull over existing changes.
+* From a trusted development folder, run `dayguild execution source APP .`. The agent can edit this folder directly. Keep credentials and unrelated files outside it.
+
+The private list shows the labels you registered. A project name match is a suggestion. Check the folders and computer in **Link matches**, or pick a folder for a single project. A folder belongs to one project at a time. **Ready** means the paired computer acknowledged the mapping. It does not guarantee that builds, service logins or test devices are available. Dawn may recheck eligible tasks waiting on missing sources using your Codex allowance. A link does not approve any other action.
+
+**Unlink** leaves the working files intact. Use `dayguild execution remove-source LABEL` to withdraw a folder from the list on that computer. Local overrides made with `execution bind` still take precedence. The legacy `execution status PROJECT_ID` lookup reports only the local binding or default folder. Use the WebUI for managed links and `dayguild execution status` for the label-to-folder list.
+
+### Run independent issues in parallel
+
+For clean Git repositories, run `dayguild execution isolation on` while idle before linking. This setting applies to all WebUI links on the computer. Changing it holds existing links until restored or explicitly relinked. Use `dayguild execution isolation off` for folders that need an existing local development environment.
+
+Each issue starts from the local committed HEAD in a separate private, detached Git checkout. Subsequent turns, handoffs and QA reuse that issue's files. Two agents never write to the same issue at the same time within a member's queue. Existing copies stay on disk. They do not automatically pull, merge or publish. Allow disk space for a full copy per issue. Untracked files, local dependencies, submodule contents and remote credentials are not copied. Use a full, clean checkout without shared object stores or executable filters.
+
+### Publish results from a linked project
+
+Connect can send declared media directly to the project owner's private storage. Enable this separately on the paired computer with `dayguild execution publish PROJECT_ID https://project.account.workers.dev`. Optional source and playable build grants are described in [the publishing guide](../../docs/publisher.md). Use `dayguild execution unpublish PROJECT_ID` to remove local permission.
+
+### Resolve a stopped run
+
+Open **Needs you** on Dawn, in the sidebar or from a project. Start with the largest group. Select only tasks that can use the same new information, then **Send & resume**. Each selected issue receives a shared comment. If delivery stops, check which updates were confirmed before sending more. Approval shares the result with the issue and closes it. Verify any previous side effects before retrying uncertain work. Answer questions and review command requests separately in **Decisions**.

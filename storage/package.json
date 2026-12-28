@@ -1,0 +1,10 @@
+{
+  "name": "dayguild-project-results-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test gateway.test.cjs"
+  },
+  "devDependencies": {
+    "miniflare": "4.20260730.0"
+  }
+}

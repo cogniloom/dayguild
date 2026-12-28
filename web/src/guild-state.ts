@@ -29,7 +29,17 @@ export interface Decision {
     hire?:{name:string;role:string;reason:string};
     followup?:boolean; followupId?:string;followupState?:string;
 }
+export interface Attention extends Run {
+    brief?:{id:string;state:string;text:string};
+    version:number; recordVersion:number; key:string; title:string; agentName:string;
+    projectId:string; awaitEvidence:boolean; needsSource?:boolean; workspaceWait?:string;
+}
 export interface Guild {
+    reviewerProjectId?:string;
+    reviewerProjectName?:string;
+    reviewerPaused?:boolean;
+    sourceAccess?:boolean;
+    attention?:Attention[];
     hiringEnabled?:boolean;
     hiringVersion?:number;
     decisions?:Decision[];
@@ -41,7 +51,7 @@ export interface Guild {
     downloads?:string[];
     id:string; name:string; owner:boolean; userId:string; ledgerUrl:string;
     guilds:{id:string; name:string}[];
-    members:{id:string; name:string; email:string; role:string}[];
+    members:{id:string; name:string; email:string; role:string; reviewerProjectId?:string; sourceAccess?:boolean}[];
     pairBackground?:boolean;
     canCreateGuild?:boolean; limits:{unlimited?:boolean; portfolios:number; projects:number; guests:number};
     setup:{step:number; answers:string[]; question:string; done:boolean};
@@ -84,7 +94,7 @@ export function usageWait(g:Guild) {
 export function visibleGuildWork(g:Guild, paused:ReadonlySet<string>):Guild {
     if (!paused.size) return g;
     const visible = (item:{projectId?:string}) => !item.projectId || !paused.has(item.projectId);
-    return {...g, jobs:g.jobs.filter(visible), notifications:g.notifications.filter(visible),
+    return {...g, attention:g.attention?.filter(visible), jobs:g.jobs.filter(visible), notifications:g.notifications.filter(visible),
         decisions:g.decisions?.filter(visible), decisionFollowups:g.decisionFollowups?.filter(visible),
         answeredDecisions:g.answeredDecisions?.filter(visible)};
 }

@@ -1,3 +1,5 @@
+import {attentionCall,mountAttention,updateAttention} from './attention.js';
+import {mountProjectWorkspaces} from './project-workspaces.js';
 import { mountHosts } from './guild-hosts.js';
 import {activityPanel,mountWorkActivity,updateWorkStatus} from './work-activity.js';
 import { mountDecisionInbox, decisionCount, updateDecisionBadges, rememberRecords, forgetDecision } from './decision-inbox.js';
@@ -62,6 +64,8 @@ function stagedNote(g:Guild) {
 }
 
 export const guildPages = {
+    attention:{name:'Needs you',icon:'flag',description:'Unblock agents and approve finished work.'},
+    sources:{name:'Project workspaces',icon:'folder',description:'Choose the files your agents can work on.'},
     decisions:{name:'Decisions',icon:'decisions',description:'Answer agent questions and keep work moving.'},
     dawn:{name:'Dawn',icon:'dawn',description:'Live activity and assignments'},
     'dawn/chat':{name:'Dawn chat',icon:'chat',description:'Ask about a project or start a new one.'},
@@ -89,12 +93,14 @@ async function readGuild(signal?:AbortSignal):Promise<Guild|undefined> {
     }
     if (!response.ok) throw new Error('Unable to open Dayguild. Reload to try again.');
     const value:Guild = await response.json();
-    if (!value.id || !value.assistant || !value.setup) throw new Error('Invalid guild response.');
-    if (guild && (guild.id !== value.id || guild.userId !== value.userId)) {
+    if (!value.id || !value.userId) throw new Error('Invalid guild response.');
+    if (guild && (guild.id !== value.id || guild.userId !== value.userId || guild.reviewerProjectId !== value.reviewerProjectId)) {
         discardNoteReview();
         history.replaceState(null,'','/');location.reload();
         return;
     }
+    if (value.reviewerProjectId) return value;
+    if (!value.assistant || !value.setup) throw new Error('Invalid guild response.');
     value.setup.answers ??= [];
     value.assistant.models ??= [];
     value.notifications ??= [];
@@ -272,6 +278,7 @@ function dawn(g:Guild,ctx:UIContext) {
     const onboarding=g.owner&&!g.setup.done&&!ctx.boot.bases.length;
     return `${onboarding?setup(g):''}
         <p data-stale-runs role="alert" hidden>Live updates are interrupted. Reconnecting…</p>
+        ${attentionCall(g)}
         ${showWork?activityPanel:''}
         <div class="g-stack g-dawn-main">
         <a class="decision-call" href="#decisions" data-decision-call ${decisionCount(g)?'':'hidden'}>
@@ -364,16 +371,42 @@ export function accountSecurity(g:Guild) {
     </article>`;
 }
 
-function members(g:Guild) {
+function invitation(ctx:UIContext) {
+    const projects=ctx.boot.bases.filter(b=>b.kind==='project'&&!b.paused&&!b.archived);
+    const target=globalThis.location?.hash?.split('/')[1];
+    // A stale project link must never turn into a full-Guild invitation.
+    const scope=target||(projects.length===1?projects[0].id:'');
+    const options=projects.map(p=>option(p.id,'Project reviewer · '+p.name,scope)).join('');
+    return `<form data-op="invite" class="pr-invite">
+        <h3>Invite a member</h3>
+        ${field('Access',`<select name="projectId" required><option value="">Choose access</option>${options}${option('/','Guild editor',scope)}</select>`)}
+        <div data-reviewer-scope>
+            <p>Reviewers can file issues, comment, review media and download builds in this project. They can’t edit existing issues or start agents.</p>
+            ${check('sourceAccess','Also allow published source files and code diffs',false)}
+        </div>
+        <p data-editor-scope>Editors can work across the Guild, subject to your access policy. Choose a project reviewer to limit access to one project.</p>
+        ${field('Guest email','<input required type="email" name="email" autocomplete="off">')}${submit('Send invitation')}
+    </form>`;
+}
+function syncInvitation(form:HTMLFormElement) {
+    const scope=$<HTMLSelectElement>('select[name=projectId]',form).value;
+    const reviewer=!!scope&&scope!=='/';
+    $<HTMLElement>('[data-reviewer-scope]',form).hidden=!reviewer;
+    $<HTMLElement>('[data-editor-scope]',form).hidden=scope!=='/';
+    $<HTMLInputElement>('[name=sourceAccess]',form).checked=false;
+}
+function members(g:Guild,ctx:UIContext) {
+    const role=(m:Guild['members'][number])=>g.owner&&m.reviewerProjectId?
+        'Reviewer · '+(ctx.boot.bases.find(b=>b.id===m.reviewerProjectId)?.name||'Unavailable project')+(m.sourceAccess?' · Source files included':''):m.role;
     return `<div class="g-stack">
         <article class="g-card"><h2>${esc(g.name)}</h2>
         <p>${g.limits.unlimited?'No public beta plan limits':`Guild limits · ${esc(g.limits.portfolios)} portfolios · ${esc(g.limits.projects)} projects · ${esc(g.limits.guests)} guests`}</p>
         ${g.owner?`<form data-op="rename">${field('Guild name',`<input name="name" required value="${esc(g.name)}">`)}${submit('Rename guild')}</form>`:''}
         </article>
         <article class="g-card"><div class="g-line"><h2>Members</h2>${link('Connected hosts','#hosts')}</div>
-        ${g.members.map(m=>`<div class="g-line"><strong>${esc(m.name)}</strong> ${esc(m.email)}<small>${esc(m.role)}</small>
+        ${g.members.map(m=>`<div class="g-line"><strong>${esc(m.name)}</strong> ${esc(m.email)}<small>${esc(role(m))}</small>
         ${g.owner&&m.id!==g.userId&&m.role!=='owner'?action('Remove','remove',m.id):''}</div>`).join('')}
-        ${g.owner?`<form data-op="invite">${field('Guest email','<input required type="email" name="email">')}${submit('Send invitation')}</form>`:''}
+        ${g.owner?invitation(ctx):''}
         </article>
         ${memoryPanel(g)}</div>
         <aside class="g-stack">${accountSecurity(g)}<article class="g-card"><h3>Feature requests</h3>
@@ -515,7 +548,7 @@ function profiles(g:Guild,ctx:UIContext) {
 
 function notifications(g:Guild) {
     const available = !!g.pushKey && 'PushManager' in window && 'Notification' in window && 'serviceWorker' in navigator;
-    return `<div class="g-stack">${g.notifications.some(n=>!n.read)?action('Mark all as read','read'):''}
+    return `<div class="g-stack">${attentionCall(g)}${g.notifications.some(n=>!n.read)?action('Mark all as read','read'):''}
         ${g.notifications.map(n=>`<article class="g-card"><div class="g-line"><strong>${esc(n.title)}</strong><small>${when(n.at)}</small></div>
         <p class="g-text">${esc(n.body)}</p>${['Decision needed','Codex has a question'].includes(n.title)?link('Open Decisions','#decisions'):''}${n.read?'':action('Mark as read','read',n.id)}</article>`).join('')||'<p>No notifications yet.</p>'}
         </div><aside class="g-card"><h3>Delivery</h3><form data-op="preferences">
@@ -552,6 +585,7 @@ let busy = false;
 let pausedProjects:ReadonlySet<string> = new Set();
 let resumePolling:((immediate?:boolean)=>void)|undefined;
 function updateBadge(g:Guild) {
+    updateAttention(g);
     updateWorkStatus(g);
     updateDecisionBadges(g);
     const count = g.notifications.filter(n=>!n.read).length;
@@ -607,7 +641,7 @@ export function watchGuild() {
         finally {
             const pending = guild?.jobs.some(j=>['running','queued'].includes(j.state)) || guild?.assistant.device ||
                 (location.hash==='#codex'&&guild?.assistant.paired&&!guild.assistant.online);
-            if(guild&&ticket===version)timer=window.setTimeout(poll,pending?1800:document.querySelector('[data-work-activity]')?5000:30000);
+            if(guild&&ticket===version)timer=window.setTimeout(poll,pending?1800:document.querySelector('[data-work-activity], .needs')?5000:30000);
         }
     }
     resumePolling=(immediate=false)=>{clearTimeout(timer);timer=window.setTimeout(poll,immediate?0:guild?.jobs.some(j=>j.state==='running'||j.state==='queued')?1200:5000);};
@@ -633,6 +667,18 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
     const current = await readGuild(signal);
     if (!current || signal.aborted) return;
     guild = current;
+    if(page==='sources'){
+        updateBadge(current);
+        await mountProjectWorkspaces(root,ctx,current,signal);
+        return;
+    }
+    if(page==='attention'){
+        updateBadge(current);
+        const refresh=mountAttention(root,current,signal);
+        refreshCurrent=()=>{if(guild&&!signal.aborted)refresh(guild);};
+        signal.addEventListener('abort',()=>{refreshCurrent=undefined;},{once:true});
+        return;
+    }
     if(page==='hosts'){
         updateBadge(current);
         mountHosts(root,current,signal);
@@ -684,12 +730,14 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
     function draw(g:Guild) {
         shown = g;
         updateBadge(g);
-        const body = review || (page==='account'?accountSecurity(g):page==='guild'?members(g):page==='notifications'?notifications(g):
+        const body = review || (page==='account'?accountSecurity(g):page==='guild'?members(g,ctx):page==='notifications'?notifications(g):
             page==='dawn'?dawn(g,ctx):
             page==='dawn/chat'?`${dawnChat(g,modelFields(g,empty,'dawn'))}<div class="g-stack g-feed" data-runs>${runs(g,ctx,page)}</div>`:
             page==='codex'?codex(g,ctx):profiles(g,ctx));
         const activity=root.querySelector<HTMLElement>('[data-work-activity]');
         root.innerHTML = `<section class="guild-ui${page==='dawn/chat'?' dawn-page':page==='dawn'?' dawn-status':''}">${body}</section>`;
+        const invite=root.querySelector<HTMLFormElement>('form[data-op=invite]');
+        if(invite)syncInvitation(invite);
         if(page==='dawn/chat')bindChat(root,signal,g);
         if(page==='dawn'&&!activity&&globalThis.location?.hash==='#dawn')root.scrollTop=0;
         if(activity)root.querySelector('[data-work-activity]')?.replaceWith(activity);
@@ -707,6 +755,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
         }
     }
     draw(current);
+    if(page==='guild'&&globalThis.location?.hash?.startsWith('#guild/'))root.querySelector<HTMLInputElement>('form[data-op=invite] [name=email]')?.focus();
     refreshCurrent = ()=>{
         if(guild && !signal.aborted){
             updateDecisionBadges(guild);
@@ -728,7 +777,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                 root.querySelectorAll<HTMLElement>(':is([data-runs],[data-transcript]) .g-model').forEach(el=>{
                     if(!el.closest('form[data-dirty=true],form:focus-within'))updateModel(currentGuild,el);
                 });
-                const stable=(g:Guild)=>JSON.stringify({...g,jobs:[],jobCounts:undefined,assignmentCounts:undefined,threads:[],notifications:[],assistant:{...g.assistant,features:null}});
+                const stable=(g:Guild)=>JSON.stringify({...g,jobs:[],attention:undefined,jobCounts:undefined,assignmentCounts:undefined,threads:[],notifications:[],assistant:{...g.assistant,features:null}});
                 if(stable(shown)===stable(guild)){shown=guild;return;}
             }
         }
@@ -760,6 +809,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
     },{signal});
     root.addEventListener('change',event=>{
         const target = event.target as HTMLInputElement;
+        if(target.name==='projectId'&&target.form?.dataset.op==='invite')syncInvitation(target.form);
         const el = target.closest<HTMLElement>('.g-model');
         if(el) updateModel(shown,el);
     },{signal});
@@ -880,7 +930,12 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                     break;
                 case 'profile':await post(op,{resourceId:id,instructions:get('instructions'),...preference});break;
                 case 'config':await post(op,{...preference,background:data.has('background'),autoClose:data.has('autoClose')});break;
-                case 'invite':await post(op,{email:get('email')});break;
+                case 'invite':{
+                    const projectId=get('projectId');
+                    if(!projectId)throw new Error('Choose a project or a Guild editor invitation.');
+                    await post(op,{email:get('email'),...(projectId==='/'?{}:{projectId,sourceAccess:data.has('sourceAccess')})});
+                    break;
+                }
                 case 'create':await post(op,{});break;
                 case 'rename':await post(op,{name:get('name')});break;
                 case 'switch':case 'remove':case 'read':await post(op,{id});break;

@@ -25,6 +25,8 @@ Personal Connect uses your matching local Codex profile and connected tools by d
 
 The public beta includes one Guild, one portfolio, five projects and up to three invited teammates. Model access and usage limits come from your provider. The hosted runner uses a separately supplied API key. [Rembero](https://rembero.com/) memory is optional. Approving identity access shares no notes. You choose and preview a specific note before using it with an agent.
 
+Use [project reviewers and private results](docs/project-results.md) to invite a teammate to one project and share selected media or playable builds through the project owner’s storage.
+
 Open **Agents & Codex → Connected hosts** to check the last reported version of each Dayguild Connect installation. Guild owners see the whole Guild. Other members see their own installations. Use **Update** to get the matching package and [resume the service](https://dayguild.com/docs/update/) on the selected computer.
 
 ## Bring existing tasks

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,7 +13,7 @@ import (
 	"github.com/cogniloom/dayguild/internal/codex"
 )
 
-var executionUsage = errors.New("Use execution approve-for-me [1-4], execution bind PROJECT_ID FOLDER, execution unbind PROJECT_ID, execution autonomy on|off, execution status, or execution off")
+var executionUsage = errors.New("Use execution approve-for-me [1-4], execution sources OWNER/REPO ..., execution source LABEL FOLDER, execution remove-source LABEL, execution bind PROJECT_ID FOLDER, execution unbind PROJECT_ID, execution autonomy on|off, execution isolation on|off, execution publish PROJECT_ID HTTPS_ORIGIN [ABSOLUTE_PACKAGER] [--source], execution unpublish PROJECT_ID, execution status, or execution off")
 
 // Local execution authority belongs to this pairing only. New pairings,
 // hosted claims and remote project text cannot enroll a computer.
@@ -49,6 +50,9 @@ func configureExecution(w *codex.Worker, args []string) error {
 		return executionUsage
 	}
 	x := w.Execution
+	x.Projects = maps.Clone(x.Projects)
+	x.Sources = maps.Clone(x.Sources)
+	x.Publishers = maps.Clone(x.Publishers)
 	switch {
 	case args[0] == "off" && len(args) == 1:
 		x = codex.Execution{}
@@ -78,8 +82,51 @@ func configureExecution(w *codex.Worker, args []string) error {
 		x.Root, x.Mode, x.Parallel = root, "auto_review", count
 	case x.Mode != "auto_review":
 		return errors.New("Enable execution with approve-for-me first")
+	case args[0] == "publish" && len(args) >= 3 && len(args) <= 5:
+		source := args[len(args)-1] == "--source"
+		if source {
+			args = args[:len(args)-1]
+		}
+		if len(args) < 3 || len(args) > 4 {
+			return executionUsage
+		}
+		packager := ""
+		if len(args) == 4 {
+			packager = args[3]
+		}
+		pub, err := codex.NewResultPublisher(args[2], packager, source)
+		if err != nil {
+			return err
+		}
+		if x.Publishers == nil {
+			x.Publishers = map[string]codex.ResultPublisher{}
+		}
+		x.Publishers[args[1]] = pub
+	case args[0] == "unpublish" && len(args) == 2:
+		if _, ok := x.Publishers[args[1]]; !ok {
+			return errors.New("No result publisher for this project")
+		}
+		delete(x.Publishers, args[1])
+	case args[0] == "isolation" && len(args) == 2 && (args[1] == "on" || args[1] == "off"):
+		x.Isolated = args[1] == "on"
 	case args[0] == "autonomy" && len(args) == 2 && (args[1] == "on" || args[1] == "off"):
 		x.Autonomy = args[1] == "on"
+	case args[0] == "source" && len(args) == 3 || args[0] == "sources" && len(args) >= 2:
+		if x.Sources == nil {
+			x.Sources = map[string]string{}
+		}
+		if args[0] == "source" {
+			if err := addCheckout(&x, args[1], args[2]); err != nil {
+				return err
+			}
+		} else if err := cloneSources(&x, args[1:]); err != nil {
+			return err
+		}
+	case args[0] == "remove-source" && len(args) == 2:
+		if _, ok := x.Sources[args[1]]; !ok {
+			return errors.New("Unknown source label")
+		}
+		delete(x.Sources, args[1])
 	case args[0] == "bind" && len(args) == 3:
 		path, err := filepath.Abs(args[2])
 		if err != nil {
@@ -108,6 +155,9 @@ func configureExecution(w *codex.Worker, args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(b) > 256<<10 {
+		return errors.New("Too many local workspace settings")
+	}
 	if err := writePrivate(executionPath(*w), b); err != nil {
 		return err
 	}
@@ -121,6 +171,16 @@ func executionStatus(x codex.Execution) {
 		return
 	}
 	fmt.Printf("Approve for me · up to %d simultaneous runs · Dawn and independent QA enabled %t\nProject workspaces under %s\n", x.Parallel, x.Autonomy, x.Root)
+	fmt.Printf("Per-issue isolation for linked Git checkouts: %t\n", x.Isolated)
+	if x.Isolated {
+		fmt.Println("Each issue keeps a private copy of the clean local HEAD. Changes stay in that copy until you merge them.")
+	}
+	for id, pub := range x.Publishers {
+		fmt.Printf("  Project %s publishes declared review files to %s · playable builds %t · source and diffs %t\n", id, pub.Origin, pub.Packager != "", pub.Source)
+	}
+	for name, path := range x.Sources {
+		fmt.Printf("  Available in Project workspaces: %s  %s\n", name, path)
+	}
 	for id, path := range x.Projects {
 		fmt.Printf("  %s  %s\n", id, path)
 	}

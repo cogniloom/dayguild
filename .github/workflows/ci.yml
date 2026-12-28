@@ -71,6 +71,11 @@ jobs:
           test -z "$(gofmt -l cmd internal scripts web)"
       - name: Verify Connect repair and resume with an offline test bundle
         run: python3 tests/connect_installer.py
+      - name: Exercise private project storage and the Connect transfer protocol
+        run: |
+          npm ci --prefix storage --ignore-scripts --no-audit
+          npm --prefix storage test
+          DAYGUILD_TEST_MINIFLARE=1 NODE_PATH="$PWD/storage/node_modules" go test -mod=vendor -race -count=1 -run '^TestResultMiniflare$' ./internal/codex
       - name: Test web and server with SQLCipher
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev

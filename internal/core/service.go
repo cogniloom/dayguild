@@ -37,6 +37,9 @@ func input[T any](data json.RawMessage) (*T, error) {
 	return &v, nil
 }
 func (s *Service) Bootstrap(p Principal) (map[string]any, error) {
+	if p.Role == "reviewer" {
+		return nil, Forbidden()
+	}
 	if e := s.checkIdentity(p); e != nil {
 		return nil, e
 	}
@@ -67,6 +70,9 @@ func (s *Service) Bootstrap(p Principal) (map[string]any, error) {
 	return out, err
 }
 func (s *Service) Execute(p Principal, op string, data json.RawMessage) (any, error) {
+	if p.Role == "reviewer" {
+		return nil, Forbidden()
+	}
 	if strings.HasPrefix(op, "jobs.") {
 		return s.JobCommand(p, op, data)
 	}
@@ -681,8 +687,9 @@ func (s *Service) execute(p Principal, op string, data json.RawMessage, call *mu
 			result = a
 		case "comments.create":
 			a, e := input[struct {
-				RecordID string `json:"recordId"`
-				Body     string `json:"body"`
+				RecordID  string            `json:"recordId"`
+				Body      string            `json:"body"`
+				Attention *attentionComment `json:"attention,omitempty"`
 			}](data)
 			if e != nil {
 				return e
@@ -697,6 +704,11 @@ func (s *Service) execute(p Principal, op string, data json.RawMessage, call *mu
 			c := &Comment{RecordID: a.RecordID, Body: a.Body, AuthorID: p.ID}
 			if e = t.put("comment", c); e != nil {
 				return e
+			}
+			if a.Attention != nil {
+				if e = t.checkAttentionComment(p, r, c, a.Attention); e != nil {
+					return e
+				}
 			}
 			t.event("comment.added", r.ID, r.Title, nil)
 			result = c
@@ -972,7 +984,9 @@ func saveRecord(t *Tx, r *Record) (*Record, error) {
 	} else if old.Status != r.Status {
 		trigger = "status.changed"
 	}
-	if trigger != "" {
+	// Reviewer-created issues remain unassigned for maintainer triage, even
+	// in a project with an automatic assignment rule.
+	if trigger != "" && t.actor.Role != "reviewer" {
 		rules := all[Rule](t, "rule")
 		sort.Slice(rules, func(i, j int) bool { return rules[i].ID < rules[j].ID })
 		original := clone(*r)

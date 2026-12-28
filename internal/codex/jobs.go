@@ -12,6 +12,10 @@ import (
 )
 
 type Job struct {
+	PublishResults                                                                    bool                                    `json:"publishResults,omitempty"`
+	RecordID                                                                          string                                  `json:"recordId,omitempty"`
+	Isolated                                                                          bool                                    `json:"isolated,omitempty"`
+	WorkspaceSourceID                                                                 string                                  `json:"workspaceSourceId,omitempty"`
 	AgentMCP                                                                          bool                                    `json:"agentMcp,omitempty"`
 	PersonalTools                                                                     bool                                    `json:"personalTools,omitempty"`
 	ChatMCPToken                                                                      string                                  `json:"chatMcpToken,omitempty"`
@@ -146,6 +150,11 @@ func (s *server) catalog(ctx context.Context) ([]Model, error) {
 }
 
 func (w *Worker) run(ctx context.Context, j Job, send emit, e *Event) error {
+	if j.Isolated {
+		if err := w.prepareIssueCheckout(ctx, j); err != nil {
+			return err
+		}
+	}
 	var s *server
 	// Only initialization can be replayed. A failed turn might already have spent usage.
 	for i := 0; i < 3; i++ {
@@ -261,7 +270,7 @@ func (w *Worker) run(ctx context.Context, j Job, send emit, e *Event) error {
 				break
 			}
 			j.Model = m.ID
-			return w.turn(ctx, s, j, send, e)
+			return w.turnWithExports(ctx, s, j, send, e)
 		}
 	}
 	return errors.New("Selected model or reasoning effort unavailable. Refresh Codex settings")

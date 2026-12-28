@@ -138,7 +138,7 @@ func New(c Config) (*Server, error) {
 				return e
 			}
 		}
-		return nil
+		return migrateReviewerScopes(tx)
 	})
 	if e != nil {
 		db.Close()
@@ -267,8 +267,8 @@ func (s *Server) selector() string {
 	}
 	return "dayguild"
 }
-func (s *Server) session(w http.ResponseWriter, r *http.Request, gid, uid string) error {
-	rows, e := s.rows("SELECT a.name,a.email,g.owner FROM accounts a JOIN members m ON m.account=a.id JOIN guilds g ON g.id=m.guild WHERE m.guild=? AND m.account=?", gid, uid)
+func (s *Server) session(w http.ResponseWriter, r *http.Request, gid, uid string, acceptedInvite bool) error {
+	rows, e := s.rows("SELECT a.name,a.email,g.owner,m.reviewer_project,m.source_access FROM accounts a JOIN members m ON m.account=a.id JOIN guilds g ON g.id=m.guild WHERE m.guild=? AND m.account=?", gid, uid)
 	if e != nil {
 		return e
 	}
@@ -281,7 +281,9 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request, gid, uid string
 		return e
 	}
 	defer release()
-	token, e := i.svc.GuildLogin(core.GuildMember{ID: uid, Name: row["name"].(string), Email: row["email"].(string)}, row["owner"] == uid, r.UserAgent())
+	member := core.GuildMember{ID: uid, Name: row["name"].(string), Email: row["email"].(string),
+		ReviewerProjectID: row["reviewer_project"].(string), SourceAccess: row["source_access"].(int64) == 1}
+	token, e := i.svc.GuildLogin(member, row["owner"] == uid, acceptedInvite, r.UserAgent())
 	if e != nil {
 		return e
 	}
@@ -301,6 +303,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, id Identity, invi
 	if strings.TrimSpace(id.Name) == "" || len(id.Name) > 120 {
 		id.Name = "Guild member"
 	}
+	if invite != "" {
+		if err := s.checkReviewerInvite(invite, email); err != nil {
+			return err
+		}
+	}
 	var gid, uid string
 	e := s.registry.Transaction(func(tx *sqlite.Conn) error {
 		uid = core.ID()
@@ -313,7 +320,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, id Identity, invi
 		}
 		uid = rows[0]["id"].(string)
 		if invite != "" {
-			entries, e := tx.Query("SELECT guild FROM invites WHERE hash=? AND email=? AND expires>?", core.HashToken(invite), email, time.Now().Unix())
+			entries, e := tx.Query("SELECT guild,reviewer_project,source_access FROM invites WHERE hash=? AND email=? AND expires>?", core.HashToken(invite), email, time.Now().Unix())
 			if e != nil {
 				return e
 			}
@@ -328,9 +335,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, id Identity, invi
 			if !s.exempt[fmt.Sprint(n[0]["owner"])] && n[0]["n"].(int64) >= int64(s.c.Limits.Guests+1) {
 				return core.Bad("This Guild is full.")
 			}
-			if e = tx.Exec("DELETE FROM invites WHERE hash=?", core.HashToken(invite)); e != nil {
+			// The grant is part of the membership from its first observable
+			// instant, before a local identity or browser session can exist.
+			if e = tx.Exec("INSERT INTO members(guild,account,reviewer_project,source_access) VALUES(?,?,?,?)", gid, uid, entries[0]["reviewer_project"], entries[0]["source_access"]); e != nil {
 				return e
 			}
+			return tx.Exec("DELETE FROM invites WHERE hash=?", core.HashToken(invite))
 		} else {
 			owned, e := tx.Query("SELECT id FROM guilds WHERE owner=? ORDER BY rowid LIMIT 1", uid)
 			if e != nil {
@@ -339,19 +349,56 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, id Identity, invi
 			if len(owned) == 1 {
 				gid = owned[0]["id"].(string)
 			} else {
+				// A returning reviewer without a personal Guild should
+				// land on their project, not an empty onboarding workflow.
+				joined, err := tx.Query("SELECT guild FROM members WHERE account=? AND reviewer_project<>'' ORDER BY rowid LIMIT 1", uid)
+				if err != nil {
+					return err
+				}
+				if len(joined) != 0 {
+					gid = joined[0]["guild"].(string)
+					return nil
+				}
 				gid = core.ID()
 				if e = tx.Exec("INSERT INTO guilds VALUES(?,?,?)", gid, uid, "My Guild"); e != nil {
 					return e
 				}
 			}
 		}
-		return tx.Exec("INSERT OR IGNORE INTO members VALUES(?,?)", gid, uid)
+		return tx.Exec("INSERT OR IGNORE INTO members(guild,account) VALUES(?,?)", gid, uid)
 	})
 	if e != nil {
 		return e
 	}
-	return s.session(w, r, gid, uid)
+	return s.session(w, r, gid, uid, invite != "")
 }
+
+// Hold identity across the Guild read and registry write so a fresh
+// invitation cannot be accepted between them. Never hold it for mail I/O.
+func (s *Server) reconcileRemovals(svc *core.Service, p core.Principal) error {
+	s.identity.Lock()
+	defer s.identity.Unlock()
+	ids, err := svc.RemovedGuildMembers(p)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	return s.removeMemberships(p.TenantID, ids)
+}
+
+func (s *Server) removeMemberships(gid string, ids []string) error {
+	return s.registry.Transaction(func(tx *sqlite.Conn) error {
+		for _, id := range ids {
+			if err := tx.Exec("DELETE FROM members WHERE guild=? AND account=?", gid, id); err != nil {
+				return err
+			}
+			if err := tx.Exec("DELETE FROM hosting WHERE guild=? AND account=?", gid, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 func unauthorized() error { return &core.Problem{Status: 401, Message: "Sign in to Dayguild."} }
 func (s *Server) browser(r *http.Request) (*instance, core.Principal, *core.BrowserSession, func(), error) {
 	empty := func() {}
@@ -383,7 +430,7 @@ func (s *Server) current(r *http.Request) (Identity, error) {
 	}
 	return Identity{Sub: a[0]["sub"].(string), Name: a[0]["name"].(string), Email: a[0]["email"].(string)}, nil
 }
-func (s *Server) invite(ctx context.Context, p core.Principal, address string) error {
+func (s *Server) invite(ctx context.Context, p core.Principal, address, project string, source bool) error {
 	if !p.IsAdmin() {
 		return core.Forbidden()
 	}
@@ -415,12 +462,19 @@ func (s *Server) invite(ctx context.Context, p core.Principal, address string) e
 		if !s.exempt[fmt.Sprint(n[0]["owner"])] && n[0]["n"].(int64) >= int64(s.c.Limits.Guests+1) {
 			return core.Bad("Member and pending invitation limit reached.")
 		}
-		return tx.Exec("INSERT OR REPLACE INTO invites VALUES(?,?,?,?)", digest, p.TenantID, email, time.Now().Add(48*time.Hour).Unix())
+		return tx.Exec("INSERT OR REPLACE INTO invites(hash,guild,email,expires,reviewer_project,source_access) VALUES(?,?,?,?,?,?)", digest, p.TenantID, email, time.Now().Add(48*time.Hour).Unix(), project, source)
 	})
 	if e != nil {
 		return e
 	}
-	e = s.c.Mail.Send(ctx, email, "Your invitation to Dayguild", "Join the Guild with this email address. This invitation expires in 48 hours.\n\n"+s.c.Origin+"/guild/join?token="+token+"\n\nIf you did not expect this invitation, you can ignore it.")
+	intro := "Join the Guild with this email address."
+	if project != "" {
+		intro = "Join as a project reviewer to add issues, comment and review published results."
+		if source {
+			intro += " This invitation includes published source files."
+		}
+	}
+	e = s.c.Mail.Send(ctx, email, "Your invitation to Dayguild", intro+" This invitation expires in 48 hours.\n\n"+s.c.Origin+"/guild/join?token="+token+"\n\nIf you did not expect this invitation, you can ignore it.")
 	if e != nil {
 		s.exec("DELETE FROM invites WHERE hash=?", digest)
 		return &core.Problem{Status: 503, Message: "Invitation could not be sent."}
@@ -516,7 +570,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// heartbeats. Keep this traffic separate from browser/claim quotas.
 		budget = 160 * codex.MaxParallelism
 	}
-	if !s.limit("address/"+host+"/"+fmt.Sprint(budget), budget) {
+	bucket := fmt.Sprint(budget)
+	// Each uncached page loads dozens of JS modules. Keep their requests
+	// out of the per-address budget for worker claims and member actions.
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.HasPrefix(path, "/assets/") {
+		bucket = "assets"
+	}
+	if !s.limit("address/"+host+"/"+bucket, budget) {
 		fail(w, busy())
 		return
 	}
@@ -573,6 +633,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if e := s.pollLink(w, r); e != nil {
 			fail(w, e)
 		}
+		return
+	}
+	if path == "/guild/results/verify" {
+		s.verifyResult(w, r)
 		return
 	}
 	if path == "/guild/worker/mcp" {
@@ -642,8 +706,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, busy())
 		return
 	}
+	// Reviewers use a small, explicit browser API. Do not mount the
+	// regular workspace, stream, account integrations or worker controls.
+	if p.Role == "reviewer" && !reviewerRoute(path, r.Method) {
+		fail(w, core.Forbidden())
+		return
+	}
 	if !strings.HasPrefix(path, "/guild/") {
 		i.handler.ServeHTTP(w, r)
+		return
+	}
+	if r.Method == "GET" && path == "/guild/reviewer/issues" {
+		if e = s.reviewerIssues(w, r, i, p); e != nil {
+			fail(w, e)
+		}
 		return
 	}
 	if r.Method == "GET" && path == "/guild/link/info" {
@@ -671,6 +747,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Disposition", "attachment; filename="+downloads[platform])
 		http.ServeFile(w, r, filepath.Join(s.c.Downloads, platform))
+		return
+	}
+	if path == "/guild/workspaces" && r.Method == "GET" {
+		if e = s.workspaces(w, r, i, p); e != nil {
+			fail(w, e)
+		}
 		return
 	}
 	if path == "/guild/hosts" && r.Method == "GET" {
@@ -716,10 +798,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v["guilds"] = list
+		v["accounts"] = s.c.Accounts
+		if p.Role == "reviewer" {
+			output(w, 200, v)
+			return
+		}
 		v["canCreateGuild"] = s.exempt[p.ID]
 		v["downloads"] = s.availableDownloads()
 		v["ledgerUrl"] = s.c.Ledger
-		v["accounts"] = s.c.Accounts
 		choices, err := s.rows("SELECT choice FROM memory_choice WHERE account=?", p.ID)
 		if err != nil {
 			fail(w, err)
@@ -735,6 +821,24 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != "POST" || r.Header.Get("Origin") != s.c.Origin || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-CSRF-Token")), []byte(b.CSRF)) != 1 {
 		fail(w, core.Forbidden())
+		return
+	}
+	if op, ok := strings.CutPrefix(path, "/guild/results/"); ok {
+		if e = s.handleResults(w, r, i, p, op); e != nil {
+			fail(w, e)
+		}
+		return
+	}
+	if op, ok := strings.CutPrefix(path, "/guild/reviewer/"); ok {
+		if e = s.reviewerWrite(w, r, i, p, op); e != nil {
+			fail(w, e)
+		}
+		return
+	}
+	if path == "/guild/workspaces" && r.Method == "POST" {
+		if e = s.workspaces(w, r, i, p); e != nil {
+			fail(w, e)
+		}
 		return
 	}
 	if path == "/guild/link/approve" {
@@ -779,6 +883,14 @@ func (s *Server) worker(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	switch r.URL.Path {
+	case "/guild/worker/results":
+		if e = s.workerResults(w, r, i, parts[2], token); e == nil {
+			return
+		}
+	case "/guild/worker/workspaces":
+		if e = reportWorkspaces(w, r, i, parts[2], token); e == nil {
+			return
+		}
 	case "/guild/worker/recovery":
 		var reports []codex.ReceiptResult
 		if e = decodeBody(w, r, &reports); e == nil {

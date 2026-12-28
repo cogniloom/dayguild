@@ -176,7 +176,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; manifest-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://github.com")
+	external := ""
+	if s.config.AccountsOrigin != "" {
+		// Only the hosted Guild shell plays content from a project owner's gateway.
+		external = " https://*.workers.dev"
+	}
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; manifest-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"+external+"; media-src 'self'"+external+"; font-src 'self'; connect-src 'self'"+external+"; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://github.com")
 	if s.config.AccountsOrigin != "" && (r.URL.Path == "/" || r.URL.Path == "/index.html") {
 		// A form navigation must send Origin so Accounts can validate sign-out.
 		w.Header().Set("Referrer-Policy", "strict-origin")

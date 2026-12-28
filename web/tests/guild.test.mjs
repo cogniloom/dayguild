@@ -49,7 +49,7 @@ test('runner cannot introduce executable or lookalike login URLs',()=>{
 
 test('native push is bound to the signed-in user and uses CSRF on removal',async()=>{
     const sent=[];
-    globalThis.document=Object.assign(new EventTarget(),{querySelector:()=>null});
+    globalThis.document=Object.assign(new EventTarget(),{querySelectorAll:()=>[],querySelector:()=>null});
     globalThis.window={DayguildPush:{postMessage:message=>{
         sent.push(message);
         if(message==='disable')void window.dayguildNativeToken('android','test-device',true,'member');
@@ -109,7 +109,7 @@ test('guild startup distinguishes legacy, SSO, onboarding and guest runner acces
         members:[{id:'member',name:danger,role:'admin',email:'member@example.test'}],
         ledgerUrl:'javascript:alert(1)'
     };
-    globalThis.document=Object.assign(new EventTarget(),{querySelector:()=>null});
+    globalThis.document=Object.assign(new EventTarget(),{querySelectorAll:()=>[],querySelector:()=>null});
     globalThis.fetch=async(path,options)=>{
         assert.equal(path,'/guild/me');
         assert.equal(options.credentials,'same-origin');
@@ -358,7 +358,7 @@ test('Dayguild security is independent of optional project memory and the plugin
         accounts:'https://account.example.test',ledgerUrl:'https://notes.example.test',
         limits:{portfolios:1,projects:5,guests:3},memoryChoice:''};
     const ctx={boot:{bases:[],resources:[]}};
-    globalThis.document=Object.assign(new EventTarget(),{querySelector:()=>null});
+    globalThis.document=Object.assign(new EventTarget(),{querySelectorAll:()=>[],querySelector:()=>null});
     globalThis.fetch=async(path,init)=>{
         assert.equal(path,'/guild/me','opening the offer must not contact a third party');
         assert.equal(init.credentials,'same-origin');
@@ -422,7 +422,7 @@ test('memory import strips its fragment, previews only once, and requires guild-
     const note={topic:'Design <rules>',project:'Studio',revision:3,body:'<script>bad()</script>\nRemember this.'};
     let stagedGuild='guild1';
     const ctx={boot:{bases:[],resources:[]}};
-    globalThis.document=Object.assign(new EventTarget(),{querySelector:q=>q==='#toasts'?{append(){}}:null,createElement:()=>({remove(){}})});
+    globalThis.document=Object.assign(new EventTarget(),{querySelectorAll:()=>[],querySelector:q=>q==='#toasts'?{append(){}}:null,createElement:()=>({remove(){}})});
     globalThis.window={setTimeout:(fn,delay)=>setTimeout(fn,delay).unref()};
     globalThis.location={hash:''};
     globalThis.history={replaceState:(_,__,path)=>{
