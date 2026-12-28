@@ -58,7 +58,7 @@ Build the web client and Guild service together using Go 1.24 or newer. Back up 
 
 First test with an owner, a new reviewer and two projects in a disposable Guild. Confirm direct links to the sibling fail, create an unassigned issue, publish a small comparison, test seeking and compare a downloaded hash. Stop the publisher and repeat the read. Remove the reviewer and retry a previously copied URL. Test a real packaged game on a second, clean machine before promoting it.
 
-Run the storage checks from the repository root with Node 22 or newer and the repository's Go test prerequisites installed.
+Run the storage checks from the repository root with Node 22.19 or newer and the repository's Go test prerequisites installed.
 
 ```sh
 npm ci --prefix storage --ignore-scripts --no-audit

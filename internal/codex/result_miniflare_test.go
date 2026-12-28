@@ -82,7 +82,7 @@ func TestResultMiniflare(t *testing.T) {
 		}
 		resp, err := transport.RoundTrip(req)
 		if err != nil {
-			t.Fatal("loopback request failed")
+			t.Fatalf("loopback TLS: %v", err)
 		}
 		resp.Body.Close()
 		if resp.StatusCode != want {
@@ -195,16 +195,17 @@ func resultMiniflare(t *testing.T, ctx context.Context, secret []byte) *http.Tra
 		t.Fatal("temporary TLS keypair")
 	}
 	const launch = `
-const {Miniflare, Response} = require("miniflare");
+const {Miniflare, Response, convertV4MiniflareOptions} = require("miniflare");
 const {join,resolve} = require("node:path");
+const {readFileSync} = require("node:fs");
 (async()=>{
  const dir = process.argv[1];
- const mf = new Miniflare({
+ const mf = new Miniflare(convertV4MiniflareOptions({
    modules:true,scriptPath:resolve("storage/gateway.mjs"),compatibilityDate:"2025-11-01",
-   host:"127.0.0.1",port:0,https:true,httpsKeyPath:join(dir,"key.pem"),httpsCertPath:join(dir,"cert.pem"),
+   host:"127.0.0.1",port:0,https:true,httpsKey:readFileSync(join(dir,"key.pem"),"utf8"),httpsCert:readFileSync(join(dir,"cert.pem"),"utf8"),
    r2Buckets:["RESULTS"],bindings:{RESULTS_SIGNING_KEY:process.env.TEST_STORAGE_KEY},
    outboundService:async()=>new Response(null,{status:403}),
- });
+ }));
  console.log((await mf.ready).href);
  process.stdin.resume();
  process.stdin.once("end",async()=>{await mf.dispose();process.exit(0)});

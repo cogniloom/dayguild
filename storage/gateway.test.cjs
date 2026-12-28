@@ -1,7 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {randomBytes, createHash, createHmac} = require('node:crypto');
-const {Miniflare, Response} = require('miniflare');
+const {Miniflare, Response, convertV4MiniflareOptions} = require('miniflare');
 const {join} = require('node:path');
 const secret = randomBytes(32);
 const sign = msg => createHmac('sha256', secret).update(msg).digest('hex');
@@ -16,7 +16,7 @@ const url = grant => {
 const options = (method, body) => ({method, body, headers: body ? {'content-length':String(Buffer.byteLength(body))} : {}});
 test('private R2 gateway verifies contents, range reads and live revocation', async t => {
     let enabled = true, checks = 0;
-    const mf = new Miniflare({
+    const mf = new Miniflare(convertV4MiniflareOptions({
         modules: true, scriptPath: join(__dirname, 'gateway.mjs'), compatibilityDate:'2025-11-01',
         r2Buckets: ['RESULTS'], bindings: {RESULTS_SIGNING_KEY:secret.toString('hex')},
         outboundService: async req => {
@@ -28,7 +28,7 @@ test('private R2 gateway verifies contents, range reads and live revocation', as
             checks++;
             return new Response(null, {status:enabled ? 204 : 403});
         },
-    });
+    }));
     t.after(() => mf.dispose());
     for (const size of [100, 16*1024*1024+53]) {
         const data = Buffer.alloc(size,7);
@@ -87,7 +87,7 @@ test('cleanup waits for age, signed withdrawal and a matching version, skips oth
     const decisions=[];
     const prefix='dayguild/v1/'+guild+'/project/'+'a'.repeat(24)+'/';
     const old=prefix+'1'.repeat(24), pinned=prefix+'2'.repeat(24), unknown='something/private';
-    const mf=new Miniflare({
+    const mf=new Miniflare(convertV4MiniflareOptions({
         modules:true,scriptPath:join(__dirname,'gateway.mjs'),compatibilityDate:'2025-11-01',
         r2Buckets:['RESULTS'],bindings:{RESULTS_SIGNING_KEY:secret.toString('hex'),RESULTS_ORIGIN:aud,RESULTS_RETENTION_DAYS:'30'},
         outboundService:async req=>{
@@ -103,7 +103,7 @@ test('cleanup waits for age, signed withdrawal and a matching version, skips oth
             decisions.push(grant.key);
             return new Response(null,{status:grant.key===old?204:403});
         },
-    });
+    }));
     t.after(()=>mf.dispose());
     const bucket=await mf.getR2Bucket('RESULTS');
     for (const key of [old,pinned,unknown]) await bucket.put(key,'test');
