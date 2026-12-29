@@ -10,6 +10,9 @@ import (
 // AgentID remains the assignee for authorization, version checks and routing.
 // A fresh QA thread deliberately inherits no author profile or conversation.
 func (j *GuildJob) workerRole() string {
+	if j.RepairFrom != "" {
+		return j.RepairAgent
+	}
 	switch j.AutonomyRole {
 	case "dawn":
 		return "dawn"
@@ -40,6 +43,11 @@ func (next *GuildJob) continueRole(j *GuildJob) {
 	next.RequireReview = j.RequireReview
 	if j.DelegationVersion > 0 {
 		next.PriorTurns = max(next.PriorTurns, j.Turns+j.PriorTurns)
+	}
+	// A real member update starts a fresh assignment after a specialist
+	// check. Never transfer its private submission to ordinary public QA.
+	if j.RepairCheck != "" {
+		return
 	}
 	// An approved deployment can only run once. Answers and evidence can
 	// trigger a new investigation, never inherit execution authorization.
@@ -122,6 +130,10 @@ func (t *Tx) startAutonomy(j *GuildJob, r *Record, role string, requireReview bo
 	next := assignmentJob(j.Owner, r, j.AgentID)
 	next.Workspace = j.Workspace
 	next.AutonomyRole, next.AutonomyFrom = role, j.ID
+	if role == "qa" && j.RepairFrom != "" {
+		next.RepairCheck, next.DelegationVersion = j.RepairCheck, j.DelegationVersion
+		next.Runner, next.InstallationID, next.AutonomyEnabled, next.NoReplay = j.Runner, j.InstallationID, true, true
+	}
 	if next.releaseStage() {
 		next.DelegationVersion = j.DelegationVersion
 	}

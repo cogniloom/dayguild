@@ -52,7 +52,7 @@ func (j *GuildJob) briefSource(a *GuildPrivate) string {
 // Only consider a settled exception visible to this member. A prior
 // delegated task cannot transfer its context to a replacement grant.
 func (j *GuildJob) needsBrief(a *GuildPrivate) bool {
-	if j.Owner != a.ID || j.Kind != "task" || j.Turns == 0 || j.Lease != "" ||
+	if j.RepairCheck != "" || j.Owner != a.ID || j.Kind != "task" || j.Turns == 0 || j.Lease != "" ||
 		j.TokenID != "" || j.TokenScope != "" || j.releaseStage() || j.Deployment != nil ||
 		j.Question != nil || j.Hire != nil || j.Pending != nil || j.Decision != nil ||
 		j.MemoryGeneration != a.MemoryGeneration || j.DelegationVersion != 0 && !j.currentGrant(a) {

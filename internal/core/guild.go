@@ -923,6 +923,14 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 				AutonomyRole: j.AutonomyRole, Superseded: superseded[j.ID], Working: j.activelyWorking(now),
 				Model: j.Model, Effort: j.Effort, ProjectID: projectID, ProjectName: projectName, ProjectCreated: j.ProjectCreated, HandoffName: handoff, WaitingForBackground: j.waitingForConnection(), UpdatedAt: j.UpdatedAt, QueuePosition: positions[j.ID],
 				Followup: j.Question != nil && t.isDecisionFollowup(j), TurnRef: j.TurnRef, Activity: j.Activity, Question: j.Question, Interactive: j.Interactive, Pending: pending, ConversationID: j.ConversationID, ID: j.ID, Kind: j.Kind, State: j.State, AgentID: j.AgentID, RecordID: j.RecordID, Input: j.Input, Text: j.Text, At: j.At}
+			if j.RepairFrom != "" && t.canEntity(p, "resource", t.raw("resource", j.RepairAgent), false) {
+				job.AgentID = j.RepairAgent
+				if detail != nil {
+					if agent, err := get[Resource](t, "resource", j.RepairAgent); err == nil {
+						detail.AgentName = agent.Name
+					}
+				}
+			}
 			if inHistory {
 				// Show only this task's evidence in the owner's personal history.
 				// Keep the shared comment and correction prompt free of QA output.

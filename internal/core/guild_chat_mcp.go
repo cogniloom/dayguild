@@ -130,7 +130,7 @@ type guildMCPLease struct {
 }
 
 func (j *GuildJob) mcpCanWrite(p Principal) bool {
-	return j.AgentMCP && (j.Kind == "chat" || j.Kind == "task") && p.CanWrite() && !j.readOnlyReview() &&
+	return j.RepairFrom == "" && j.AgentMCP && (j.Kind == "chat" || j.Kind == "task") && p.CanWrite() && !j.readOnlyReview() &&
 		(j.TokenID == "" && j.TokenScope == "" || j.TokenID != "" && (j.TokenScope == "write" || j.TokenScope == "admin"))
 }
 

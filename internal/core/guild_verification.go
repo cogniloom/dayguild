@@ -157,12 +157,15 @@ func (t *Tx) verificationPrompt(p Principal, j *GuildJob, latest map[decisionAss
 // A closed sibling makes the original grouped report stale. Retain the
 // remaining per-issue advice only while its own inputs and access still match.
 func (t *Tx) attachVerification(p Principal, j *GuildJob, latest map[decisionAssignment]*GuildJob, current map[string]*guildAttentionDetail) {
-	if !slices.ContainsFunc(j.BriefTargets, func(v attentionComment) bool { return current[v.ID] != nil }) || t.currentBrief(p, j, latest) == "" {
+	if !slices.ContainsFunc(j.BriefTargets, func(v attentionComment) bool { return current[v.ID] != nil }) || len(j.VerificationInputs) == 0 && t.currentBrief(p, j, latest) == "" {
 		return
 	}
 	for _, target := range j.BriefTargets {
 		d := current[target.ID]
 		if d == nil || d.Version != target.Version || d.RecordVersion != target.RecordVersion {
+			continue
+		}
+		if len(j.VerificationInputs) > 0 && !t.currentVerificationInput(p, j, target, latest) {
 			continue
 		}
 		v := guildVerification{State: "failed"}

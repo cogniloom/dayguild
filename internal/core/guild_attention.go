@@ -109,7 +109,14 @@ func (t *Tx) attentionDetail(p Principal, a *GuildPrivate, j *GuildJob, recovery
 	if !canUpdate {
 		advice.SuggestedReply = ""
 	}
+	var prior *guildVerification
+	if j.RepairFrom != "" && j.State == "blocked" && j.AwaitEvidence && advice.SuggestedReply == "" {
+		if _, finding := t.repairContext(p, j, r); finding != "" {
+			prior = &guildVerification{State: "waiting", Text: "Before the specialist pass: " + finding}
+		}
+	}
 	return &guildAttentionDetail{
+		Verification:        prior,
 		guildRecommendation: advice,
 		WorkspaceWait:       wait, NeedsSource: j.needsSource(), Version: j.Version, RecordVersion: r.Version, Key: r.Key, Title: r.Title, AgentName: agent.Name,
 		AwaitEvidence: canUpdate,

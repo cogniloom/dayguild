@@ -12,6 +12,12 @@ import (
 )
 
 type GuildJob struct {
+	// Preserve this charge with CreatedAt across an explicit retry of the same job ID.
+	RepairVersion                        int64               `json:",omitempty"`
+	RepairFrom                           string              `json:",omitempty"`
+	RepairAgent                          string              `json:",omitempty"`
+	RepairCheck                          string              `json:",omitempty"`
+	VerificationInputs                   map[string]string   `json:",omitempty"`
 	VerificationOf                       string              `json:",omitempty"`
 	Verifications                        []guildVerification `json:",omitempty"`
 	Discovery                            *runnerTarget       `json:",omitempty"`
@@ -577,6 +583,7 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				j.NoReplay, j.StartPending = false, false
 				j.DelegationVersion, j.Deployment, j.CheckAfter, j.CheckCount = 0, nil, 0, 0
 				j.CorrectionFrom = ""
+				j.RepairFrom, j.RepairAgent, j.RepairCheck = "", "", ""
 				j.Activity = nil
 				j.State = "queued"
 				j.WaitingForBackground = false
@@ -620,6 +627,19 @@ func (j *GuildJob) actor(t *Tx) (Principal, error) {
 		r, e := get[Record](t, "record", j.RecordID)
 		if e != nil || !t.canRecord(p, j.RecordID, true) || t.hasFieldRestrictions(p) || r.Version != j.SourceVersion || !hasString(r.Assignees, j.AgentID) || t.closedTask(r) {
 			return Principal{}, Conflict()
+		}
+		if j.RepairCheck != "" && (j.State == "running" || j.State == "queued") {
+			repair := j
+			if j.RepairFrom == "" {
+				repair = t.autonomySource(j)
+				if j.AutonomyRole != "qa" || repair == nil || repair.RepairFrom == "" || repair.RepairCheck != j.RepairCheck ||
+					repair.Runner != j.Runner || repair.InstallationID != j.InstallationID || !j.delegated(t.personal(p.ID)) {
+					return Principal{}, Conflict()
+				}
+			}
+			if src, finding := t.repairContext(p, repair, r); src == nil || finding == "" {
+				return Principal{}, Conflict()
+			}
 		}
 		if j.AutonomyRole != "" && j.State != "review" && (t.autonomySource(j) == nil || t.personal(j.Owner).MemoryGeneration != j.MemoryGeneration || j.AutonomyRole == "dawn" && !t.canCoordinate(p)) {
 			return Principal{}, Conflict()
@@ -809,6 +829,9 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 					return e
 				}
 			}
+			if j.RepairCheck != "" && (j.Runner != a.runner || j.InstallationID != options.Installation.ID || !options.Autonomy || options.Recovery != "ready" || !options.AgentMCP) {
+				continue
+			}
 			if j.State == "queued" && j.CheckAfter <= now && a.acceptsJob(j) && (j.AutonomyRole == "" || options.Autonomy) && !j.paused(t) &&
 				(j.RecoveryFrom == "" || options.Recovery == "ready") {
 				if _, ok, pending := a.workspaceRoute(t, j, options, now); ok {
@@ -897,6 +920,10 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 		if !discoveryOnly && !draining && len(queue) == 0 && len(receipts) == 0 && len(running) == 0 {
 			if j := t.idleBrief(a, jobs, options, now); j != nil {
 				queue = append(queue, j)
+			} else if next, err := t.idleRepair(a, jobs, options, now); err != nil {
+				return err
+			} else if next != nil {
+				queue = append(queue, next)
 			}
 		}
 		sort.Slice(queue, func(i, j int) bool { return guildQueueLess(queue[i], queue[j]) })
@@ -1025,7 +1052,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 					j.bindDelegation(t, a)
 				}
 				prompt, instructions, projectID = t.guildPrompt(p, a, j, jobs)
-				if j.delegated(a) {
+				if j.delegated(a) && j.RepairFrom == "" {
 					instructions += j.delegationPrompt()
 				}
 				if extra != "" {
@@ -1082,7 +1109,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 					j.RecoveryPair = a.recoveryPair()
 					reply["recoveryEnabled"] = true
 				}
-				if !j.readOnlyReview() {
+				if !j.readOnlyReview() && j.RepairFrom == "" {
 					j.CanApprove = true
 					reply["humanApproval"] = true
 					if p.IsAdmin() && workspace != nil && t.resultStore(projectID).Endpoint != "" {
@@ -1090,7 +1117,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 					}
 				}
 			}
-			if j.Kind == "task" || j.Kind == "chat" {
+			if (j.Kind == "task" || j.Kind == "chat") && j.RepairCheck == "" {
 				reply["interactive"] = true
 			}
 			if j.Kind == "thread" {
@@ -1148,6 +1175,9 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 		}
 		if j.Kind == "brief" {
 			return t.briefEvent(p, a, j, v)
+		}
+		if j.RepairCheck != "" && (v.Interactive || v.Question != nil || v.Ack != "") {
+			return Conflict()
 		}
 		if v.ThreadID != "" {
 			if j.ThreadID != "" && j.ThreadID != v.ThreadID {
@@ -1292,6 +1322,9 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 			}
 			if j.Kind != "task" || !a.Config.Background {
 				return Forbidden()
+			}
+			if j.RepairCheck != "" {
+				return j.finishRepair(t, p, a, v)
 			}
 			return j.autonomousResult(t, p, a, v.Outcome, v.Handoff, v.Text)
 		case "error":
