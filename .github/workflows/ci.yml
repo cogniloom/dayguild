@@ -50,22 +50,23 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version: '1.26.x'
-          check-latest: true
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24'
-      - name: Install Linux build and quickstart prerequisites
+      - name: Prepare the disposable Go and Node build environment
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential libssl-dev python3
-          if ! docker compose version; then
-            sudo apt-get install -y --no-install-recommends docker-compose-v2
-          fi
-      - name: Verify generated pages, mobile configuration and Go formatting
+          docker build -t dayguild-ci - <<'DOCKER'
+          FROM node:24-trixie-slim AS node
+          FROM golang:1.26-trixie
+          COPY --from=node /usr/local/ /usr/local/
+          RUN apt-get update && apt-get install -y --no-install-recommends libssl-dev python3 \
+              && npm install --global --ignore-scripts --no-audit typescript@5.9.3
+          RUN go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 \
+              && go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          DOCKER
+      - name: Verify generated pages, mobile, installer, storage, server, web and push
         run: |
+          docker run --rm -i --user "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/src" -w /src \
+            -e HOME=/tmp/ci -e GOPATH=/tmp/ci/go -e GOMAXPROCS=4 dayguild-ci bash -eu -o pipefail <<'TESTS'
+          mkdir -m 700 "$HOME"
+          test "$(id -u)" != 0
           python3 scripts/version.py
           python3 tests/release_version.py
           python3 comparisons/build.py
@@ -76,29 +77,26 @@ jobs:
           python3 mobile/check.py
           git diff --exit-code
           test -z "$(gofmt -l cmd internal scripts web)"
-      - name: Verify Connect repair and resume with an offline test bundle
-        run: python3 tests/connect_installer.py
-      - name: Exercise private project storage and the Connect transfer protocol
-        run: |
+          python3 tests/connect_installer.py
           npm ci --prefix storage --ignore-scripts --no-audit
           npm --prefix storage test
           DAYGUILD_TEST_MINIFLARE=1 NODE_PATH="$PWD/storage/node_modules" go test -mod=vendor -race -count=1 -run '^TestResultMiniflare$' ./internal/codex
-      - name: Test web and server with SQLCipher
-        run: |
-          npm install --global --ignore-scripts --no-audit typescript@5.9.3
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           actionlint -shellcheck=""
-          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           DAYGUILD_CI=1 bash scripts/test.sh
-      - name: Audit relay and screenshot dependencies
-        run: |
           npm audit --prefix push --audit-level=high
           npm audit --prefix docs/tools --audit-level=high
-      - name: Test push relay
-        working-directory: push
+          npm ci --prefix push --ignore-scripts --no-audit
+          npm --prefix push test
+          TESTS
+      - name: Install a verified Compose plugin if missing
         run: |
-          npm ci --ignore-scripts --no-audit
-          npm test
+          if ! docker compose version; then
+            plugin="$HOME/.docker/cli-plugins/docker-compose"
+            mkdir -p "$(dirname "$plugin")"
+            curl -fsSL --retry 3 https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-x86_64 -o "$plugin"
+            echo "cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359  $plugin" | sha256sum -c -
+            chmod 755 "$plugin"
+          fi
       - name: Build and verify the local Docker stack
         run: |
           bash scripts/up.sh
@@ -121,7 +119,7 @@ jobs:
       - name: Audit locked Python dependencies
         run: |
           uv export --directory accounts --locked --no-emit-project --format requirements-txt > "$RUNNER_TEMP/accounts.txt"
-          uvx pip-audit@2.10.1 --no-deps --disable-pip -r "$RUNNER_TEMP/accounts.txt"
+          XDG_CACHE_HOME="$(mktemp -d /tmp/dayguild-cache.XXXXXXXX)" uvx pip-audit@2.10.1 --no-deps --disable-pip -r "$RUNNER_TEMP/accounts.txt"
 
   connect:
     name: Connect on ${{ matrix.os }}
@@ -136,25 +134,29 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version: '1.26.x'
-          check-latest: true
-      - name: Install compiler for race tests and bundle tools
-        if: runner.os == 'Linux' && github.repository == 'cogniloom/dayguild'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential python3
-      - run: go test -mod=vendor -count=1 ./cmd/dayguild-worker ./internal/codex ./internal/studio
-      - run: go build -mod=vendor -trimpath ./cmd/dayguild-worker
-      - name: Verify the bundled Codex app server with isolated profiles
+      - name: Build and test Linux Connect and the packaged Codex app server
         if: runner.os == 'Linux'
         run: |
-          bundle="$RUNNER_TEMP/connect"
-          python3 cmd/dayguild-worker/package.py --fetch "$RUNNER_TEMP/codex" "$bundle" linux-amd64
+          docker run --rm -i --user "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/src" -w /src \
+            -e HOME=/tmp/ci -e GOPATH=/tmp/ci/go -e GOMAXPROCS=4 golang:1.26-trixie bash -eu -o pipefail <<'TESTS'
+          mkdir -m 700 "$HOME"
+          go test -mod=vendor -count=1 ./cmd/dayguild-worker ./internal/codex ./internal/studio
+          go build -mod=vendor -trimpath ./cmd/dayguild-worker
+          bundle=/tmp/connect
+          python3 cmd/dayguild-worker/package.py --fetch /tmp/codex "$bundle" linux-amd64
           tar -xzf "$bundle/linux-amd64.tar.gz" -C "$bundle"
           export PATH="$bundle/Dayguild Connect:$PATH"
           DAYGUILD_TEST_NATIVE=1 go test -mod=vendor -race -count=1 -run '^TestNative(Chat|Agent)MCP$' ./internal/codex
+          TESTS
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        if: runner.os != 'Linux'
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+      - if: runner.os != 'Linux'
+        run: go test -mod=vendor -count=1 ./cmd/dayguild-worker ./internal/codex ./internal/studio
+      - if: runner.os != 'Linux'
+        run: go build -mod=vendor -trimpath ./cmd/dayguild-worker
 
   cross:
     if: github.repository == 'cogniloom/dayguild' && github.workflow == 'CI'
