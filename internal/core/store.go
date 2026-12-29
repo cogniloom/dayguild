@@ -30,6 +30,8 @@ type Store struct {
 	subs            map[chan int64]struct{}
 }
 type Tx struct {
+	verificationOnly bool // A read-only QA result must not wake writable follow-ups.
+
 	paused      map[string]bool // project state cached for this transaction
 	readContext context.Context
 	store       *Store

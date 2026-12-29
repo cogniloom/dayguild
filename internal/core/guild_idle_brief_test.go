@@ -81,6 +81,11 @@ func TestIdleBriefChecksOneProjectWithoutRetrying(t *testing.T) {
 		t.Fatal("repeated earlier group")
 	}
 	recoveryEvent(t, s, next, codex.Event{Type: "error", Error: "unavailable"})
+	qa := runnerClaim(t, s, "worker", idleOptions(), "chat")
+	if check := readAutonomous(t, s, qa["id"].(string)); check.VerificationOf != brief["id"] || len(check.BriefTargets) != 2 {
+		t.Fatal("expected a single independent check of the first group")
+	}
+	recoveryEvent(t, s, qa, codex.Event{Type: "error", Error: "unavailable"})
 	runnerClaim(t, s, "worker", idleOptions(), "")
 }
 

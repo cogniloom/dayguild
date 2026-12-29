@@ -12,22 +12,24 @@ import (
 )
 
 type GuildJob struct {
-	Discovery                            *runnerTarget      `json:",omitempty"`
-	CorrectionFrom                       string             `json:",omitempty"`
-	DelegationVersion                    int64              `json:",omitempty"`
-	LessonDigest                         string             `json:",omitempty"`
-	Deployment                           *deploymentPlan    `json:",omitempty"`
-	CheckAfter                           int64              `json:",omitempty"`
-	CheckCount                           int                `json:",omitempty"`
-	BriefTargets                         []attentionComment `json:"briefTargets,omitempty"`
-	Workspace                            *workspaceAffinity `json:",omitempty"`
-	WorkspaceChanged                     bool               `json:",omitempty"`
-	Runner                               int                `json:",omitempty"`
-	AgentMCP                             bool               `json:",omitempty"`
-	MCPAccessStamp                       string             `json:",omitempty"`
-	InstallationID                       string             `json:",omitempty"`
-	ChatMCP                              bool               `json:",omitempty"`
-	ChatMCPHash                          string             `json:",omitempty"`
+	VerificationOf                       string              `json:",omitempty"`
+	Verifications                        []guildVerification `json:",omitempty"`
+	Discovery                            *runnerTarget       `json:",omitempty"`
+	CorrectionFrom                       string              `json:",omitempty"`
+	DelegationVersion                    int64               `json:",omitempty"`
+	LessonDigest                         string              `json:",omitempty"`
+	Deployment                           *deploymentPlan     `json:",omitempty"`
+	CheckAfter                           int64               `json:",omitempty"`
+	CheckCount                           int                 `json:",omitempty"`
+	BriefTargets                         []attentionComment  `json:"briefTargets,omitempty"`
+	Workspace                            *workspaceAffinity  `json:",omitempty"`
+	WorkspaceChanged                     bool                `json:",omitempty"`
+	Runner                               int                 `json:",omitempty"`
+	AgentMCP                             bool                `json:",omitempty"`
+	MCPAccessStamp                       string              `json:",omitempty"`
+	InstallationID                       string              `json:",omitempty"`
+	ChatMCP                              bool                `json:",omitempty"`
+	ChatMCPHash                          string              `json:",omitempty"`
 	Recovery, RecoveryFrom, RecoveryPair string
 	RecoveryCount, RecoveryChecks        int
 	RecoverAt                            int64
@@ -975,7 +977,9 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			}
 			if j.Kind == "brief" {
 				instructions = briefInstructions
-				if j.automaticBrief() {
+				if j.VerificationOf != "" {
+					instructions = verificationInstructions
+				} else if j.automaticBrief() {
 					instructions += projectBriefInstructions
 				}
 				projectID = j.ProjectID
@@ -1415,25 +1419,31 @@ func (j *GuildJob) apply(t *Tx, p Principal, outcome, handoff, msg string, appro
 		if e != nil {
 			return e
 		}
-		found := false
-		for _, st := range b.Statuses {
-			if st.Category == "done" {
-				r.Status = st.ID
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !markTaskDone(b, r) {
 			if j.State == "review" {
 				return Bad("Add a Done status to this project's workflow before approving and closing the issue.")
 			}
 			return j.finish(t, "review", msg)
 		}
-		r.Progress = 100
 		j.State = "done"
 	default:
 		return Bad("Unknown task result.")
 	}
+	return j.saveTaskOutcome(t, p, r, msg)
+}
+
+func markTaskDone(b *Base, r *Record) bool {
+	for _, st := range b.Statuses {
+		if st.Category == "done" {
+			r.Status, r.Progress = st.ID, 100
+			return true
+		}
+	}
+	return false
+}
+
+func (j *GuildJob) saveTaskOutcome(t *Tx, p Principal, r *Record, msg string) error {
+	var e error
 	t.writer = &p
 	if _, e = saveRecord(t, r); e != nil {
 		return e

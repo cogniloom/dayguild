@@ -77,7 +77,9 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 	}
 	covered := map[attentionComment]bool{}
 	cutoff := time.Unix(now-86400, 0)
-	count := 0
+	count, checks := 0, 0
+	checked := map[string]bool{}
+	var reports []*GuildJob
 	for _, j := range jobs {
 		if j.Owner != a.ID {
 			continue
@@ -86,7 +88,17 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 			return nil
 		}
 		if j.Kind == "brief" {
+			if j.VerificationOf != "" {
+				checked[j.VerificationOf] = true
+				if at, err := time.Parse(time.RFC3339Nano, j.At); err == nil && at.After(cutoff) {
+					checks++
+				}
+				continue
+			}
 			if j.automaticBrief() {
+				if j.State == "done" && j.Runner == a.runner && j.InstallationID == options.Installation.ID {
+					reports = append(reports, j)
+				}
 				if at, err := time.Parse(time.RFC3339Nano, j.At); err == nil && at.After(cutoff) {
 					count++
 				}
@@ -96,7 +108,7 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 			}
 		}
 	}
-	if count >= dailyBriefLimit {
+	if count >= dailyBriefLimit && checks >= dailyBriefLimit {
 		return nil
 	}
 	u, err := get[User](t, "user", a.ID)
@@ -110,7 +122,7 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 	latest := decisionCandidates(jobs)
 	var candidates []*GuildJob
 	for _, j := range latest {
-		if j.needsBrief(a) && !covered[attentionComment{j.ID, j.Version, j.SourceVersion}] &&
+		if count < dailyBriefLimit && j.needsBrief(a) && !covered[attentionComment{j.ID, j.Version, j.SourceVersion}] &&
 			j.Runner == a.runner && (j.InstallationID == "" || j.InstallationID == options.Installation.ID) {
 			candidates = append(candidates, j)
 		}
@@ -143,6 +155,16 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 		}
 	}
 	if len(targets) == 0 {
+		if checks < dailyBriefLimit {
+			sort.Slice(reports, func(i, k int) bool { return guildQueueLess(reports[i], reports[k]) })
+			for _, report := range reports {
+				if !checked[report.ID] {
+					if check := t.idleVerification(p, a, report, latest, options, now); check != nil {
+						return check
+					}
+				}
+			}
+		}
 		return nil
 	}
 	j := newGuildJob(a.ID, "brief")

@@ -157,6 +157,18 @@ function row(j:Attention,kind:Kind,selected:boolean,open:boolean){
             kind!=='connection'&&kind!=='offline'?'<button class="btn small" data-run-op="retry">Retry run</button>':''}</div></details></article>`;
 }
 
+const verificationLabels={running:'Independent check in progress',waiting:'Waiting for evidence',verified:'Evidence verified',failed:'Independent check failed'};
+function verificationDetails(j:Attention){
+    const v=j.verification;
+    if(!v)return '';
+    const step=v.state==='waiting'?v.action?.trim():'';
+    const text=v.state==='running'?'':v.text?.trim();
+    return `<div class="needs-brief" data-verification="${esc(v.state)}">
+        <strong>${verificationLabels[v.state]}</strong> <small>Independent QA</small>
+        ${step?`<p>${esc(step)}</p>`:''}
+        ${text&&text!==step?`<p>${esc(text)}</p>`:''}</div>`;
+}
+
 export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:string,rows:Attention[]=[j],canAsk=false) {
     const kind=nextStep(j);
     const {action,context,tried,reason,recommendation,access}=memberGuidance(j);
@@ -165,34 +177,41 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
     const step=j.workspaceWait||(['evidence','retry','files'].includes(kind)?action||hint:hint);
     const proposed=suggestedUpdate(j);
     const replyFirst=!!proposed||kind==='evidence';
+    const retry=kind==='uncertain'||!proposed&&!access&&(kind==='evidence'||kind==='retry')?
+        '<button class="btn small" data-run-op="retry">Retry run</button>':'';
+    const inspectFirst=kind==='uncertain'||!!j.verification;
     const clarify=canAsk&&!j.workspaceWait&&!proposed&&(j.state==='blocked'||kind==='uncertain')&&!pending(j)&&j.brief?.state!=='done';
     const editor=draft===undefined?'':`<form><label for="needs-update">${proposed?'Suggested update · Edit if needed':access?'What did you find out?':'What changed?'}</label>
         <textarea id="needs-update" rows="${Math.min(10,Math.max(2,Math.ceil(draft.length/34)))}" required maxlength="480" placeholder="Tell the agent what’s available now…">${esc(draft)}</textarea>
         <div><small>Posts to ${esc(j.key||'the issue')} and resumes work using your Codex allowance. Keep secrets out.</small>
         <button class="btn primary" type="submit">Share &amp; resume</button></div></form>`;
-    return `<h2>${esc(j.title)}</h2>
-        <div class="needs-help">${portrait('concern')}
+    const original=`<div class="needs-help">${portrait('concern')}
             <div>${context?`<p>${esc(context)}</p>`:''}
             ${tried?`<p class="needs-checked">${esc(tried)}</p>`:''}
             ${reason&&reason!==step?`<p>${esc(reason)}</p>`:''}
             ${step||!context?`<p>${esc(step||explain)}</p>`:''}</div></div>
-        ${recommendation?`<div class="dg-recommendation"><strong>Dawn recommends</strong><p>${esc(recommendation)}</p></div>`:''}
-        ${j.brief?advice([j],rows):''}
+        ${recommendation?`<div class="dg-recommendation"><strong>Dawn recommends</strong><p>${esc(recommendation)}</p></div>`:''}`;
+    const brief=j.brief?advice([j],rows):'';
+    const prior=j.verification&&j.brief?.state==='done';
+    return `<h2>${esc(j.title)}</h2>
+        ${j.verification?verificationDetails(j):original}
+        ${prior?'':brief}
         ${clarify?`<div class="needs-actions needs-explain">
             <button class="btn primary" data-explain>Ask Dawn to check and explain</button>
             <small>Private · Uses one Codex request with existing access</small></div>`:''}
         ${access?'<small>A comment here can’t grant access. Keep passwords and private links out.</small>':''}
-        ${replyFirst&&access&&!proposed&&editor?`<details data-update ${draft?'open':''}><summary><strong>Share an update</strong>${icon('down')}</summary>${editor}</details>`:replyFirst?editor:''}
+        ${replyFirst&&(access||j.verification)&&!proposed&&editor?`<details data-update ${draft?'open':''}><summary><strong>Share an update</strong>${icon('down')}</summary>${editor}</details>`:replyFirst?editor:''}
         <div class="needs-actions">
             ${shortcut}
             ${j.workspaceWait?`<a class="btn small" href="#dawn/run/${encodeURIComponent(j.id)}">Check or stop run</a>`:''}
-            ${kind==='review'?'<button class="btn primary" data-run-op="approve">Approve &amp; close</button>':
-                !proposed&&!access&&(kind==='evidence'||kind==='retry')?'<button class="btn small" data-run-op="retry">Retry run</button>':''}
+            ${kind==='review'?'<button class="btn primary" data-run-op="approve">Approve &amp; close</button>':inspectFirst?'':retry}
             <a class="btn small" href="#record/${encodeURIComponent(j.recordId)}" target="_blank" rel="noopener">Open issue ↗</a>
         </div>
         <details ${open||kind==='review'?'open':''}><summary><strong>${esc(runAgent(j,j.agentName))} · Full report</strong>${icon('down')}</summary>
+            ${j.verification?original:''}
+            ${prior?brief:''}
             <div class="needs-report">${esc(explain)}</div>
-            ${kind==='uncertain'?'<div class="needs-actions"><button class="btn small" data-run-op="retry">Retry run</button></div>':''}</details>
+            ${inspectFirst&&retry?`<div class="needs-actions">${retry}</div>`:''}</details>
         ${replyFirst?'':editor}`;
 }
 
@@ -225,7 +244,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
     }
     const items=()=> (g.attention||[]).filter(j=>!sent.has(token(j)));
     const visible=()=>groups(items().filter(j=>(filter==='all'||(filter==='review'?j.state==='review':j.state!=='review'))&&
-        [j.projectName,j.title,j.key,j.agentName,j.text].join(' ').toLowerCase().includes(query)),combined,g.assistant.delegated);
+        [j.projectName,j.title,j.key,j.agentName,j.text,j.verification?.state==='waiting'?j.verification.action:''].join(' ').toLowerCase().includes(query)),combined,g.assistant.delegated);
     let all:Group[]=[],group:Group|undefined,eligible:Attention[]=[],draft:Draft|undefined;
     const checked=()=>eligible.filter(j=>draft?.selected.has(token(j)));
     const forDawn=()=>{
@@ -263,7 +282,8 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         list.innerHTML=all.map((b,i)=>{
             if(individual(b.items[0],delegated)){
                 const j=b.items[0];
-                const note=delegated&&suggestedUpdate(j)?'Suggested reply':pending(j)?'Preparing brief':j.brief?.state==='done'?'Brief ready':'';
+                const note=j.verification?verificationLabels[j.verification.state]:delegated&&suggestedUpdate(j)?'Suggested reply':
+                    pending(j)?'Preparing brief':j.brief?.state==='done'?'Brief ready':'';
                 return `<button data-needs-group="${esc(b.key)}" aria-current="${current===b.key}">
                     <span><em>${esc(b.project)} · ${esc(j.key)}</em><strong>${esc(j.title)}</strong>${note?`<small>${note}</small>`:''}</span></button>`;
             }

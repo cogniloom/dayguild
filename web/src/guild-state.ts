@@ -34,6 +34,7 @@ export interface Decision {
 export interface Attention extends Run {
     recommendation?:string; suggestedReply?:string;
     brief?:{id:string;state:string;text:string};
+    verification?:{state:'running'|'waiting'|'verified'|'failed';text?:string;action?:string};
     version:number; recordVersion:number; key:string; title:string; agentName:string;
     projectId:string; awaitEvidence:boolean; needsSource?:boolean; workspaceWait?:string;
 }
@@ -116,6 +117,7 @@ export function assignmentSummary(g:Guild) {
 
 // Private checks belong to attention, outside task and chat run counts.
 export function privateCheckStatus(g:Guild) {
+    if(g.attention?.some(j=>j.verification?.state==='running'))return 'Independent QA is checking existing work';
     if(g.attention?.some(j=>j.brief?.state==='running'))return 'Dawn is checking reports privately';
     if(g.attention?.some(j=>j.brief?.state==='queued'))return 'A private check is queued';
     return '';

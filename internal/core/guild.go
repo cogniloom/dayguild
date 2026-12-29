@@ -519,6 +519,9 @@ func (t *Tx) guildCommit() error {
 			}
 		}
 	}
+	if t.verificationOnly {
+		return nil
+	}
 	return tx.wakeEvidenceWaits(records, t.events)
 }
 func (t *Tx) closedTask(r *Record) bool {
@@ -906,6 +909,15 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 				Model: j.Model, Effort: j.Effort, ProjectID: projectID, ProjectName: projectName, ProjectCreated: j.ProjectCreated, HandoffName: handoff, WaitingForBackground: j.waitingForConnection(), UpdatedAt: j.UpdatedAt, QueuePosition: positions[j.ID],
 				Followup: j.Question != nil && t.isDecisionFollowup(j), TurnRef: j.TurnRef, Activity: j.Activity, Question: j.Question, Interactive: j.Interactive, Pending: pending, ConversationID: j.ConversationID, ID: j.ID, Kind: j.Kind, State: j.State, AgentID: j.AgentID, RecordID: j.RecordID, Input: j.Input, Text: j.Text, At: j.At}
 			if inHistory {
+				// Show only this task's evidence in the owner's personal history.
+				// Keep the shared comment and correction prompt free of QA output.
+				if j.Kind == "task" && j.State == "done" && j.AutonomyRole == "qa" && len(j.Verifications) == 1 &&
+					p.TokenID == "" && p.TokenScope == "" && p.guildMCP == nil && j.currentGrant(a) {
+					v := j.Verifications[0]
+					if r, e := get[Record](t, "record", j.RecordID); e == nil && r.Key == v.Key && r.Version == v.Version+1 && !r.Archived && t.closedTask(r) {
+						job.Text += "\n\n" + v.Text + "\n" + v.Reference
+					}
+				}
 				if r, _ := t.correctionTarget(p, j, latest); r != nil {
 					job.CanCorrect = true
 					job.guildAttentionDetail = &guildAttentionDetail{Version: j.Version, RecordVersion: r.Version, Key: r.Key, Title: r.Title}

@@ -147,3 +147,22 @@ test('an uncertain outcome shows the whole private check while keeping retry beh
     assert.match(detail,/File &lt;exists&gt;/);
     assert.match(detail,/<textarea[^>]*>Use the lab phone\.<\/textarea>/);
 });
+
+test('latest independent findings precede old advice and never populate an issue comment',()=>{
+    const item={...row,id:'one',key:'ATL-1',title:'Confirm delivery',text:'Next step: Check the package.',
+        recommendation:'Old recommendation.',brief:{id:'check',state:'done',text:'Old report.'},
+        verification:{state:'waiting',text:'The <receipt> is missing.',action:'Restore the <archive>.'}};
+    const [main,details]=exceptionDetail(item,'',false,'').split('Full report');
+    assert.match(main,/Waiting for evidence/);
+    assert.match(main,/Restore the &lt;archive&gt;/);
+    assert.match(main,/The &lt;receipt&gt;/);
+    assert.match(main,/<textarea[^>]*><\/textarea>/);
+    assert.doesNotMatch(main,/Old report|Old recommendation|Check the package|<archive>|Retry run/);
+    assert.match(details,/Old report/);
+    assert.match(details,/Old recommendation/);
+    assert.match(details,/data-run-op="retry"/);
+    const checking={...item,verification:{state:'running',text:'Unfinished finding',action:'Ignore'}};
+    assert.doesNotMatch(exceptionDetail(checking,'',false),/Unfinished finding|Ignore/);
+    assert.match(exceptionDetail({...item,brief:undefined},'',false,'My draft',[],true),/data-explain/);
+    assert.match(exceptionDetail({...item,brief:undefined},'',false,'My draft',[],true),/>My draft<\/textarea>/);
+});

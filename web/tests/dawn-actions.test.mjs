@@ -132,3 +132,45 @@ test('activity shows private checks without counting them as task runs or chat s
         }
     }
 });
+
+test('independent QA combines only matching waiting steps within a project, without turning checks into messages',()=>{
+    const check={...issue,awaitEvidence:false,suggestedReply:'',id:'item/1',key:'A1',
+        brief:{id:'b1',state:'done',text:'Previous investigation.'},
+        verification:{state:'waiting',action:'Connect <Atlas> safely.',text:'Private evidence.'}};
+    const pair={...check,id:'two',key:'A2',verification:{...check.verification,action:' Connect  <Atlas> safely. '}};
+    const elsewhere={...check,id:'three',key:'B1',projectId:'two',projectName:'<Harbor>',brief:undefined};
+    const other={...check,id:'four',key:'A4',verification:{state:'waiting',action:'Confirm the branch.'}};
+    const without=[...['running','failed','verified'].map(state=>({...check,id:state,key:state,
+        verification:{state,text:'Other evidence',action:'Ignore this action.'}})),
+        {...check,id:'blank',key:'A5',verification:{state:'waiting',text:'No obvious action.'}}];
+    const g={...empty,attention:[elsewhere,other,check,pair,...without]};
+    const page=homeQueue();
+    const html=page.render(g);
+    assert.equal(html.split('data-panel="step-').length-1,3);
+    assert.match(html,/Connect &lt;Atlas&gt; safely\.<small>Atlas · 2 tasks/);
+    assert.match(html,/Connect &lt;Atlas&gt; safely\.<small>&lt;Harbor&gt; · 1 task/);
+    assert.match(html,/5 waiting.*1 in progress.*1 inconclusive.*1 verified/);
+    assert.match(html,/1 more step/);
+    assert.ok(html.indexOf('Atlas · 2 tasks')<html.indexOf('Confirm the branch.'));
+    assert.ok(html.indexOf('Independent QA')<html.indexOf('Previous investigation.'));
+    assert.match(html,/<details data-panel="prior-reports">/);
+    assert.match(html,/#attention\/item%2F1/);
+    assert.doesNotMatch(html,/<Atlas>|<Harbor>|Private evidence|Ignore this action|<textarea|data-op=|data-run-op|complete|closed/i);
+    assert.deepEqual(suggestions(g),[]);
+    assert.doesNotMatch(page.render({...g,attention:without}),/data-panel="step-|Connect &lt;Atlas&gt;|Ignore this action/);
+});
+
+test('a verification update cannot replace a decision draft or mark an uncertain task done',async()=>{
+    const {nowMarkup}=await import('../public/assets/work-activity.js');
+    const page=homeQueue();
+    const id=key(page.render(both));
+    const checking={...both,attention:[{...issue,state:'uncertain',awaitEvidence:false,verification:{state:'running'}}]};
+    const html=page.render(checking);
+    assert.equal(key(html),id);
+    assert.ok(html.indexOf('Private answer')<html.indexOf('Independent QA'));
+    assert.match(nowMarkup(checking,{}),/Independent QA is checking/);
+    const verified={...checking,attention:[{...checking.attention[0],verification:{state:'verified',action:'Untrusted reply'}}]};
+    assert.match(page.render(verified),/1 verified/);
+    assert.deepEqual(suggestions(verified),suggestions(checking));
+    assert.doesNotMatch(page.render(verified),/Untrusted reply|task closed|task complete/i);
+});

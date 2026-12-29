@@ -6,15 +6,16 @@ import "time"
 // GuildJobs (worker credentials, private replies and recovery receipts).
 type guildAttentionDetail struct {
 	guildRecommendation
-	Brief         *guildBrief `json:"brief,omitempty"`
-	WorkspaceWait string      `json:"workspaceWait,omitempty"`
-	NeedsSource   bool        `json:"needsSource,omitempty"`
-	Version       int64       `json:"version"`
-	RecordVersion int64       `json:"recordVersion"`
-	Key           string      `json:"key"`
-	Title         string      `json:"title"`
-	AgentName     string      `json:"agentName"`
-	AwaitEvidence bool        `json:"awaitEvidence"`
+	Verification  *guildVerification `json:"verification,omitempty"`
+	Brief         *guildBrief        `json:"brief,omitempty"`
+	WorkspaceWait string             `json:"workspaceWait,omitempty"`
+	NeedsSource   bool               `json:"needsSource,omitempty"`
+	Version       int64              `json:"version"`
+	RecordVersion int64              `json:"recordVersion"`
+	Key           string             `json:"key"`
+	Title         string             `json:"title"`
+	AgentName     string             `json:"agentName"`
+	AwaitEvidence bool               `json:"awaitEvidence"`
 }
 
 // In a multi-runner account the last worker to poll may have autonomy off

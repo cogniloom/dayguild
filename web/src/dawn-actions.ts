@@ -80,6 +80,48 @@ export function homeQueue(){
 
 const jump=(href:string,label:string)=>`<a href="#${href}">${esc(label)} ${icon('arrow')}</a>`;
 const count=(n:number,name:string)=>n+' '+name+(n===1?'':'s');
+const taskLinks=(batch:Attention[])=>batch.map(j=>jump('attention/'+encodeURIComponent(j.id),j.key||j.title)).join('');
+
+// Only an explicit waiting action can supply a next step. Matching text
+// within a project groups links for reading, never member replies.
+function checks(rows:Attention[]){
+    const reports=privateReports(rows);
+    const inspected=rows.filter(j=>j.verification);
+    if(!inspected.length)return reports;
+    const steps=new Map<string,Attention[]>();
+    type State=NonNullable<Attention['verification']>['state'];
+    const states={running:'in progress',waiting:'waiting',verified:'verified',failed:'inconclusive'};
+    const byState=new Map<State,Attention[]>();
+    for(const j of inspected){
+        const {state,action}=j.verification!;
+        const items=byState.get(state)??[];
+        items.push(j);
+        byState.set(state,items);
+        if(state!=='waiting'||!action?.trim()||!j.projectId)continue;
+        const key=JSON.stringify([j.projectId,action.trim().replace(/\s+/g,' ')]);
+        const batch=steps.get(key)??[];
+        batch.push(j);
+        steps.set(key,batch);
+    }
+    const links=[...byState].map(([state,batch])=>
+        `<div class="g-line"><strong>${states[state]}</strong>${taskLinks(batch)}</div>`).join('');
+    const counts=[...byState].map(([state,batch])=>batch.length+' '+states[state]);
+    const entries=[...steps.values()].sort((a,b)=>b.length-a.length).map(batch=>{
+        const j=batch[0],action=j.verification!.action!.trim();
+        return `<details class="g-platform" data-panel="step-${esc(j.id)}">
+            <summary>${esc(action)}<small>${esc(j.projectName||'Project')} · ${count(batch.length,'task')}</small></summary>
+            <div class="g-line">${taskLinks(batch)}</div></details>`;
+    });
+    const more=entries.length>2?`<details class="g-platform" data-panel="more-steps">
+        <summary>${count(entries.length-2,'more step')}</summary>${entries.slice(2).join('')}</details>`:'';
+    const pending=rows.some(j=>j.brief?.state==='running'||j.brief?.state==='queued');
+    return `<section class="g-stack" data-panel="verification">
+        <details data-panel="check-status"><summary>Independent QA · ${counts.join(' · ')}</summary>
+            <div class="g-stack">${links}</div></details>
+        ${entries.length?`<div class="g-platforms" role="group" aria-label="Next steps">${entries.slice(0,2).join('')}${more}</div>`:''}
+        ${reports&&!pending?`<details data-panel="prior-reports"><summary>Private reports by project</summary>${reports}</details>`:reports}
+    </section>`;
+}
 
 // Only the current attention projection can supply a private brief. Group
 // the reading experience, never the replies, approvals or task versions.
@@ -103,7 +145,7 @@ function privateReports(rows:Attention[]){
             const status=state==='done'?'ready':state==='running'?'in progress':state==='queued'?'queued':'unavailable';
             statuses.set(status,(statuses.get(status)||0)+1);
             return `<div data-panel="brief-${esc(id)}">
-                <div class="g-line">${batch.map(j=>jump('attention/'+encodeURIComponent(j.id),j.key||j.title)).join('')}
+                <div class="g-line">${taskLinks(batch)}
                   ${batches.length>1?`<small>Check ${status}</small>`:''}</div>
                 ${state==='done'?`<p class="g-text">${esc(text)}</p>`:''}</div>`;
         }).join('');
@@ -142,7 +184,7 @@ function dawnActions(g:Guild,first?:Prompt,urgent?:Guild['jobs'][number]) {
               <div class="dawn-line"><small>${shared?'Posts to this task and resumes work.':'Sent to your agent only.'} Uses your Codex allowance.</small>
                <button type="submit" class="btn primary">${shared?'Share &amp; resume':'Send reply'}</button></div>
             </form>
-          </div>${privateReports(rows)}</article>`;
+          </div>${checks(rows)}</article>`;
     }
     const a=g.assistant;
     const ready=g.autonomousRunner??(a.autonomy&&a.recovery!=='unavailable');
@@ -162,7 +204,7 @@ function dawnActions(g:Guild,first?:Prompt,urgent?:Guild['jobs'][number]) {
         followup?jump('decisions/'+encodeURIComponent(followup.id),'View follow-up'):jump('codex/defaults','Delegation settings');
     return `<div class="g-card dawn-summary"><div class="dawn-line">${portrait(total?'question':setup?'concern':'welcome')}
         <div><h2>${esc(title)}</h2>${detail?`<p>${esc(detail)}</p>`:''}
-        ${tasks?`<p>${esc(attentionSummary(rows))}</p>`:''}</div>${target}</div>${privateReports(rows)}</div>`;
+        ${tasks?`<p>${esc(attentionSummary(rows))}</p>`:''}</div>${target}</div>${checks(rows)}</div>`;
 }
 
 // Offer the one-field path only where the normal task editor does not need

@@ -125,6 +125,13 @@ func (t *Tx) currentBrief(p Principal, j *GuildJob, latest map[decisionAssignmen
 	if j.automaticBrief() && (!j.briefGrant(t.personal(p.ID)) || !t.canCoordinate(p)) {
 		return ""
 	}
+	if j.VerificationOf != "" {
+		prompt := t.verificationPrompt(p, j, latest)
+		if prompt == "" || HashToken(j.verificationBinding(t.personal(p.ID))+prompt) != j.EvidenceDigest {
+			return ""
+		}
+		return prompt
+	}
 	project, prompt, err := t.briefContext(p, j.BriefTargets, latest, j)
 	if err != nil || project != j.ProjectID || j.EvidenceDigest != HashToken(prompt) {
 		return ""
@@ -136,6 +143,10 @@ func (t *Tx) attachBriefs(p Principal, jobs []*GuildJob, latest map[decisionAssi
 	newest := map[string]*GuildJob{}
 	for _, j := range jobs {
 		if j.Kind != "brief" || j.Owner != p.ID {
+			continue
+		}
+		if j.VerificationOf != "" {
+			t.attachVerification(p, j, latest, current)
 			continue
 		}
 		for _, target := range j.BriefTargets {
@@ -181,6 +192,9 @@ func (t *Tx) briefEvent(p Principal, a *GuildPrivate, j *GuildJob, v codex.Event
 		}
 		if t.currentBrief(p, j, decisionCandidates(all[GuildJob](t, guildRun))) == "" {
 			return j.finish(t, "cancelled", "Assignments changed.")
+		}
+		if j.VerificationOf != "" {
+			return t.finishVerification(p, j, v)
 		}
 		return j.finish(t, "done", decisionPreview(v.Text, 2400))
 	case "error":
