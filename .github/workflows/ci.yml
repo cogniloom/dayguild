@@ -137,8 +137,7 @@ jobs:
       - name: Build and test Linux Connect and the packaged Codex app server
         if: runner.os == 'Linux'
         run: |
-          # Build in Docker, then run the native fixture as the runner user.
-          # The Codex filesystem sandbox itself needs user namespaces.
+          # Build the exact test binary and package without root access.
           bundle="$RUNNER_TEMP/connect"
           mkdir -m 700 "$bundle"
           docker run --rm -i --user "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/src" -w /src \
@@ -155,9 +154,65 @@ jobs:
             package/vendor/x86_64-unknown-linux-musl/codex-resources/bwrap
           go test -mod=vendor -race -c -o /out/native.test ./internal/codex
           TESTS
-          install -Dm755 "$bundle/bwrap" "$bundle/Dayguild Connect/codex-resources/bwrap"
-          export PATH="$bundle/Dayguild Connect:$PATH"
-          DAYGUILD_TEST_NATIVE=1 "$bundle/native.test" -test.v -test.run '^TestNative(Chat|Agent)MCP$'
+          # The Linux sandbox needs user namespaces. Exercise it inside
+          # a disposable offline guest without elevating the container.
+          docker build -t dayguild-native - <<'DOCKER'
+          FROM debian:trixie-slim
+          RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-x86 busybox-static cpio \
+           && apt-get download "$(apt-cache depends linux-image-cloud-amd64 | awk '/Depends: linux-image-/{print $2; exit}')" \
+           && dpkg-deb -x linux-image-*.deb /kernel && mv /kernel/boot/vmlinuz-* /vmlinuz
+          COPY <<'GUEST' /start
+          #!/bin/sh
+          export PATH=/bin:/usr/bin
+          /bin/busybox --install -s /bin
+          mount -t proc proc /proc
+          mount -t sysfs sys /sys
+          mount -t devtmpfs dev /dev
+          mkdir -p /dev/pts /dev/shm
+          mount -t devpts devpts /dev/pts
+          mount -t tmpfs tmpfs /tmp
+          chmod 1777 /tmp
+          ip link set lo up
+          mkdir -p /home/test
+          chown 1001:1001 /home/test
+          export HOME=/home/test USER=test DAYGUILD_TEST_NATIVE=1 PATH="/opt/Dayguild Connect:/bin:/usr/bin"
+          cd /home/test
+          su test -s /bin/sh -c '/opt/native.test -test.v -test.run "^TestNative(Chat|Agent)MCP$"' && echo 'Dayguild native suite passed'
+          poweroff -f
+          GUEST
+          COPY <<'VM' /run-tests
+          #!/bin/bash
+          set -euo pipefail
+          mkdir -p guest/{bin,dev,etc,lib/x86_64-linux-gnu,lib64,tmp,proc,sys,opt,usr/bin,root,home}
+          cp /bin/busybox guest/bin/
+          ln -s busybox guest/bin/sh
+          cp -L /lib/x86_64-linux-gnu/libc.so.6 guest/lib/x86_64-linux-gnu/
+          cp -L /lib64/ld-linux-x86-64.so.2 guest/lib64/
+          echo 'root:x:0:0:root:/root:/bin/sh' > guest/etc/passwd
+          echo 'test:x:1001:1001:test:/home/test:/bin/sh' >> guest/etc/passwd
+          echo 'test:x:1001:' > guest/etc/group
+          echo '127.0.0.1 localhost' > guest/etc/hosts
+          cp -r "/test/Dayguild Connect" /test/native.test guest/opt/
+          install -Dm755 /test/bwrap 'guest/opt/Dayguild Connect/codex-resources/bwrap'
+          install -m755 /start guest/start
+          cat > guest/init <<'INIT'
+          #!/bin/sh
+          set -e
+          /bin/busybox mkdir /system
+          /bin/busybox mount -t tmpfs -o size=1200m tmpfs /system
+          /bin/busybox cp -a /bin /dev /etc /lib /lib64 /tmp /proc /sys /opt /usr /root /home /start /system/
+          exec /bin/busybox switch_root /system /start
+          INIT
+          chmod +x guest/init
+          (cd guest && find . | cpio --quiet -o -H newc) > /boot.cpio
+          timeout 640 qemu-system-x86_64 -machine accel=tcg -cpu max -smp 2 -m 2800 -nodefaults -display none -serial stdio -no-reboot -nic none -kernel /vmlinuz -initrd /boot.cpio -append 'console=ttyS0 quiet panic=-1' | stdbuf -oL tr -d '\r' | tee /tmp/result
+          grep -q '^--- PASS: TestNativeChatMCP ' /tmp/result
+          grep -q '^--- PASS: TestNativeAgentMCP ' /tmp/result
+          grep -qx 'Dayguild native suite passed' /tmp/result
+          VM
+          DOCKER
+          docker run --rm --network none --security-opt=no-new-privileges \
+            -v "$bundle:/test:ro" dayguild-native bash /run-tests
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         if: runner.os != 'Linux'
         with:
