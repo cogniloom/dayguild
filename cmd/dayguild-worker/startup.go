@@ -13,6 +13,10 @@ import (
 	"github.com/cogniloom/dayguild/internal/studio"
 )
 
+// Filled from the same package manifest as the pinned CLI digest. Only
+// advertise the bundled version after both executables have been verified.
+var bundledCodexVersion string
+
 // The service manager calls only background. Revocation and missing profiles
 // exit successfully so crash recovery cannot initiate a new browser session.
 func run(ctx context.Context, args []string) error {
@@ -149,6 +153,7 @@ func run(ctx context.Context, args []string) error {
 	w.Executable = exe
 	if bundledDigest != "" {
 		w.RuntimeReady = bundleHealth(exe)
+		w.BundledCodexVersion = bundledCodexVersion
 	}
 	// The profile choice is local to this pairing. Cloud workers and
 	// standalone containers cannot borrow a desktop login.

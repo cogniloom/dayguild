@@ -80,6 +80,9 @@ func claimOptions(r *http.Request, mode string) core.GuildClaimOptions {
 	options := workerMCPOptions(r)
 	if mode == "byos" {
 		options.Installation = claimInstallation(r.Header)
+		if versions := r.Header.Values("X-Dayguild-Codex-Version"); options.Installation.ID != "" && len(versions) == 1 && validConnectVersion(versions[0]) {
+			options.CodexVersion = versions[0]
+		}
 	}
 	if mode == "byos" && len(r.Header.Values("X-Dayguild-Parallelism")) == 1 {
 		value := r.Header.Get("X-Dayguild-Parallelism")

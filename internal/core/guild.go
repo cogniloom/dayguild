@@ -110,6 +110,7 @@ type GuildPrivate struct {
 	Lessons    []guildLesson      `json:",omitempty"`
 	Workspaces []workspaceCatalog `json:",omitempty"`
 	Runners    []personalRunner   `json:",omitempty"`
+	RunnerInfo []runnerInfo       `json:",omitempty"`
 	runner     int                // selected by authentication, never persisted
 	Hosts      []connectHost      `json:",omitempty"`
 	// Independent of runner heartbeats and reconnects. A settings change
@@ -136,10 +137,18 @@ type GuildNotice struct {
 	Meta
 	Owner     string `json:"-"`
 	ProjectID string `json:"projectId,omitempty"`
+	RecordID  string `json:"recordId,omitempty"`
 	Title     string `json:"title"`
 	Body      string `json:"body"`
 	At        string `json:"at"`
 	Read      bool   `json:"read"`
+	// Filled only for the recipient's current in-app view.
+	ActionJobID string `json:"jobId,omitempty"`
+	State       string `json:"state,omitempty"`
+	ProjectName string `json:"projectName,omitempty"`
+	Key         string `json:"key,omitempty"`
+	TaskTitle   string `json:"taskTitle,omitempty"`
+	AgentName   string `json:"agentName,omitempty"`
 }
 type guildInbox struct {
 	GuildNotice
@@ -313,13 +322,16 @@ func (t *Tx) personal(id string) *GuildPrivate {
 	return a
 }
 func (t *Tx) notice(id, projectID, title, body string) error {
+	return t.recordNotice(id, projectID, "", title, body)
+}
+func (t *Tx) recordNotice(id, projectID, recordID, title, body string) error {
 	if id == "" || projectPaused(t, projectID) {
 		return nil
 	}
 	if u, _ := get[User](t.unrestricted(), "user", id); !activeUser(u) {
 		return nil
 	}
-	n := &guildInbox{Recipient: id, GuildNotice: GuildNotice{ProjectID: projectID, Title: title, Body: body, At: Now()}}
+	n := &guildInbox{Recipient: id, GuildNotice: GuildNotice{ProjectID: projectID, RecordID: recordID, Title: title, Body: body, At: Now()}}
 	return t.put(guildNotification, n)
 }
 
@@ -458,7 +470,7 @@ func (t *Tx) guildCommit() error {
 				continue
 			}
 			if a.Kind == "person" {
-				if e = tx.notice(a.UserID, r.BaseID, "New assignment", "A task was assigned to you."); e != nil {
+				if e = tx.recordNotice(a.UserID, r.BaseID, r.ID, "New assignment", "A task was assigned to you."); e != nil {
 					return e
 				}
 				continue
@@ -846,6 +858,7 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 		jobs := []publicJob{}
 		attention := []publicJob{}
 		details := map[string]*guildAttentionDetail{}
+		noticeJobs := map[string]*GuildJob{}
 		for _, j := range visible {
 			bucket := j.Kind
 			if bucket == "chat" && selected != "" && j.ConversationID == selected {
@@ -860,6 +873,11 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 				detail = t.attentionDetail(p, a, j, recovery, now)
 			}
 			inHistory := j.live() || remaining[bucket] > 0 || recovery != ""
+			// A chat link needs a visible transcript. Task links can open
+			// the record even after the job leaves the activity window.
+			if j.Kind == "chat" && inHistory || latest[decisionAssignment{j.RecordID, j.AgentID}] == j {
+				noticeJobs[j.ID] = j
+			}
 			if !inHistory && detail == nil {
 				continue
 			}
@@ -912,43 +930,13 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 				pending = append(pending, card)
 			}
 		}
-		notices := []GuildNotice{}
-		for _, n := range all[guildInbox](t, guildNotification) {
-			if n.Title == reviewNotice {
-				if d := details[n.JobID]; d == nil || d.Version != n.JobVersion {
-					continue
-				}
-			}
-			if n.Recipient == p.ID && !n.routineActivity() && n.visible(t, p) {
-				notices = append(notices, n.GuildNotice)
-			}
+		notices := t.memberNotices(p, noticeJobs, details, pending, now)
+		assistant, reports := a.runnerReports(allJobs, now)
+		if p.TokenID != "" || p.TokenScope != "" || p.guildMCP != nil {
+			assistant.Features, reports = nil, []runnerReport{}
 		}
-		sort.Slice(notices, func(i, j int) bool { return notices[i].At > notices[j].At })
-		// A generic link to Decisions is useful only while an unanswered
-		// request exists. Do not retain a stack of stale prompts in the
-		// notification badge. Keep all original notifications in storage.
-		open := len(pending) > 0
-		for _, job := range jobs {
-			if job.State == "running" && job.Question != nil && job.Interactive && job.Pending == "" && !job.Followup {
-				open = true
-				break
-			}
-		}
-		visibleNotices := notices[:0]
-		for _, n := range notices {
-			if n.Title == "Decision needed" || n.Title == "Codex has a question" {
-				if !open {
-					continue
-				}
-				open = false
-			}
-			visibleNotices = append(visibleNotices, n)
-			if len(visibleNotices) == 100 {
-				break
-			}
-		}
-		notices = visibleNotices
-		out = map[string]any{"decisions": pending, "decisionFollowups": followups, "answeredDecisions": answered, "assignmentCounts": assignments, "jobCounts": counts, "threads": a.publicThreads(), "memoryNote": a.MemoryNote, "id": s.TenantID, "userId": p.ID, "owner": p.IsAdmin(), "name": d.Name, "members": members, "limits": s.Store.guild, "setup": d, "assistant": a.Config, "pairBackground": a.BackgroundPreference == nil || *a.BackgroundPreference, "profiles": a.Profiles, "jobs": jobs, "notifications": notices, "emailEnabled": a.EmailEnabled, "pushEnabled": len(a.Push) > 0}
+		out = map[string]any{"decisions": pending, "decisionFollowups": followups, "answeredDecisions": answered, "assignmentCounts": assignments, "jobCounts": counts, "threads": a.publicThreads(), "memoryNote": a.MemoryNote, "id": s.TenantID, "userId": p.ID, "owner": p.IsAdmin(), "name": d.Name, "members": members, "limits": s.Store.guild, "setup": d, "assistant": assistant, "pairBackground": a.BackgroundPreference == nil || *a.BackgroundPreference, "profiles": a.Profiles, "jobs": jobs, "notifications": notices, "emailEnabled": a.EmailEnabled, "pushEnabled": len(a.Push) > 0}
+		out["runnerReports"] = reports
 		out["attention"] = attention
 		out["autonomousRunner"] = a.hasAutonomousRunner(now)
 		out["lessons"] = t.visibleLessons(p, a, "")

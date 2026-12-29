@@ -12,11 +12,12 @@ import (
 // Features is deliberately a projection. Provider URLs, config, tokens,
 // plugin files and any machine-local paths must stay with the owner.
 type Features struct {
-	// Local CLI counts include entries beyond the bounded browser preview.
-	CallableApps   int      `json:"-"`
-	EnabledPlugins int      `json:"-"`
-	EnabledSkills  int      `json:"-"`
-	EnabledHooks   int      `json:"-"`
+	// These counts include entries beyond the bounded list of display names.
+	CountsReported bool     `json:"countsReported,omitempty"`
+	CallableApps   int      `json:"callableApps,omitempty"`
+	EnabledPlugins int      `json:"enabledPlugins,omitempty"`
+	EnabledSkills  int      `json:"enabledSkills,omitempty"`
+	EnabledHooks   int      `json:"enabledHooks,omitempty"`
 	Version        string   `json:"version"`
 	Hooks          []string `json:"hooks"`
 	Skills         []string `json:"skills"`
@@ -213,6 +214,13 @@ func (w *Worker) manage(ctx context.Context, s *server, j Job, e *Event) (bool, 
 			return true, err
 		}
 		e.Type = "features"
+		// Older gateways reject any new event fields. Only send the totals
+		// after the gateway explicitly requested them in this discovery job.
+		if j.ReportCounts {
+			f.CountsReported = true
+		} else {
+			f.CallableApps, f.EnabledPlugins, f.EnabledSkills, f.EnabledHooks = 0, 0, 0, 0
+		}
 		e.Features = f
 		return true, nil
 	case "thread":

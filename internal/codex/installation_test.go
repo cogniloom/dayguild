@@ -68,7 +68,7 @@ func TestConnectInstallationOnlyOnPersonalClaims(t *testing.T) {
 	if !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(ConnectVersion()) {
 		t.Fatal("invalid Connect release number")
 	}
-	w := Worker{URL: "https://example.test", Token: "personal", installationID: strings.Repeat("a", 32)}
+	w := Worker{URL: "https://example.test", Token: "personal", BundledCodexVersion: "0.180.0", installationID: strings.Repeat("a", 32)}
 	for _, mode := range []string{"byos", "byok"} {
 		w.Mode = mode
 		for _, path := range []string{"claim", "host/claim", "event", "recovery"} {
@@ -80,6 +80,7 @@ func TestConnectInstallationOnlyOnPersonalClaims(t *testing.T) {
 					"X-Dayguild-Installation":    w.installationID,
 					"X-Dayguild-Platform":        runtime.GOOS + "-" + runtime.GOARCH,
 					"X-Dayguild-Connect-Version": ConnectVersion(),
+					"X-Dayguild-Codex-Version":   w.BundledCodexVersion,
 				} {
 					if mode != "byos" || path != "claim" {
 						expected = ""

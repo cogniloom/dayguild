@@ -17,7 +17,7 @@ Choose the installation by **where work executes**. Each Guild is a tenant. A pr
 
 - Use a private, persistent OS account. Keep the computer awake while taking assignments. Plan for outbound HTTPS to the Dayguild app and OpenAI.
 - Choose one install method. An installer adds the short command `dayguild`. A manual archive supplies a launcher and adjacent helpers.
-- The four public desktop bundles include Codex CLI 0.179.0. No global installation is needed for the bundled launcher. A source build needs its own compatible engine.
+- The four public desktop bundles include Codex CLI 0.180.0. No global installation is needed for the bundled launcher. A source build needs its own compatible engine.
 - Check whether unsigned applications may run on managed devices. The Windows and macOS previews are unsigned. Keep platform protections enabled.
 
 ### Acceptance criteria

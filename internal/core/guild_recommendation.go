@@ -15,10 +15,11 @@ type guildRecommendation struct {
 }
 
 const recommendInstructions = `
-When the member really must act, recommend one specific course and explain why it is best based on the checks you ran. For a live choice, put it first and mark its label (recommended). For a decision block, immediately after the three required lines, or for a dependency block after Next step, include:
-Recommendation: the concrete action and its reason
+Write for a busy person unfamiliar with the task. Use short sentences and plain English. Explain the goal and practical effect. Missing proof does not mean failure. Keep commands, event names, jargon and technical evidence below the summary. Run checks yourself. Never ask the member to interpret logs.
+For a live choice, put the best option first and mark it (recommended). For blocks, immediately after the required three decision or four dependency lines, add:
+Recommendation: the simplest useful choice, why, and what happens next
 Suggested reply: a concise, accurate reply the member could accept unchanged
-Omit Suggested reply unless a reply alone can help. Never insert placeholders, secrets, invented facts or a claim that the member has acted. Do not request approval by comment. Include what you tried and why only the member can unblock you.`
+Omit Suggested reply unless a reply alone can help. Never insert placeholders, secrets, invented facts or a claim that the member has acted. Do not request approval by comment. Put supporting details last. Name a missing repository there if relevant.`
 
 func recommendation(msg string) (guildRecommendation, string) {
 	lines := strings.Split(strings.ReplaceAll(msg, "\r\n", "\n"), "\n")
@@ -55,4 +56,32 @@ func recommendation(msg string) (guildRecommendation, string) {
 		rec.SuggestedReply = ""
 	}
 	return rec, strings.Join(kept, "\n")
+}
+
+// A recommendation alone can still send the member to debug the system.
+// Use the existing single private reconsideration for incomplete explanations.
+// Decisions and older reports can supply the context in Tried and Only you.
+func needsExplanation(msg string) bool {
+	advice, _ := recommendation(msg)
+	if advice.Recommendation == "" || strings.Contains(advice.Recommendation, "`") {
+		return true
+	}
+	var tried, reason bool
+	for _, line := range strings.SplitN(msg, "\n", 7) {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok || strings.TrimSpace(value) == "" {
+			continue
+		}
+		switch key {
+		case "Next step":
+			if strings.Contains(value, "`") {
+				return true
+			}
+		case "Tried":
+			tried = true
+		case "Only you":
+			reason = true
+		}
+	}
+	return !tried || !reason
 }

@@ -14,7 +14,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /host ./cmd/dayguild-ho
 
 FROM node:24-trixie-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
-RUN npm install --global --no-audit --no-fund @openai/codex@0.179.0 && \
+RUN npm install --global --no-audit --no-fund @openai/codex@0.180.0 && \
     codex --version && mkdir -p /state && chown node:node /state && chmod 0700 /state
 FROM runtime AS host
 COPY --from=build /host /usr/local/bin/dayguild-host

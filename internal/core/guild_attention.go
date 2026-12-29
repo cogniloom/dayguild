@@ -20,11 +20,8 @@ type guildAttentionDetail struct {
 // In a multi-runner account the last worker to poll may have autonomy off
 // while another connected worker is about to pick up the same assignment.
 func (a *GuildPrivate) hasAutonomousRunner(now int64) bool {
-	if len(a.Runners) == 0 {
-		return a.Config.Online && a.Config.Autonomy && a.Config.Recovery != "unavailable"
-	}
-	for _, r := range a.Runners {
-		if r.Connected && r.Seen > now-45 && r.Autonomy && r.Recovery != "unavailable" {
+	for slot := range max(1, len(a.Runners)) {
+		if a.workspaceConnected(slot) && a.runnerAutonomy(slot) && a.runnerRecovery(slot) != "unavailable" && a.runnerOnline(slot, now) {
 			return true
 		}
 	}

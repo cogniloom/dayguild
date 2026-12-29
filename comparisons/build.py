@@ -284,7 +284,7 @@ def downloads():
         <p>{systems}</p><div class="copyline"><code>{h(cmd)}</code><button type="button" class="copy" aria-live="polite" hidden>Copy</button></div></div>'''
     body=f'''<section class="packages"><div class="sectionheading"><h2>Desktop downloads</h2><a href="#cli">Install from the terminal ↓</a></div>
 <ul>{bundles}</ul>
-<p class="fine">Connect 2 includes Studio and Codex CLI 0.179.0. Windows and macOS builds are unsigned previews. Keep your system protections enabled. You can download before signing in.</p>
+<p class="fine">Connect 2 includes Studio and Codex CLI 0.180.0. Windows and macOS builds are unsigned previews. Keep your system protections enabled. You can download before signing in.</p>
 <details><summary>Which version should I choose?</summary><p>On Windows, open Settings → System → About → System type. Choose x64 for Intel or AMD, or ARM64 for an ARM processor. On a Mac, check About This Mac for an Apple chip. Linux requires x86-64.</p></details>
 </section>
 <div class="install-help"><a href="/docs/install/">Installation guides</a><a href="/docs/configure/">Configure Connect</a><a href="/docs/uninstall/">Uninstall Connect</a><a href="/docs/troubleshooting/">Troubleshooting</a></div>

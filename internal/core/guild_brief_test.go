@@ -19,7 +19,7 @@ func TestGuildBriefPrivateSingleTurn(t *testing.T) {
 	s, r := pauseGuildFixture(t)
 	call(t, s, "comments.create", evidenceCommentInput(r, "Latest evidence for the schedule"))
 	j := claimQueueTask(t, s)
-	if !strings.Contains(j["instructions"].(string), "Next step:") || !strings.Contains(j["instructions"].(string), "Suggestion:") {
+	if !strings.Contains(j["instructions"].(string), "Next step:") || !strings.Contains(j["instructions"].(string), "Context:") {
 		t.Fatal("missing prepared blocker instructions")
 	}
 	if err := s.GuildEvent(admin.ID, "worker", codex.Event{ID: j["id"].(string), Lease: j["lease"].(string), Type: "result", Outcome: "block", Text: "Missing schedule."}); err != nil {

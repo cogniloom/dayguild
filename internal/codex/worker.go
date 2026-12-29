@@ -22,6 +22,7 @@ type Worker struct {
 	// Native Connect selects the matching local account. An API request
 	// can never set a home directory or enroll a hosted runner.
 	UseCodexProfile                          bool
+	BundledCodexVersion                      string
 	profileHome                              string
 	RuntimeReady                             func() bool
 	uid                                      uint32
@@ -107,6 +108,9 @@ func (w *Worker) workerRequest(ctx context.Context, path string, v any) (*http.R
 		if w.Mode == "byos" && w.installationID != "" {
 			req.Header.Set("X-Dayguild-Installation", w.installationID)
 			req.Header.Set("X-Dayguild-Connect-Version", ConnectVersion())
+			if w.BundledCodexVersion != "" {
+				req.Header.Set("X-Dayguild-Codex-Version", w.BundledCodexVersion)
+			}
 			req.Header.Set("X-Dayguild-Platform", ConnectPlatform)
 		}
 		if w.Mode == "byos" && w.Execution.Mode == "auto_review" {

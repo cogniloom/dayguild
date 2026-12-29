@@ -216,3 +216,21 @@ func TestHomeUsesEveryConnectedRunner(t *testing.T) {
 		}
 	}
 }
+
+func TestDawnExplainsEvidenceBeforeEscalating(t *testing.T) {
+	s, _ := hiringFixture(t, false)
+	setHiringDelegation(t, s, true, 0)
+	completeAutonomous(t, s, claimAutonomous(t, s), "block", "Need delivery history.")
+	dawn := claimAutonomous(t, s)
+	completeAutonomous(t, s, dawn, "block", "Next step: Enable read-only access to event metadata.\nRecommendation: Check `file.received`.")
+	next := claimAutonomous(t, s)
+	if next == nil || next["id"] != dawn["id"] || !strings.Contains(next["instructions"].(string), "plain English") {
+		t.Fatal("sent unexplained diagnostics to the member")
+	}
+	msg := "Next step: Tell us who can confirm delivery.\nContext: We cannot tell if the file arrived.\nTried: I found the request but could not see its delivery history.\nOnly you: The history is private to your team.\nRecommendation: Ask the recipient first to avoid sending it twice.\nSuggested reply: Please wait for confirmation."
+	completeAutonomous(t, s, next, "block", msg)
+	row := readAttention(t, s, admin, 1)[0]
+	if needsExplanation(msg) || row.SuggestedReply != "Please wait for confirmation." || row.Recommendation == "" || claimAutonomous(t, s) != nil {
+		t.Fatal("lost context or started an extra attempt", row)
+	}
+}

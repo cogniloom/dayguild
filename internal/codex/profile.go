@@ -152,7 +152,7 @@ func (w *Worker) DiscoverLocal(ctx context.Context) (*Features, error) {
 	if w.Mode != "byos" || w.uid != 0 {
 		return nil, errGateway
 	}
-	j := Job{Kind: "discover", PersonalTools: true}
+	j := Job{Kind: "discover", PersonalTools: true, ReportCounts: true}
 	var event Event
 	if err := w.run(ctx, j, func(Event) error { return nil }, &event); err != nil {
 		return nil, err

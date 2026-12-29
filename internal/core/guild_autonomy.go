@@ -250,7 +250,7 @@ func (j *GuildJob) autonomousResult(t *Tx, p Principal, a *GuildPrivate, outcome
 			if _, proposal := specialistProposal(msg); !proposal {
 				// Give Dawn one private opportunity to do the check or turn
 				// a vague request into a supported, actionable recommendation.
-				if advice, _ := recommendation(msg); advice.Recommendation == "" || routineReviewRequest(msg, taskDecision(msg, "")) {
+				if needsExplanation(msg) || routineReviewRequest(msg, taskDecision(msg, "")) {
 					return j.reconsider(t, msg)
 				}
 			}

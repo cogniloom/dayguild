@@ -106,3 +106,24 @@ test('draft scope ignores order and brief polling but follows visible targets an
         assert.notEqual(draftKey([a,b]),draftKey(other));
     }
 });
+
+test('a missing receipt explains uncertainty and the access boundary before opening the original report',()=>{
+    const recommendation='Check `upload.sent` or `file.received` because task creation alone cannot confirm phone submission.';
+    const j={...row,text:'Next step: Enable read-only support access to the original December 4 task’s event metadata.\nRecommendation: '+recommendation,recommendation};
+    const html=exceptionDetail(j,'',false,'');
+    const beforeReport=html.split('Full report')[0];
+    assert.match(beforeReport,/phone sent the upload/);
+    assert.match(beforeReport,/December 4 task/);
+    assert.match(beforeReport,/can’t grant access/);
+    assert.doesNotMatch(beforeReport,/upload.sent|metadata|Retry run|upload failed/);
+    assert.match(html,/upload.sent/);
+    assert.doesNotMatch(exceptionDetail({...j,recommendation:'Check the computer.'},'',false,''),/phone sent/);
+});
+test('new reports lead with purpose and consequences and retain the original action',()=>{
+    const text='Next step: Choose the delivery address.\nContext: We need to send your order today.\nTried: Two addresses are listed.\nOnly you: We need your preference.\nRecommendation: Use <home>.';
+    const html=exceptionDetail({...row,text,recommendation:'Use <home>.'},'',false,'');
+    assert.ok(html.indexOf('send your order')<html.indexOf('Choose the delivery'));
+    assert.match(html,/Two addresses/);
+    assert.match(html,/Use &lt;home&gt;/);
+    assert.doesNotMatch(html,/<home>/);
+});

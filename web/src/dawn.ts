@@ -46,8 +46,6 @@ export function presence(g:Guild):[Expression,string] {
     if(last?.state==='done' && last.kind==='task')return ['celebrate','That one’s done. What’s next?'];
     if(g.assistant.device)return ['review','Finish signing in at OpenAI so we can get started.'];
     if(g.assistant.paired&&!g.assistant.online)return ['concern','I’m waiting for your computer to reconnect.'];
-    if(g.setup.done&&g.owner&&!own.length&&g.notifications.some(n=>!n.read&&n.title==='Your Guild is ready'))
-        return ['celebrate','Your Guild is ready! Let’s pick a first task.'];
     if(!g.assistant.connected)return ['welcome','Connect your own Codex account to work with me.'];
     return ['welcome','I’m here. What are we working on today?'];
 }

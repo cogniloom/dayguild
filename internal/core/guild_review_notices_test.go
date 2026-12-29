@@ -57,7 +57,11 @@ func TestReviewNoticeTracksMemberResponsibility(t *testing.T) {
 			}
 			want := stage == "manual" || stage == "offline" || stage == "revoked"
 			notices := view["notifications"].([]GuildNotice)
-			if want && (len(notices) != 1 || notices[0].Title != "Dayguild · review") || !want && len(notices) != 0 {
+			if stage == "finished" {
+				if len(notices) != 1 || notices[0].State != "done" || !notices[0].Read || notices[0].Body != "Verified all dates again" {
+					t.Fatalf("expected one quiet QA receipt, got %v", notices)
+				}
+			} else if want && (len(notices) != 1 || notices[0].Title != "Ready for review" || notices[0].TaskTitle != r.Title || notices[0].ActionJobID == "" || notices[0].Read) || !want && len(notices) != 0 {
 				t.Fatalf("want one review notice = %v, got %v", want, notices)
 			}
 			n, err := s.NextNotice()

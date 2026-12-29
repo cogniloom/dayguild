@@ -13,7 +13,11 @@ GET /guild/me returns
   models:{id:string,name:string,efforts:string[],defaultEffort:string,isDefault:boolean}[],rateLimits?:unknown},
  profiles:{resourceId:string,instructions:string,model:string,effort:string}[],
  jobs:{id:string,kind:string,state:string,agentId:string,recordId:string,input:string,text:string,at:string}[],
- notifications:{id:string,title:string,body:string,at:string,read:boolean}[],
+ runnerReports:{pairing:number,installationHint?:string,platform?:string,version?:string,codexVersion?:string,
+  online:boolean,connected:boolean,autonomy:boolean,parallelism:number,recovery?:string,pending?:boolean,
+  discoveredAt?:number,features?:unknown}[],
+ notifications:{id:string,title:string,body:string,at:string,read:boolean,projectId?:string,recordId?:string,jobId?:string,
+  projectName?:string,key?:string,taskTitle?:string,agentName?:string,state?:string}[],
  pushKey:string, pushEnabled:boolean,emailEnabled:boolean
 }
 ```
@@ -44,7 +48,7 @@ On native personal Connect, `personalTools` marks unscoped claims eligible for l
 
 | Route | Request and meaning |
 | --- | --- |
-| POST `/guild/control` | `{"action":"discover"}` queues a bounded capability report. Read `assistant.features` on completion. `assistant.liveSupported` is set by a compatible connected status response. |
+| POST `/guild/control` | `{"action":"discover"}` queues a bounded capability report on each online, signed-in personal runner. Read `runnerReports` on completion. Hosted runners use `assistant.features`. `assistant.liveSupported` is set by a compatible connected status response. |
 | POST `/guild/thread` | Send `action` and the selected conversation's `id`. Choices are `new` (omit ID), `resume`, `rename`, `fork`, `archive`, `unarchive`, `compact`, `goal` and `clearGoal`. Supply `text` for names and goals. `new` clears the current selection. Chats without a persistent runner thread resume locally. Operations on a persistent thread require runner confirmation. |
 | POST `/guild/live` | Send the job's `id`, its active `turnRef`, and either `kind="steer"` with `text` or `kind="answer"` with `requestId` and `answers` mapping question IDs to arrays of strings. Only one command can be pending. A conflict requires a fresh read. |
 | POST `/guild/decision` | Send a pending decision’s `id`, `version`, `recordVersion` and `answer`. Only the owning member can reply. A reply is bound to the reviewed task version. Use `/guild/hire` for virtual hires. |
@@ -117,7 +121,9 @@ For a deployment explicitly requested in the task, an agent can return `block` w
 
 If the owner also enables **Virtual hiring**, eligible current proposals and new Dawn proposals can be approved under that delegation. Existing specialist matching, hiring version, current grants, task version and handoff limits still apply. The private decision records the delegated hire and the trail permits at most one new virtual specialist per assignment.
 
-For an unavoidable member request, include `Recommendation: …` with a concrete reason and optionally `Suggested reply: …` as single lines after the question or dependency next step. These project to `recommendation` and `suggestedReply`. The user can submit or edit the reply. A suggestion never records an answer or approval on its own. A live single choice can be labelled `(recommended)` and keeps its exact native option.
+Give the goal, the verified facts, the practical effect and any uncertainty in plain English. For a dependency, put `Next step`, `Context`, `Tried` and `Only you` on separate lines. For a decision keep the three required lines. Use the existing single private reconsideration when a delegated blocker lacks a useful explanation. Keep technical evidence below the summary. A member can request a private, read-only recheck of an unclear request using the current task and job versions. This never grants access or shares a comment.
+
+For an unavoidable member request, include `Recommendation: …` with a concrete reason and optionally `Suggested reply: …` as single lines after the question or dependency explanation. These project to `recommendation` and `suggestedReply`. The user can submit or edit the reply. A suggestion never records an answer or approval on its own. A live single choice can be labelled `(recommended)` and keeps its exact native option.
 
 The delegated home screen can offer one editable private reply or shared task comment. Its audience and job, task and consent versions are pinned while the member edits. A successful send can reveal another unchanged request. It cannot answer that request. Ctrl or Command with Enter sends a prepared reply. Command approvals and hiring decisions keep their own controls. `GET /guild/me` reports `autonomousRunner` across connected computers so the last worker to poll cannot incorrectly signal that delegation is paused.
 
@@ -126,6 +132,10 @@ Older single questions asking for routine build evidence or review of completed 
 **Report a mistake** sends `POST /guild/job` with `action: "correct"`, completed job `id`, `version`, current `recordVersion` and up to 1,000 characters in `text`. The member must have a current completed single-agent receipt, unchanged task, allowed reopen transition and active background connection. The transaction reopens the task and saves private feedback. A new assignment checks the defect and adds a regression check. The private row retains 64 recent reports. Each task receives up to six applicable, visible project reports, prioritizing the current issue. They are untrusted context, never authorization. `action: "forget"` with lesson `id` and `version` removes it from future prompts. These lessons stay in Dayguild, independent of the member's Rembero snapshot.
 
 ### Connect tool parity
+
+The member’s Notifications view combines current questions and blocked tasks with scoped notices. Reading a notice never answers, approves or retries work. The server projects labels and short outcomes only for still-visible assignments and results, with the current job and task checked before linking. Successful tasks are quiet receipts. Routine chat completions and generic old alerts without a reliable link stay out of the feed. Keep email and push generic.
+
+Personal runner reports are scoped to the authenticated pairing. A short installation hint is a display label. Connect’s version and its bundled Codex version are separate from a standalone Codex installation. Discovery timestamps are Unix seconds. When `countsReported` is true use `enabledSkills`, `enabledHooks`, `enabledPlugins` and `callableApps` (omitted zero counts), subject to discovery warnings. Names are a limited preview. Older reports without totals only establish what was listed. An earlier discovery request can refresh once on an idle, connected runner after an upgrade. Never transfer tool names to another installation. Guild defaults are shared. Execution permissions, sign-in and health are per runner.
 
 Connect 2.4 uses a common Codex app-server startup path for inference turns. Every new role should inherit the account's enabled tools, apps, MCP servers, skills, plugins and trusted hooks. Permissions come from the current pairing and local execution grant. Personal desktop profiles require a matching account and workspace. API workers and token-scoped work use their own authorized environment. Running a trusted hook may invoke a local program and pass it task context. `tools status` and runner discovery report availability without disclosing hook commands or paths.
 

@@ -8,12 +8,12 @@ ROOT = HERE.parent.parent
 CONNECT_VERSION = (ROOT / "internal/codex/connect.version").read_text().strip()
 if not re.fullmatch(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}", CONNECT_VERSION):
     raise ValueError("Invalid Connect version")
-VERSION = "0.179.0"
+VERSION = "0.180.0"
 PINS = {
-    "windows-amd64": ("win32-x64", "x86_64-pc-windows-msvc", "+5PWoSzczP4pq5IiBTSSyQme0kbpYBRYqKbpZ8lxkH3InEa93WlHhYEAJ/yWem1zE2/YboHeF4hgoSC8Aj+mdg=="),
-    "windows-arm64": ("win32-arm64", "aarch64-pc-windows-msvc", "qD1noukqopmXQG7PXztLkEGFQGVZGck+AsR5wOgyzHL3nmSHzTkD58IEh1eFwHCOuj4fYcTdLDno6lqc1d51hQ=="),
-    "darwin-arm64": ("darwin-arm64", "aarch64-apple-darwin", "JOzMa/uSwC1HH4qnyNtWF9Mr5cwjF1ZEyC+JlahIja13aBw8K1rEKdSJhYSUddG2aprUwlaIPHAtjs8QSQjnMg=="),
-    "linux-amd64": ("linux-x64", "x86_64-unknown-linux-musl", "4+3scHuHLyLkwveuIEifTvBeNJq+P66Y1S/e/b6DhJ07egobs0yjfLqDt4eLgrKHqGjjZOZGPC7D6ExlGWBMqA=="),
+    "windows-amd64": ("win32-x64", "x86_64-pc-windows-msvc", "d2lvL89PG2IqUOoF66EeGOUP9swhXcXDrjcEUqf0oEwa6jUWbGGpi6pnZWugr4UsqsHNcPgMlA5JnHINRH6g0Q=="),
+    "windows-arm64": ("win32-arm64", "aarch64-pc-windows-msvc", "Xgm/yL/aXoyP3AGMPKCGf7n0MK6svAjEr9KZCjodbGnhESTLEpxgw13Qotc4swycbqmRVLOTMvArq/jrVOFbcw=="),
+    "darwin-arm64": ("darwin-arm64", "aarch64-apple-darwin", "19IG8fNGmwNPqdkP9EusfDJKCP1iexr+WqpgUMSBD5fSstK25p4G+g4w43G1Mlu286PI+nFEDWyA1bjVSTxAJA=="),
+    "linux-amd64": ("linux-x64", "x86_64-unknown-linux-musl", "J4NDVus5omTCK+onN+a8KFUcXmP2ddc3FB/FPikrGQfIU5eJyMZ/5gu5bvp49+9pbbvx2YwO6VDMqmT+arcyQg=="),
 }
 
 def digest(path, algorithm="sha256"):
@@ -85,12 +85,12 @@ def build(target):
         cli.chmod(0o755)
         host.chmod(0o755)
         env = dict(os.environ, GOOS=platform, GOARCH=arch, CGO_ENABLED="0")
-        flags = "-s -w -X main.defaultOrigin=" + origin + " -X main.bundledDigest=" + digest(cli).hex() + " -X main.bundledHostDigest=" + digest(host).hex()
+        flags = "-s -w -X main.defaultOrigin=" + origin + " -X main.bundledDigest=" + digest(cli).hex() + " -X main.bundledHostDigest=" + digest(host).hex() + " -X main.bundledCodexVersion=" + VERSION
         subprocess.run(["go","build","-buildvcs=false","-trimpath","-ldflags",flags,"-o",str(bin_dir/("Dayguild Connect.exe" if windows else "dayguild-worker")),"./cmd/dayguild-worker"],cwd=ROOT,env=env,check=True)
         shutil.copyfile(ROOT/"LICENSE", docs/"LICENSE-Dayguild.txt")
         for license in ("LICENSE-Codex.txt", "LICENSE-Go.txt"):
             shutil.copyfile(HERE/license,docs/license)
-        (docs/"NOTICE.txt").write_text("Dayguild Connect includes the unmodified OpenAI Codex CLI 0.179.0 native executable and code mode host from @openai/codex. Source https://github.com/openai/codex. Apache License 2.0.\n")
+        (docs/"NOTICE.txt").write_text(f"Dayguild Connect includes the unmodified OpenAI Codex CLI {VERSION} native executable and code mode host from @openai/codex. Source https://github.com/openai/codex. Apache License 2.0.\n")
         if windows:
             shutil.copyfile(HERE/"LICENSE-ripgrep.txt",docs/"LICENSE-ripgrep.txt")
             shutil.copyfile(ROOT/"vendor/golang.org/x/sys/LICENSE",docs/"LICENSE-x-sys.txt")

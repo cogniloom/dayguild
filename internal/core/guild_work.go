@@ -11,6 +11,7 @@ import (
 )
 
 type GuildJob struct {
+	Discovery                            *runnerTarget      `json:",omitempty"`
 	CorrectionFrom                       string             `json:",omitempty"`
 	DelegationVersion                    int64              `json:",omitempty"`
 	LessonDigest                         string             `json:",omitempty"`
@@ -194,12 +195,10 @@ func (j *GuildJob) finish(t *Tx, state, msg string) error {
 		}
 		return nil
 	}
-	// Routine work is visible in activity. A configured review or an
-	// uncertain result still needs attention.
-	if j.Kind == "task" && (state == "handed_off" || state == "done" || state == "submitted") {
-		return nil
-	}
-	if j.Kind == "task" || j.Kind == "chat" {
+	// Chat replies are already in the conversation. The final task gets
+	// one quiet receipt, with no intermediate handoff or submission alerts.
+	if j.Kind == "task" && (state == "done" || state == "review") ||
+		(j.Kind == "task" || j.Kind == "chat") && (state == "failed" || state == "uncertain") {
 		return j.notice(t, "Dayguild · "+state, "Open Dayguild to view the result.", "")
 	}
 	return nil
@@ -257,11 +256,13 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 					return &Problem{429, "Personal runner limit reached."}
 				}
 				if len(a.Runners) == 0 {
+					a.prepareRunnerInfo(all[GuildJob](t, guildRun))
 					// Before the second credential every installation belonged to the first.
 					for i := range a.Hosts {
 						a.Hosts[i].Pairing = 1
 					}
 					a.Runners = []personalRunner{{Hash: a.WorkerHash, Seen: a.Seen, Connected: a.Config.Connected, Autonomy: a.Config.Autonomy, Recovery: a.Config.Recovery}}
+					a.Config.Autonomy, a.Config.Recovery, a.Config.Parallelism = false, "", 0
 				}
 				returned = "worker." + s.TenantID + "." + p.ID + "." + Secret()
 				login := newGuildJob(p.ID, "login")
@@ -315,7 +316,7 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				if e := j.finish(t, "cancelled", "Worker disconnected."); e != nil {
 					return e
 				}
-			} else if (operation != "chat" || j.Kind == "chat") && !j.paused(t) {
+			} else if j.Discovery == nil && (operation != "chat" || j.Kind == "chat") && !j.paused(t) {
 				live++
 				statusPending = statusPending || j.Kind == "status"
 			}
@@ -358,6 +359,7 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 			a.Config = GuildConfig{Models: []GuildModel{}, DelegationVersion: generation}
 			a.WorkerHash = ""
 			a.Runners = nil
+			a.RunnerInfo = nil
 			a.Hosts = nil
 			a.Workspaces = nil
 			a.APIKey = ""
@@ -396,12 +398,21 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				if b.Action == "discover" && !a.Config.Connected {
 					return Bad("Connect Codex first.")
 				}
+				if b.Action == "discover" && a.Config.Mode == "byos" {
+					if err := t.requestRunnerDiscovery(p, a, now); err != nil {
+						return err
+					}
+					break
+				}
 				if b.Action == "disconnect" {
 					a.Config.Connected = false
 					a.revokeDelegation()
 					a.Workspaces = nil
 					a.Config.LiveSupported = false
 					a.Config.Features = nil
+					for i := range a.RunnerInfo {
+						a.RunnerInfo[i].clearTools()
+					}
 					a.Config.RateLimits = nil
 					a.Config.Background = false
 					a.Config.Device = nil
@@ -411,7 +422,7 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				if b.Action == "login" && a.Config.Mode == "byok" && a.APIKey == "" {
 					return Bad("Pair your key again.")
 				}
-				if len(a.Runners) > 0 && b.Action != "discover" {
+				if len(a.Runners) > 0 {
 					if live+len(a.Runners) > 32 {
 						return &Problem{429, "Personal worker queue is busy. Please wait."}
 					}
@@ -622,7 +633,7 @@ func (t *Tx) worker(id, token string) (*GuildPrivate, error) {
 }
 
 // Evaluate local execution grants against the runner that owns this lease.
-// The member-wide summary reflects the last claim and is only for display.
+// The member-wide summary is for display only.
 func (a *GuildPrivate) runnerAutonomy(slot int) bool {
 	if len(a.Runners) == 0 {
 		return slot == 0 && a.Config.Autonomy
@@ -640,6 +651,9 @@ func (a *GuildPrivate) runnerRecovery(slot int) string {
 }
 
 func (a *GuildPrivate) acceptsJob(j *GuildJob) bool {
+	if j.Kind == "discover" && a.Config.Mode == "byos" {
+		return j.Runner == a.runner && j.Discovery != nil && a.workspaceConnected(a.runner)
+	}
 	switch j.Kind {
 	case "login", "status", "disconnect":
 		return j.Runner == a.runner
@@ -672,6 +686,7 @@ func (s *Service) GuildClaim(id, token, mode string) (map[string]any, error) {
 // Only an upgraded personal worker may advertise local execution limits.
 // Neither the task body nor a browser account preference sets this grant.
 type GuildClaimOptions struct {
+	CodexVersion string
 	Isolation    bool
 	Workspaces   bool
 	Installation GuildInstallation
@@ -706,17 +721,23 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 		if e != nil {
 			return e
 		}
+		jobs := all[GuildJob](t, guildRun)
+		if mode == "byos" && a.observeRunner(options, jobs) {
+			observed = true
+		}
 		if len(a.Runners) > 0 {
 			r := &a.Runners[a.runner]
 			if r.Autonomy != options.Autonomy || r.Recovery != options.Recovery {
 				r.Autonomy, r.Recovery = options.Autonomy, options.Recovery
 				observed = true
 			}
-		}
-		if observed || now-a.Seen >= 15 || a.Config.Parallelism != options.Parallelism || a.Config.Autonomy != options.Autonomy || a.Config.Recovery != options.Recovery {
+		} else if a.Config.Parallelism != options.Parallelism || a.Config.Autonomy != options.Autonomy || a.Config.Recovery != options.Recovery {
 			a.Config.Recovery = options.Recovery
 			a.Config.Parallelism = options.Parallelism
 			a.Config.Autonomy = options.Autonomy
+			observed = true
+		}
+		if observed || now-a.Seen >= 15 {
 			a.Seen = now
 			t.silent = true
 			if e = t.put(guildPrivate, a); e != nil {
@@ -728,10 +749,21 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 		var localDeadline int64
 		var pendingLink *workspaceCatalog
 		var running []codex.Job
-		jobs := all[GuildJob](t, guildRun)
+		discoveryOnly := options.Recovery == "unavailable"
 		for _, j := range jobs {
 			if j.Owner != id {
 				continue
+			}
+			if mode == "byos" && j.Kind == "discover" && j.live() {
+				if !a.currentDiscovery(j, now) {
+					if err := j.finish(t, "cancelled", "Discovery request expired or runner changed."); err != nil {
+						return err
+					}
+					continue
+				}
+				if j.Runner != a.runner {
+					continue
+				}
 			}
 			if j.State == "running" {
 				if j.Until > now && j.Deadline > now {
@@ -742,8 +774,16 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 						}
 					}
 					running = append(running, j.concurrencyJob(t, j.Workspace))
-					if localRunning >= limit || (j.Kind != "task" && j.workerKind() != "chat") {
+					if localRunning >= limit {
 						return nil
+					}
+					if j.Kind != "task" && j.workerKind() != "chat" {
+						if j.Runner == a.runner {
+							return nil
+						}
+						// Account operations remain serialized. They do
+						// not touch a different pairing's local discovery.
+						discoveryOnly = true
 					}
 					continue
 				}
@@ -762,19 +802,27 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				}
 			}
 		}
-		full := a.usageWindowFull(now)
-		if options.Recovery == "unavailable" {
-			return nil
+		if discoveryOnly {
+			// Local recovery problems block execution but not read-only
+			// discovery. Never let a task through this exception.
+			selected := queue[:0]
+			for _, j := range queue {
+				if j.Discovery != nil {
+					selected = append(selected, j)
+				}
+			}
+			queue = selected
 		}
+		full := a.usageWindowFull(now)
 		draining := false
-		if pendingLink != nil && a.Config.Background && !full {
+		if !discoveryOnly && pendingLink != nil && a.Config.Background && !full {
 			draining, e = a.drainForWorkspace(t, pendingLink, now, localDeadline)
 			if e != nil {
 				return e
 			}
 		}
 		var receipts []codex.ReceiptCheck
-		if (len(a.Runners) == 0 || a.Runners[a.runner].Connected) && a.Config.Connected && a.Config.Background && !full {
+		if !discoveryOnly && (len(a.Runners) == 0 || a.Runners[a.runner].Connected) && a.Config.Connected && a.Config.Background && !full {
 			if len(queue) == 0 {
 				queue, e = t.recoverAssignments(id, jobs, options.Autonomy)
 			}
@@ -792,6 +840,16 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			if e != nil {
 				return e
 			}
+		}
+		if mode == "byos" && len(queue) == 0 && len(receipts) == 0 && localRunning == 0 &&
+			a.workspaceConnected(a.runner) && a.RunnerInfo[a.runner].Refresh {
+			// An automatic refresh consumes its one attempt on the first
+			// idle claim, even when discovery fails or the lease expires.
+			a.RunnerInfo[a.runner].Refresh = false
+			if err := t.put(guildPrivate, a); err != nil {
+				return err
+			}
+			queue = append(queue, a.discoveryJob(a.runner))
 		}
 		sort.Slice(queue, func(i, j int) bool { return guildQueueLess(queue[i], queue[j]) })
 		// Avoid a full long poll after each stale entry. Bound the amount of
@@ -811,7 +869,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			}
 			// A different computer can sign in without waiting for a long
 			// turn. Control jobs remain serialized for the shared device code.
-			if len(running) > 0 && !(j.Kind == "login" && localRunning == 0) {
+			if len(running) > 0 && !((j.Kind == "login" || j.Discovery != nil) && localRunning == 0) {
 				if j.Kind != "task" && j.workerKind() != "chat" {
 					// Drain running work before changing accounts or threads.
 					return nil
@@ -941,6 +999,9 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			j.Until = now + 45
 			j.Deadline = now + 920
 			reply = map[string]any{"id": j.ID, "kind": j.workerKind(), "lease": j.Lease, "prompt": prompt, "instructions": instructions, "projectId": projectID, "threadId": j.ThreadID, "model": j.Model, "effort": j.Effort}
+			if j.Kind == "discover" {
+				reply["reportCounts"] = true
+			}
 			if j.Kind == "task" && options.Workspaces {
 				reply["recordId"] = j.RecordID
 			}
@@ -1094,7 +1155,23 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 			if j.Kind != "discover" || v.Features == nil || len(mustJSON(v.Features)) > 96<<10 {
 				return Conflict()
 			}
-			a.Config.Features = v.Features
+			if a.Config.Mode == "byos" {
+				if j.Discovery == nil && len(a.RunnerInfo) == 0 {
+					// A pre-upgrade lease cannot establish its version.
+					// Preserve the request for an attributed idle refresh.
+					a.prepareRunnerInfo(all[GuildJob](t, guildRun))
+					if err := t.put(guildPrivate, a); err != nil {
+						return err
+					}
+				}
+				if !a.currentDiscovery(j, now) || j.InstallationID != j.Discovery.Installation.ID {
+					return j.finish(t, "cancelled", "Runner changed before discovery completed.")
+				}
+				info := &a.RunnerInfo[a.runner]
+				info.Features, info.DiscoveredAt, info.Refresh = v.Features, now, false
+			} else {
+				a.Config.Features = v.Features
+			}
 			if err := t.put(guildPrivate, a); err != nil {
 				return err
 			}
@@ -1119,6 +1196,9 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 			}
 			a.Config.Device = nil
 			a.Config.Connected = v.Connected && j.Kind != "disconnect"
+			if !a.Config.Connected && a.runner < len(a.RunnerInfo) {
+				a.RunnerInfo[a.runner].clearTools()
+			}
 			if len(a.Runners) > 0 {
 				a.Runners[a.runner].Connected = a.Config.Connected
 				if !a.Config.Connected {

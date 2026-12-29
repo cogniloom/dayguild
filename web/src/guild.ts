@@ -1,3 +1,4 @@
+import {notificationFeed} from './guild-notifications.js';
 import {attentionCall,mountAttention,updateAttention} from './attention.js';
 import {mountProjectWorkspaces} from './project-workspaces.js';
 import { mountHosts } from './guild-hosts.js';
@@ -5,6 +6,7 @@ import {activityPanel,mountWorkActivity,updateWorkStatus} from './work-activity.
 import { mountDecisionInbox, decisionCount, updateDecisionBadges, rememberRecords, forgetDecision } from './decision-inbox.js';
 import { mountDecisions, pendingDecisions } from './decisions.js';
 import { activity, executionSettings, queueReason, recoveryHint, runLabel, runOverview, liveControls, livePayload, patchLive, runnerTools, usageWindows } from './guild-runs.js';
+import { defaultsScope, delegationWarning } from './guild-runners.js';
 import { activeChat, bindChat, dawnChat, updateChat } from './dawn-chat.js';
 import { jobExpression, portrait } from './dawn.js';
 import { approveConnect, clearConnect, connectPending, connectReview, connectSetup, platformSetup, standaloneDownloads, tokenSetup } from './guild-connect.js';
@@ -77,7 +79,7 @@ export const guildPages = {
     codex:{name:'Codex',icon:'bolt',description:'Connect a runner and choose how assignments start.'},
     hosts:{name:'Connected hosts',icon:'monitor',description:'Check Dayguild Connect 2 versions and get updates for each installation.'},
     specialists:{name:'Agent profiles',icon:'robot',description:'Set instructions and model preferences for each teammate.'},
-    notifications:{name:'Notifications',icon:'bell',description:'Updates and delivery preferences.'}
+    notifications:{name:'Notifications',icon:'bell',description:'Your decisions, next steps and completed work.'}
 };
 export let guild:Guild|undefined;
 export let guildMode = false;
@@ -428,14 +430,14 @@ function runnerInstructions(g:Guild) {
     const links=standaloneDownloads(g);
     return `${tokenSetup(g)}
         ${links?`<details><summary>Standalone worker · macOS or Linux</summary>
-        <p>For a standalone worker, first install Codex CLI 0.179.0.</p>
+        <p>For a standalone worker, first install Codex CLI 0.180.0.</p>
         <div class="g-line">${links}</div>
         <p>Open a terminal in the download folder. Run these commands, type yes and enter the token only at the hidden prompt.</p>
         <pre>chmod 700 ./dayguild-worker
 ./dayguild-worker pair ${esc(location.origin)}</pre>
         <p>When the background service starts, close the terminal and return here to sign in. To restart later, use <code>./dayguild-worker resume</code>.</p></details>`:''}
         <details><summary>Manual setup on a private VM</summary>
-        <p>Use a dedicated non-root user and install Codex CLI 0.179.0. Run <code>go build -o dayguild-worker ./cmd/dayguild-worker</code> from the Dayguild source. Create an empty private state folder with mode 0700 and a token file with mode 0600. Configure these settings in your service manager and run <code>./dayguild-worker</code> as a persistent service.</p>
+        <p>Use a dedicated non-root user and install Codex CLI 0.180.0. Run <code>go build -o dayguild-worker ./cmd/dayguild-worker</code> from the Dayguild source. Create an empty private state folder with mode 0700 and a token file with mode 0600. Configure these settings in your service manager and run <code>./dayguild-worker</code> as a persistent service.</p>
         <pre>DAYGUILD_URL=${esc(location.origin)}
 DAYGUILD_TOKEN_FILE=/absolute/path/token
 DAYGUILD_STATE=/absolute/path/state
@@ -450,10 +452,12 @@ function deviceStatus(g:Guild) {
     if(a.device&&url)return `<p>Approve only a sign-in you requested. Enter this short-lived code at OpenAI.</p>
         <strong class="g-device-code">${esc(a.device.code)}</strong>
         <a class="btn primary" data-openai-device target="_blank" rel="noopener noreferrer" href="${esc(url)}">Sign in with ChatGPT ↗</a>`;
-    if(a.device)return '<p role="alert">This verification URL is unavailable. Disconnect and start a new sign-in.</p>';
+    if(a.device)return '<p role="alert">This verification URL is unavailable. Request another code when this one expires.</p>';
     if(!a.online)return '<p>Waiting for your computer. Open Dayguild Connect to start the background service. This page checks for updates automatically.</p>';
     if(g.jobs.some(j=>j.kind==='login'&&['queued','running'].includes(j.state)))return '<p>Waiting for the runner to sign in…</p>';
-    if(a.connected)return '<p>ChatGPT connected. Keep the computer awake while using Dawn. Wrong ChatGPT account? Disconnect here before signing in again.</p>'+link('Return to Dawn','#dawn');
+    if(a.connected&&g.runnerReports?.some(r=>!r.connected))
+        return '<p>Choose Sign in with ChatGPT to connect the remaining runners. Signed-in runners stay connected.</p>';
+    if(a.connected)return '<p>ChatGPT connected. Keep a signed-in computer awake while using Dawn.</p>'+link('Return to Dawn','#dawn');
     return '<p>Disconnected or code expired. Choose Sign in with ChatGPT for a new code. Check your OpenAI account settings if device sign-in is unavailable.</p>';
 }
 
@@ -476,17 +480,26 @@ function pairingToken(token:string,g:Guild) {
     };
     d.el.addEventListener('close',()=>{input.value='';},{once:true});
 }
+function codexConnection(g:Guild) {
+    const a=g.assistant,runners=g.runnerReports||[];
+    const multiple=runners.length>1;
+    const signingIn=g.jobs.some(j=>j.kind==='login'&&['queued','running'].includes(j.state));
+    const login=!a.connected||a.pendingSignIn||runners.some(r=>!r.connected);
+    const status=multiple?runners.filter(r=>r.online).length+' of '+runners.length+' online':a.paired?(a.online?'Online':'Offline'):'Unpaired';
+    const account=multiple?runners.filter(r=>r.connected).length+' of '+runners.length+' runners signed in':
+        (a.mode==='byok'?'Hosted runner':'Personal runner')+' · '+(a.connected?'Authorized':'Awaiting authorization');
+    return `<div class="g-line"><h2>Connect Codex</h2><span class="g-tag">${status}</span>${link('Connected hosts','#hosts')}</div>
+        ${a.paired?`<p>${account}</p>${deviceStatus(g)}
+        <div class="g-line">${login&&!a.device&&!signingIn&&a.mode==='byos'?action('Sign in with ChatGPT','login'):''}
+        ${action('Check connection','status')}${a.connected||a.device?action(multiple?'Disconnect all':'Disconnect','disconnect'):''}${action(multiple?'Unpair all':'Unpair','unpair')}</div>`:''}`;
+}
+
 function codex(g:Guild,ctx:UIContext) {
     const a = g.assistant;
     const release=a.paired&&a.mode==='byos'?platformSetup(g):'';
-    const signingIn = g.jobs.some(j=>j.kind==='login'&&['queued','running'].includes(j.state));
     return `<div class="g-stack">
-        <article class="g-card"><div class="g-line"><h2>Connect Codex</h2>
-        <span class="g-tag">${a.paired?(a.online?'Online':'Offline'):'Unpaired'}</span>${link('Connected hosts','#hosts')}</div>
-        ${a.paired?`<p>${esc(a.mode.toUpperCase())} · ${a.connected?'Authorized':'Awaiting authorization'}</p>
-            ${deviceStatus(g)}
-            <div class="g-line">${(!a.connected||a.pendingSignIn)&&!a.device&&!signingIn&&a.mode==='byos'?action('Sign in with ChatGPT','login'):''}
-            ${action('Check connection','status')}${a.connected||a.device?action('Disconnect','disconnect'):''}${action('Unpair','unpair')}</div>
+        <article class="g-card"><div class="g-stack" data-codex-connection>${codexConnection(g)}</div>
+        ${a.paired?`
             ${release?`<details><summary>Download Dayguild Connect 2 and Studio</summary>
             <p>Finish any active runs and quit Connect. Extract the new download into your private installation folder. Open Connect, then choose Check connection here. Your existing pairing stays on this computer. The updated runner lets agents use connected tools in the matching Codex profile, including for background work.</p>
             <div class="g-platforms">${release}</div></details>`:''}
@@ -499,7 +512,7 @@ function codex(g:Guild,ctx:UIContext) {
             <input type="hidden" name="addRunner" value="yes">
             <label class="g-check"><input type="checkbox" required>I control this runner and authorize it to process my work.</label>
             ${submit('Create additional pairing token')}</form></details></details>`:''}
-            ${usageWindows(g)}`:
+            <div data-codex-usage>${usageWindows(g)}</div>`:
             `<p>Each member connects their own account. Messages, task context and instructions go to your runner and OpenAI. Usage applies to the account you choose.</p>
             ${connectSetup(g)}
             <details class="g-method"><summary>Advanced · Run on my machine with a pairing token</summary>
@@ -519,11 +532,12 @@ function codex(g:Guild,ctx:UIContext) {
             <label class="g-check"><input type="checkbox" required>I authorize Dayguild to use my API key for this runner.</label>
             ${submit('Run on Dayguild')}</form></details>`}
         </article>
-        <div class="g-stack" data-runner>${runnerTools(g)}</div>
-        ${executionSettings(g,ctx.boot.bases)}
-        <article class="g-card"><h2>My Codex defaults</h2><form data-op="config">
+        <div class="g-stack" data-runner>${runnerTools(g)}${executionSettings(g,ctx.boot.bases)}</div>
+        <article class="g-card"><h2>My Codex defaults</h2>
+        <div data-runner-scope>${defaultsScope(g)}</div>
+        <form data-op="config">
         ${modelFields(g,a,'defaults')}
-        <p>Codex automatically picks up new and existing open issues assigned to agents, including assignments waiting for a connection. This sends task details to your runner and uses your connected account. Turn this off to stop automatic starts.</p>
+        <p>With background work on, an eligible runner automatically starts new and waiting assignments. It receives task details and uses your connected account.</p>
         ${check('background','Allow background work on assignments',a.background)}
         ${delegationFields(g)}
         ${submit('Save defaults')}</form></article>
@@ -554,10 +568,7 @@ function profiles(g:Guild,ctx:UIContext) {
 
 function notifications(g:Guild) {
     const available = !!g.pushKey && 'PushManager' in window && 'Notification' in window && 'serviceWorker' in navigator;
-    return `<div class="g-stack">${attentionCall(g)}${g.notifications.some(n=>!n.read)?action('Mark all as read','read'):''}
-        ${g.notifications.map(n=>`<article class="g-card"><div class="g-line"><strong>${esc(n.title)}</strong><small>${when(n.at)}</small></div>
-        <p class="g-text">${esc(n.body)}</p>${['Decision needed','Codex has a question'].includes(n.title)?link('Open Decisions','#decisions'):''}${n.read?'':action('Mark as read','read',n.id)}</article>`).join('')||'<p>No notifications yet.</p>'}
-        </div><aside class="g-card"><h3>Delivery</h3><form data-op="preferences">
+    return `<div class="g-stack" data-notification-feed>${notificationFeed(g)}</div><aside class="g-card"><h3>Delivery</h3><form data-op="preferences">
         ${check('emailEnabled','Email updates',g.emailEnabled)}${submit('Save preferences')}</form>
         <h3>Push notifications</h3><p>Only a generic activity alert appears on your lock screen. Use your browser’s install menu or Add to Home Screen on iPhone.</p>
         ${nativeAvailable()?action(nativeEnabled()?'Disable on this device':'Enable on this device','native'):available?`<div data-push>${action('Enable on this device','enable')}</div>`:'<small>Push is unavailable here. You can still read updates in Dayguild.</small>'}</aside>`;
@@ -638,7 +649,7 @@ export function watchGuild() {
                 guild = next;
                 window.dispatchEvent(new Event('guild-activity'));
                 refreshCurrent?.();
-            }
+            }else if(document.querySelector('[data-codex-usage]'))refreshCurrent?.(); // Report ages and usage windows change with time.
         } catch {
             const warning=document.querySelector<HTMLElement>('[data-stale-runs]');
             if(warning&&ticket===version)warning.hidden=false;
@@ -646,8 +657,9 @@ export function watchGuild() {
         }
         finally {
             const pending = guild?.jobs.some(j=>['running','queued'].includes(j.state)) || guild?.assistant.device ||
+                guild?.runnerReports?.some(r=>r.pending&&r.online) ||
                 (location.hash==='#codex'&&guild?.assistant.paired&&!guild.assistant.online);
-            if(guild&&ticket===version)timer=window.setTimeout(poll,pending?1800:document.querySelector('[data-work-activity], .needs')?5000:30000);
+            if(guild&&ticket===version)timer=window.setTimeout(poll,pending?1800:document.querySelector('[data-work-activity], .needs, [data-codex-usage]')?5000:30000);
         }
     }
     resumePolling=(immediate=false)=>{clearTimeout(timer);timer=window.setTimeout(poll,immediate?0:guild?.jobs.some(j=>j.state==='running'||j.state==='queued')?1200:5000);};
@@ -768,6 +780,17 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
     refreshCurrent = ()=>{
         if(guild && !signal.aborted){
             updateDecisionBadges(guild);
+            const feed=root.querySelector<HTMLElement>('[data-notification-feed]');
+            if(feed&&guild.userId===shown.userId&&guild.id===shown.id){
+                const html=notificationFeed(guild);
+                if(html!==notificationFeed(shown)){
+                    const more=feed.querySelector('details[open]');
+                    feed.innerHTML=html;
+                    if(more)feed.querySelector('details')?.setAttribute('open','');
+                }
+                shown=guild;
+                return;
+            }
             const list=root.querySelector<HTMLElement>('[data-runs]');
             if(list&&guild.userId===shown.userId&&guild.id===shown.id){
                 const next=root.querySelector<HTMLElement>('[data-dawn-next]');
@@ -789,13 +812,26 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                         !!sentId||activeChat(guild)?.id!==activeChat(shown)?.id);
                     clearSentNotice(guild);
                 }
-                const tools=root.querySelector<HTMLElement>('[data-runner]');
-                if(tools)patchLive(tools,runnerTools(guild));
+                if(page==='codex'){
+                    // Keep the user's edited defaults intact as runners come and go.
+                    const patch=(selector:string,html:string)=>{
+                        const region=root.querySelector<HTMLElement>(selector);
+                        if(region)patchLive(region,html);
+                    };
+                    patch('[data-codex-connection]',codexConnection(guild));
+                    patch('[data-codex-usage]',usageWindows(guild));
+                    patch('[data-runner]',runnerTools(guild)+executionSettings(guild,ctx.boot.bases));
+                    patch('[data-runner-scope]',defaultsScope(guild));
+                    const warning=root.querySelector<HTMLElement>('[data-delegation-warning]');
+                    const message=delegationWarning(guild);
+                    if(warning&&warning.textContent!==message)warning.textContent=message;
+                }
                 const currentGuild=guild;
                 root.querySelectorAll<HTMLElement>(':is([data-runs],[data-transcript]) .g-model').forEach(el=>{
                     if(!el.closest('form[data-dirty=true],form:focus-within'))updateModel(currentGuild,el);
                 });
-                const stable=(g:Guild)=>JSON.stringify({...g,jobs:[],attention:undefined,jobCounts:undefined,assignmentCounts:undefined,threads:[],notifications:[],assistant:{...g.assistant,features:null}});
+                const stable=(g:Guild)=>JSON.stringify({...g,jobs:[],attention:undefined,jobCounts:undefined,assignmentCounts:undefined,threads:[],notifications:[],
+                    runnerReports:undefined,assistant:{...g.assistant,features:null}});
                 if(stable(shown)===stable(guild)){shown=guild;return;}
             }
         }
@@ -885,7 +921,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                 switch:'Switch guilds and leave this workspace?',cancel:g.jobs.some(j=>j.id===id&&j.recovery)?'Stop automatic recovery for this assignment?':'Cancel this run?'
             };
             const drafts = Array.from(root.querySelectorAll('form[data-dirty=true]')).filter(item=>item!==form);
-            const incremental=['assign','suggestion','correct','forget','steer','answer','discover','cancel','approve','retry','chat'].includes(op)||op.startsWith('thread-');
+            const incremental=['read','assign','suggestion','correct','forget','steer','answer','discover','cancel','approve','retry','chat'].includes(op)||op.startsWith('thread-');
             if(!incremental&&drafts.length && !await confirmDialog('Discard other unsaved changes?', 'This action refreshes the page. Other unsaved entries on this page will be lost.', 'Discard'))return;
             if(op==='thread-archive')warnings[op]='Archive this conversation? You can restore it later.';
             if(op==='thread-compact')warnings[op]='Summarize earlier context? This uses your connected account’s allowance and may omit details.';

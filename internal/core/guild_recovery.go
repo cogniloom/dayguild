@@ -134,12 +134,12 @@ func (s *Service) GuildRecovery(id, token string, results []codex.ReceiptResult)
 				return err
 			}
 			if j.State == "uncertain" && (j.Recovery == codex.ReceiptOther || j.Recovery == codex.ReceiptUnknown && j.RecoveryChecks >= 3) {
-				if err := t.notice(j.Owner, j.projectID(t), "Check interrupted run", "The worker could not rule out prior action. Review the result in Dawn before retrying."); err != nil {
+				if err := j.notice(t, "Check interrupted run", "Check what finished before retrying.", ""); err != nil {
 					return err
 				}
 			}
 			if j.Recovery == recoveryLimit {
-				if err := t.notice(j.Owner, j.projectID(t), "Recovery paused", "Automatic retries reached their limit. Check the latest attempt in Dawn."); err != nil {
+				if err := j.notice(t, "Recovery paused", "Automatic retries reached their limit. Check the latest attempt.", ""); err != nil {
 					return err
 				}
 			}

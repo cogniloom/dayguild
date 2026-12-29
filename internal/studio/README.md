@@ -54,7 +54,7 @@ The catalog includes all pinned methods. Studio owns initialization, blocks unsa
 
 ## Regenerate and verify offline
 
-The embedded catalog comes from Codex CLI 0.179.0 stable schema generation. It contains 110 client requests, 10 server requests and 88 notifications. The app builds from the checked-in compressed manifest using only the Go standard library. The generator needs the local pinned Codex executable and the Go toolchain. Run in this directory.
+The embedded catalog comes from Codex CLI 0.180.0 stable schema generation. It contains 111 client requests, 10 server requests and 88 notifications. The app builds from the checked-in compressed manifest using only the Go standard library. The generator needs the local pinned Codex executable and the Go toolchain. Run in this directory.
 
 ```sh
 export STUDIO_CODEX=/absolute/path/to/codex

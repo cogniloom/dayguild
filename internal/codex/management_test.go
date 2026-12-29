@@ -27,7 +27,11 @@ func TestHookDiscoveryProjection(t *testing.T) {
 	if f.EnabledHooks != 2 || !slices.Equal(f.Hooks, []string{"sessionStart", "preToolUse", "postToolUse (untrusted)", "interrupt (modified)", "stop (off)"}) {
 		t.Fatal("unexpected hook projection", f.Hooks)
 	}
+	f.CountsReported = true
 	data, _ := json.Marshal(f)
+	if !strings.Contains(string(data), `"enabledHooks":2`) || !strings.Contains(string(data), `"countsReported":true`) {
+		t.Fatal("enabled count must exclude disabled and untrusted hooks")
+	}
 	if strings.Contains(string(data), "EnabledHooks") || strings.Contains(string(data), "private") {
 		t.Fatal("private hook data in member response")
 	}

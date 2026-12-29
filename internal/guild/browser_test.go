@@ -42,6 +42,8 @@ func TestBrowserAutomaticRecovery(t *testing.T) { runBrowserFixture(t, "recovery
 func TestBrowserAttentionVolume(t *testing.T) { runBrowserFixture(t, "attention-volume") }
 
 func TestBrowserFirstGoal(t *testing.T)   { runBrowserFixture(t, "first-goal") }
+func TestBrowserNotificationFeed(t *testing.T) { runBrowserFixture(t, "notification-feed") }
+
 func TestBrowserDawnActions(t *testing.T) { runBrowserFixture(t, "dawn-actions") }
 
 func TestBrowserDelegation(t *testing.T) { runBrowserFixture(t, "delegation") }
@@ -390,6 +392,96 @@ const mobile=viewport==='mobile'
    await list.getByLabel('Search hosts').fill(linux.slice(0,8))
    assert.equal(await rows.count(),1)
    assert.match(await rows.innerText(),/Up to date/)
+   // The second pairing is online but signed out. Its last poll must not
+   // switch off the first runner's ability to handle delegated reviews.
+   const first={Authorization:'Bearer '+token,'X-Dayguild-Installation':linux,'X-Dayguild-Platform':'linux-amd64',
+     'X-Dayguild-Connect-Version':'2.4.1','X-Dayguild-Codex-Version':'0.180.0',
+     'X-Dayguild-Parallelism':'4','X-Dayguild-Autonomy':'1','X-Dayguild-Recovery':'ready'}
+   const nextJob=async(headers,kind)=>{
+     const response=await api.post('/guild/worker/claim',{data:{mode:'byos'},headers})
+     assert.equal(response.status(),kind?200:204)
+     if(!kind)return
+     const job=await response.json()
+     assert.equal(job.kind,kind)
+     return event=>post('worker/event',{id:job.id,lease:job.lease,...event},headers.Authorization.slice(7))
+   }
+   await nextJob(first)
+   const extra=await page.evaluate(async()=>{
+     const {request}=await import('/assets/api.js')
+     await request('/guild/config','POST',{model:'',effort:'',background:true,delegated:true,delegationVersion:0,autoClose:false})
+     return request('/guild/pair','POST',{mode:'byos',addRunner:true})
+   })
+   const second={Authorization:'Bearer '+extra.token,'X-Dayguild-Installation':'a0ee98046cf042e6bdf6c855bbcaa1bc',
+      'X-Dayguild-Platform':'windows-amd64','X-Dayguild-Connect-Version':'2.3.0','X-Dayguild-Parallelism':'2'}
+   const login=await nextJob(second,'login')
+   await login({type:'status',connected:false})
+   await page.goto(base+'/#codex/defaults')
+   const scope=page.locator('[data-runner-scope]')
+   await scope.getByText('Ready for delegation').waitFor()
+   assert.match(await scope.innerText(),/Runner 1 · Linux .*39da7cf0/)
+   assert.match(await scope.innerText(),/Runner 2 · Windows .*a0ee9804/)
+   assert.match(await scope.innerText(),/Needs ChatGPT sign-in/)
+   assert.equal(await scope.locator('a[href="#hosts"]').count(),1)
+   const warning=page.locator('[data-delegation-warning]')
+   assert.equal(await warning.innerText(),'')
+   const delegated=page.locator('[data-op=config] [name=delegated]')
+   assert.equal(await delegated.isChecked(),true)
+   await snapshot('runner-defaults')
+   const execution=page.locator('[data-panel=execution]')
+   assert.match(await execution.locator('[data-panel=execution-1]').innerText(),/Up to 4 sessions · Autonomy on/)
+   assert.match(await execution.locator('[data-panel=execution-2]').innerText(),/Other signed-in runners stay connected/)
+   await execution.evaluate(el=>el.scrollIntoView({block:'start'}))
+   await snapshot('runner-execution')
+   const control=async action=>{
+     const sent=page.waitForResponse(r=>r.url()===base+'/guild/control'&&r.request().postDataJSON().action===action)
+     await page.locator('[data-guild-action='+action+']').click()
+     assert.equal((await sent).status(),200)
+   }
+   const refresh=()=>page.evaluate(()=>window.dispatchEvent(new Event('guild-refresh-activity')))
+   await control('login')
+   await nextJob(first)
+   const signedIn=await nextJob(second,'login')
+   await signedIn({type:'status',connected:true,rateLimits:{primary:{usedPercent:100,windowDurationMins:300,resetsAt:1}}})
+   await refresh()
+   await page.getByText('2 of 2 runners signed in').waitFor()
+   // Start with the newly saved connections and no outstanding setup changes.
+   await page.reload()
+   await page.getByText(/No current usage report.*Check connection/).waitFor()
+   assert.equal(await page.locator('[data-codex-usage] meter').count(),0)
+   assert.equal(await page.locator('[data-guild-action=login]').count(),0)
+   // Keep an unsaved preference while the two discovery responses arrive.
+   await delegated.uncheck()
+   assert.equal(await page.locator('[data-guild-action=discover]').count(),1)
+   await control('discover')
+   const desktop=await nextJob(first,'discover')
+   const laptop=await nextJob(second,'discover')
+   await laptop({type:'features',features:{version:'Connect 2.3.0 · Connect profile',skills:['Preview','Test (off)']}})
+   await refresh()
+   const linuxTools=page.locator('[data-runner-pairing="1"]')
+   const windowsTools=page.locator('[data-runner-pairing="2"]')
+   await windowsTools.getByText('Skills · 2 listed').click()
+   await linuxTools.getByText('Waiting for a new tool report…').waitFor()
+   await desktop({type:'features',features:{version:'Connect 2.4.1 · Codex 0.180.0 · Codex profile',countsReported:true,
+     enabledSkills:284,enabledHooks:3,callableApps:4,skills:['Design'],hooks:['sessionStart'],warnings:['plugin/installed unavailable']}})
+   await refresh()
+   await linuxTools.getByText('Skills · 284 enabled').waitFor()
+   assert.match(await linuxTools.innerText(),/Plugins · Unknown/)
+   assert.match(await linuxTools.innerText(),/Apps · 4 callable/)
+   assert.doesNotMatch(await linuxTools.textContent(),/Preview/)
+   assert.doesNotMatch(await windowsTools.textContent(),/Design/)
+   assert.equal(await windowsTools.locator('[data-panel=skills]').evaluate(el=>el.open),true)
+   assert.equal(await delegated.isChecked(),false)
+   assert.equal(await warning.innerText(),'')
+   assert.equal(await page.locator('[data-refresh-banner]:visible').count(),0)
+   await page.locator('[data-panel=tools]').evaluate(el=>el.scrollIntoView({block:'start'}))
+   await snapshot('runner-tools')
+   await nextJob({...first,'X-Dayguild-Autonomy':'0'})
+   await refresh()
+   await warning.filter({hasText:/needs autonomy/}).waitFor()
+   await nextJob(first)
+   await refresh()
+   await warning.waitFor({state:'hidden'})
+   assert.equal(await delegated.isChecked(),false)
    assert.deepEqual(errors,[])
  }
  const dawnChat=async()=>{
@@ -712,6 +804,52 @@ const mobile=viewport==='mobile'
    assert.ok(tasks[0].input.includes(goal))
    assert.equal(tasks[0].waitingForBackground,true)
    assert.equal(!!result.assistant.delegated,false)
+   assert.deepEqual(errors,[])
+ }
+ const notificationFeed=async()=>{
+   const {token,claim,state,finish}=await connectStudio()
+   const boot=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
+   const baseId=boot.bases.find(b=>b.name==='Atlas').id
+   async function assign(title,outcome,text){
+     await page.evaluate(async data=>(await import('/assets/api.js')).command('records.save',data),
+       {baseId,title,kind:'task',status:'review',priority:'normal',assignees:[boot.resources.find(r=>r.name==='Leo').id]})
+     const j=await claim()
+     await finish(j,outcome,text)
+     return j.id
+   }
+   const access=await assign('Confirm the phone upload arrived','block','Next step: Enable read-only support access to the December 4 task’s event metadata.\nRecommendation: Check file.received because task creation alone cannot confirm phone submission.')
+   const review=await assign('Update the welcome page','complete','The welcome page now works on phones. All six translations passed.')
+   await assign('Book the rehearsal','block','Tried: Two slots are free.\nOnly you: We need your availability.\nQuestion: Which afternoon works for you?\nRecommendation: Choose Tuesday to leave time for changes.')
+   await page.goto(base+'/#notifications')
+   await page.reload()
+   const feed=page.locator('[data-notification-feed]')
+   await feed.getByText('3 waiting for you').waitFor()
+   assert.equal(await feed.locator('article').count(),3)
+   assert.match(await feed.innerText(),/Which afternoon works/)
+   assert.doesNotMatch(await feed.innerText(),/Open Dayguild|metadata|file.received/)
+   await snapshot('notifications')
+   await feed.getByRole('button',{name:/Mark all as read/}).click()
+   await feed.locator('[data-new]').first().waitFor({state:'detached'})
+   assert.equal(await feed.locator('article').count(),3)
+   await feed.locator('a[href="#attention/'+access+'"]').click()
+   const main=page.locator('.needs-main')
+   await main.getByText(/phone sent the upload/).waitFor()
+   assert.doesNotMatch(await main.innerText(),/file.received|event metadata/)
+   await snapshot('explain')
+   await main.locator('[data-explain]').click()
+   await main.locator('[data-brief=queued]').waitFor()
+   const headers={Authorization:'Bearer '+token,'X-Dayguild-Agent-MCP':'1'}
+   const brief=await (await api.post('/guild/worker/claim',{data:{mode:'byos'},headers})).json()
+   assert.equal(brief.reviewOnly,true)
+   assert.equal(JSON.parse(brief.prompt).length,1)
+   assert.match(brief.instructions,/plain English/)
+   await finish(brief,'complete','The upload may have worked. I could not confirm delivery with my current access.')
+   await page.evaluate(()=>window.dispatchEvent(new Event('guild-refresh-activity')))
+   await main.locator('[data-brief=done]').getByText(/current access/).waitFor()
+   assert.equal((await state()).attention.length,2)
+   await page.goto(base+'/#notifications')
+   await feed.locator('a[href="#attention/'+review+'"]').click()
+   await main.getByRole('button',{name:/Approve/}).first().waitFor()
    assert.deepEqual(errors,[])
  }
  const dawnActions=async()=>{
@@ -1224,7 +1362,7 @@ const mobile=viewport==='mobile'
    const pilot=cards[3][3]
    await panel.getByRole('heading',{name:pilot}).waitFor()
    assert.equal(await rows.count(),4)
-   assert.equal(await panel.locator('.di-context').innerText(),'Tried: '+cards[3][2]+' Only you: Your sign-off is required by the pilot agreement.')
+   assert.equal(await panel.locator('.di-context').innerText(),cards[3][2]+' Your sign-off is required by the pilot agreement.')
    assert.equal(await panel.locator('[data-choice]').count(),3)
    await snapshot('decision-inbox')
    const showList=async()=>{if(mobile)await panel.locator('[data-list]').click()}
@@ -1564,6 +1702,7 @@ const mobile=viewport==='mobile'
    if(flow==='recovery')return await automaticRecovery()
    if(flow==='attention-volume')return await attentionVolume()
    if(flow==='first-goal')return await firstGoal()
+   if(flow==='notification-feed')return await notificationFeed()
    if(flow==='dawn-actions')return await dawnActions()
    if(flow==='delegation')return await delegation()
    if(flow==='attention')return await attention()
@@ -1674,7 +1813,7 @@ const mobile=viewport==='mobile'
    await page.getByText('Want to give me and the others a super brain?').waitFor({state:'detached'})
    await snapshot('ready')
    await page.locator('[data-page-head] a[href="#dawn/chat"]').click()
-   await page.locator('[data-live-dawn] [data-expression=celebrate]').waitFor()
+   await page.locator('[data-live-dawn] [data-expression=welcome]').waitFor()
    for(const [kind,state] of [['result','question'],['error','concern']]){
      const chat=page.locator('[data-op=chat]')
      await chat.locator('textarea').fill('Help me get started')
@@ -1740,8 +1879,8 @@ const mobile=viewport==='mobile'
    assert.equal((await refreshing).status(),200)
    const discovery=await post('worker/claim',{mode:'byos'},token)
    assert.equal(discovery.kind,'discover')
-   await send({id:discovery.id,lease:discovery.lease,type:'features',features:{version:'Connect 2 · Codex 0.179.0',skills:['Design'],profiles:['Read only'],features:['Interactive questions']}})
-   await page.getByText('Runner · Connect 2').waitFor()
+   await send({id:discovery.id,lease:discovery.lease,type:'features',features:{version:'Connect 2 · Codex 0.180.0',skills:['Design'],profiles:['Read only'],features:['Interactive questions']}})
+   await page.locator('[data-runner-pairing="1"]').getByText(/Connect 2 · Codex 0.180.0/).waitFor()
    await page.locator('[data-panel=skills] summary').click()
    await page.getByText('Design',{exact:true}).first().waitFor()
    await snapshot('features')

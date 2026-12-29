@@ -37,6 +37,17 @@ export interface Attention extends Run {
     version:number; recordVersion:number; key:string; title:string; agentName:string;
     projectId:string; awaitEvidence:boolean; needsSource?:boolean; workspaceWait?:string;
 }
+export interface RunnerFeatures {
+    version:string;
+    countsReported?:boolean; enabledSkills?:number; enabledPlugins?:number; enabledHooks?:number; callableApps?:number;
+    skills?:string[]|null; hooks?:string[]|null; plugins?:string[]|null; apps?:string[]|null;
+    mcp?:string[]|null; profiles?:string[]|null; providers?:string[]|null; features?:string[]|null; warnings?:string[]|null;
+}
+export interface RunnerReport {
+    pairing:number; platform?:string; installationHint?:string; version?:string; codexVersion?:string;
+    online:boolean; connected:boolean; autonomy:boolean; parallelism:number; recovery?:string;
+    features?:RunnerFeatures; discoveredAt?:number; pending?:boolean;
+}
 export interface Guild {
     reviewerProjectId?:string;
     reviewerProjectName?:string;
@@ -44,6 +55,7 @@ export interface Guild {
     sourceAccess?:boolean;
     attention?:Attention[];
     autonomousRunner?:boolean;
+    runnerReports?:RunnerReport[];
     lessons?:{id:string;version:number;key:string;projectId:string;projectName:string;text:string}[];
     hiringEnabled?:boolean;
     hiringVersion?:number;
@@ -64,7 +76,7 @@ export interface Guild {
         pendingSignIn?:boolean; connected:boolean; online:boolean; paired:boolean; mode:string;
         background:boolean; autoClose:boolean; delegated?:boolean; delegationVersion?:number;
         parallelism?:number; autonomy?:boolean; recovery?:'ready'|'unavailable'; device?:{url:string; code:string};
-        liveSupported?:boolean; features?:{version:string;skills:string[];hooks?:string[];plugins:string[];apps:string[];mcp:string[];profiles:string[];providers:string[];features:string[];warnings:string[]};
+        liveSupported?:boolean; features?:RunnerFeatures;
         models:Model[]; rateLimits?:Partial<Record<"primary"|"secondary",{usedPercent:number;windowDurationMins?:number;resetsAt?:number}>>;
     };
     profiles:(Preference & {resourceId:string; instructions:string})[];
@@ -72,7 +84,8 @@ export interface Guild {
     jobs:Run[];
     jobCounts?:{task:Record<string,number>;chat:Record<string,number>};
     assignmentCounts?:Record<string,number>;
-    notifications:{id:string; projectId?:string; title:string; body:string; at:string; read:boolean}[];
+    notifications:{id:string; projectId?:string; title:string; body:string; at:string; read:boolean;
+        recordId?:string; jobId?:string; state?:string; taskTitle?:string; key?:string; projectName?:string; agentName?:string}[];
     pushKey:string; pushEnabled:boolean; emailEnabled:boolean;
 }
 

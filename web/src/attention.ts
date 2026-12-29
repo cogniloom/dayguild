@@ -1,3 +1,4 @@
+import {memberGuidance} from './member-guidance.js';
 import {command,request} from './api.js';
 import {confirmDialog,errorMessage,esc,icon} from './ui.js';
 import {portrait} from './dawn.js';
@@ -152,33 +153,33 @@ function row(j:Attention,kind:Kind,selected:boolean,open:boolean){
             kind!=='connection'&&kind!=='offline'?'<button class="btn small" data-run-op="retry">Retry run</button>':''}</div></details></article>`;
 }
 
-export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:string) {
+export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:string,help='') {
     const kind=nextStep(j);
-    const {action,suggestion}=reportStep(j);
+    const {action,context,tried,reason,recommendation,access}=memberGuidance(j);
     const hint=kind==='evidence'?'':guidance(groups([j])[0]);
     const explain=j.workspaceWait||j.text||'No report was returned.';
     const step=j.workspaceWait||(['evidence','retry','files'].includes(kind)?action||hint:hint);
-    const reason=j.state==='blocked'?explain.match(/^Only you:[ \t]*(.+)$/mi)?.[1]?.trim():'';
-    const tried=j.state==='blocked'?explain.match(/^Tried:[ \t]*(.+)$/mi)?.[1]?.trim():'';
-    const recommendation=j.recommendation?.trim()||suggestion;
     const proposed=suggestedUpdate(j);
     const replyFirst=!!proposed||kind==='evidence';
-    const editor=draft===undefined?'':`<form><label for="needs-update">${proposed?'Suggested update · Edit if needed':'What changed?'}</label>
+    const editor=draft===undefined?'':`<form><label for="needs-update">${proposed?'Suggested update · Edit if needed':access?'What did you find out?':'What changed?'}</label>
         <textarea id="needs-update" rows="${Math.min(10,Math.max(2,Math.ceil(draft.length/34)))}" required maxlength="480" placeholder="Tell the agent what’s available now…">${esc(draft)}</textarea>
         <div><small>Posts to ${esc(j.key||'the issue')} and resumes work using your Codex allowance. Keep secrets out.</small>
         <button class="btn primary" type="submit">Share &amp; resume</button></div></form>`;
     return `<h2>${esc(j.title)}</h2>
         <div class="needs-help">${portrait('concern')}
-            <div><p>${esc(step||explain)}</p>
+            <div>${context?`<p>${esc(context)}</p>`:''}
+            ${tried?`<p class="needs-checked">${esc(tried)}</p>`:''}
             ${reason&&reason!==step?`<p>${esc(reason)}</p>`:''}
-            ${tried?`<p class="needs-checked">${esc(tried)}</p>`:''}</div></div>
+            ${step||!context?`<p>${esc(step||explain)}</p>`:''}</div></div>
         ${recommendation?`<div class="dg-recommendation"><strong>Dawn recommends</strong><p>${esc(recommendation)}</p></div>`:''}
-        ${replyFirst?editor:''}
+        ${help}
+        ${access?'<small>A comment here can’t grant access. Keep passwords and private links out.</small>':''}
+        ${replyFirst&&access&&!proposed&&editor?`<details data-update ${draft?'open':''}><summary><strong>Share an update</strong>${icon('down')}</summary>${editor}</details>`:replyFirst?editor:''}
         <div class="needs-actions">
             ${shortcut}
             ${j.workspaceWait?`<a class="btn small" href="#dawn/run/${encodeURIComponent(j.id)}">Check or stop run</a>`:''}
             ${kind==='review'?'<button class="btn primary" data-run-op="approve">Approve &amp; close</button>':
-                !proposed&&kind!=='connection'&&kind!=='offline'&&kind!=='files'?'<button class="btn small" data-run-op="retry">Retry run</button>':''}
+                !proposed&&!access&&kind!=='connection'&&kind!=='offline'&&kind!=='files'?'<button class="btn small" data-run-op="retry">Retry run</button>':''}
             <a class="btn small" href="#record/${encodeURIComponent(j.recordId)}" target="_blank" rel="noopener">Open issue ↗</a>
         </div>
         <details ${open||kind==='review'?'open':''}><summary><strong>${esc(runAgent(j,j.agentName))} · Full report</strong>${icon('down')}</summary>
@@ -208,7 +209,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         groups((initial.attention||[]).filter(j=>j.projectId===route),'',initial.assistant.delegated)[0]?.items[0];
     if(deepLink){
         current=groups([deepLink],'',initial.assistant.delegated)[0].key;
-        if(deepLink.id===route&&!initial.assistant.delegated){
+        if(deepLink.id===route&&!individual(deepLink,initial.assistant.delegated)){
             expanded.add(token(deepLink));
             unfolded.add(current);
         }
@@ -292,13 +293,18 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         const nav=`<div class="needs-nav"><button class="needs-back" data-list>${icon('back')} ${delegated?'All tasks':'All groups'}</button>
             <div class="needs-meta">${esc(project)} · ${singleTask?esc(jobs[0].key):qty(jobs.length,'task')}</div>
             ${all.length>1?`<button data-next>${delegated?'Next task':'Next group'} ${icon('arrow')}</button>`:''}</div>`;
+        const canAsk=g.assistant.paired&&g.assistant.connected&&kind!=='connection';
         if(singleTask){
             const j=jobs[0];
-            main.innerHTML=nav+`<section data-job="${esc(j.id)}">${exceptionDetail(j,shortcut,expanded.has(token(j)),draft?.body)}</section>`;
+            const clarify=j.state==='blocked'&&!suggestedUpdate(j)&&!j.workspaceWait;
+            const help=!clarify?'':j.brief&&(pending(j)||j.brief.state==='done')?advice([j],rows):
+                (j.brief?advice([j],rows):'')+(canAsk?`<div class="needs-actions needs-explain">
+                <button class="btn primary" data-explain>Ask Dawn to check and explain</button>
+                <small>Private · Uses one Codex request with existing access</small></div>`:'');
+            main.innerHTML=nav+`<section data-job="${esc(j.id)}">${exceptionDetail(j,shortcut,expanded.has(token(j)),draft?.body,help)}</section>`;
             sync();
             return;
         }
-        const canAsk=g.assistant.paired&&g.assistant.connected&&kind!=='connection';
         const limit=3,more=jobs.length>limit&&!unfolded.has(current);
         const prepared=jobs.every(j=>j.brief?.state==='done'&&j.brief.id===jobs[0].brief?.id);
         const first=kind==='review'&&!jobs.some(j=>expanded.has(token(j)))?jobs[0]:undefined;
@@ -362,11 +368,11 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         if(advance&&g.assistant.delegated&&group)main.focus({preventScroll:true});
         window.dispatchEvent(new Event('guild-refresh-activity'));
     }
-    async function prepare(){
+    async function prepare(single=false){
         const batch=forDawn();
         if(!batch.length||busy)return;
         lock(true);
-        const ok=await confirmDialog('Ask Dawn for a private brief?',
+        const ok=single&&batch.length===1&&group?.items.length===1||await confirmDialog('Ask Dawn for a private brief?',
             'Dawn will compare the reports and available task evidence for '+names(batch)+
             '. Dawn can investigate with permitted read-only tools and your enabled integrations, hooks, plugins and skills. This uses your Codex allowance for one request. A brief cannot change or approve an assignment.','Prepare brief');
         if(!ok||signal.aborted){lock(false);render();return;}
@@ -433,7 +439,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         e.target.form?.requestSubmit();
     });
     el.addEventListener('toggle',e=>{
-        if(!(e.target instanceof HTMLDetailsElement)||!el.contains(e.target))return;
+        if(!(e.target instanceof HTMLDetailsElement)||!el.contains(e.target)||e.target.hasAttribute('data-update'))return;
         const j=find(e.target);
         if(j){if(e.target.open)expanded.add(token(j));else expanded.delete(token(j));}
     },true);
@@ -478,6 +484,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
             main.querySelectorAll('summary')[previous]?.focus();
         }
         if(d.prepare!==undefined)void prepare();
+        if(d.explain!==undefined)void prepare(true);
         if(d.filter||d.clear!==undefined){
             filter=d.filter||'all';
             if(!d.filter){query='';el.querySelector('input')!.value='';}

@@ -1,3 +1,4 @@
+import {decisionExplanation} from './member-guidance.js';
 import {command,request} from './api.js';
 import {answerUpdate,eligible,pendingDecisions,readDecision} from './decisions.js';
 import {portrait} from './dawn.js';
@@ -10,7 +11,7 @@ type Entry=Decision & {live?:Run;record?:ComputedRecord};
 type Draft={choice?:number;note:string};
 type Receipt={jobId:string;state:string;waitingForBackground?:boolean};
 type HireAction='approve'|'decline';
-const questions=(g:Guild)=>(g.jobs||[]).filter(j=>j.state==='running'&&j.interactive&&j.question?.questions.length&&j.turnRef&&!j.pending);
+export const liveQuestions=(g:Guild)=>(g.jobs||[]).filter(j=>j.state==='running'&&j.interactive&&j.question?.questions.length&&j.turnRef&&!j.pending);
 const account=(g:Guild)=>g.id+'/'+g.userId;
 let legacy:{owner:string;ids:Set<string>;revision:number}|undefined;
 export async function syncDecisionCount(g:Guild,ctx:UIContext,signal:AbortSignal){
@@ -23,7 +24,7 @@ export function rememberRecords(g:Guild,ctx:UIContext,records:ComputedRecord[]){
     updateDecisionBadges(g);
 }
 export function decisionCount(g:Guild){
-    return (g.decisions||[]).filter(d=>!d.followup).length+questions(g).filter(j=>!j.followup).length+
+    return (g.decisions||[]).filter(d=>!d.followup).length+liveQuestions(g).filter(j=>!j.followup).length+
         (legacy?.owner===account(g)?legacy.ids.size:0);
 }
 export function updateDecisionBadges(g:Guild,n=decisionCount(g)){
@@ -55,7 +56,7 @@ function recordEntries(ctx:UIContext,records:ComputedRecord[],g:Guild):Entry[]{
     return entries;
 }
 function liveEntries(ctx:UIContext,g:Guild):Entry[]{
-    return questions(g).map(j=>{
+    return liveQuestions(g).map(j=>{
         const q=j.question!.questions[0];
         const chat=j.kind==='chat';
         const [key,...title]=j.input.split(' · ');
@@ -276,7 +277,7 @@ export function mountDecisionInbox(root:HTMLElement,ctx:UIContext,initial:Guild,
         const controls=completed?'':`<div class="di-paging"><span>${index+1} of ${items.length}</span>
           <button type="button" data-move="-1" aria-label="Previous decision" ${index?'':'disabled'}>${icon('chevron')}</button>
           <button type="button" data-move="1" aria-label="Next decision" ${index+1<items.length?'':'disabled'}>${icon('chevron')}</button></div>`;
-        const context=d.context&&d.context!==d.question?`<p class="di-context">${esc(d.context)}</p>`:'';
+        const context=d.context&&d.context!==d.question?`<p class="di-context">${esc(decisionExplanation(d.context))}</p>`:'';
         const detail=d.detail&&d.detail!==d.context&&!d.live?`<details class="di-source"><summary>Original agent message</summary><p>${esc(d.detail)}</p></details>`:'';
         const delivery=d.followupState==='declined'?'No agent created':d.followupState?nextState[d.followupState]||d.followupState:d.record?'Saved on task':'Reply saved';
         const heading=`<div class="di-top">${back}<div class="di-by">${face(d)}<div><strong>${esc(d.agentName)}</strong><span>${source}</span></div></div>${controls}</div>`;
@@ -304,7 +305,7 @@ export function mountDecisionInbox(root:HTMLElement,ctx:UIContext,initial:Guild,
                     <span><strong>${esc(opt.label)}</strong>${opt.description?`<small>${esc(opt.description)}</small>`:''}</span>
                     ${icon(multi?edit.choice===n?'checkCircle':'circle':'arrow')}</button>`).join('');
                 return `<section class="di-part"><h2 tabindex="-1">${esc(title)}</h2>
-                  ${i===0?context:part?.header?`<p class="di-context">${esc(part.header)}</p>`:''}
+                  ${i===0?context:part?.header?`<p class="di-context">${esc(decisionExplanation(part.header))}</p>`:''}
                   ${suggested?`<div class="dg-recommendation">
                     <strong>Dawn recommends</strong>${recommendation?`<p>${esc(recommendation)}</p>`:''}
                     ${proposal?`<label>Suggested reply<textarea data-note="0" rows="2" maxlength="4096" required>${esc(edit.note)}</textarea></label>
@@ -477,7 +478,7 @@ export function mountDecisionInbox(root:HTMLElement,ctx:UIContext,initial:Guild,
         // A live request can be answered several times on one run. Its server
         // receipt has a different ID from the next question on that run.
         for(const [key,d] of sent){
-            if(d.live&&!questions(g).some(j=>j.id===d.id&&j.question?.requestId===d.live?.question?.requestId))sent.delete(key);
+            if(d.live&&!liveQuestions(g).some(j=>j.id===d.id&&j.question?.requestId===d.live?.question?.requestId))sent.delete(key);
             else if(!d.live&&!g.decisions?.some(p=>p.id===d.id))sent.delete(key);
         }
         render();

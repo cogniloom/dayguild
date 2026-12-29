@@ -24,7 +24,7 @@ func mock(t *testing.T) (*session, *bytes.Buffer, *[]obj) {
 }
 func TestManifest(t *testing.T) {
 	s, _, _ := mock(t)
-	for kind, n := range map[string]int{client: 110, server: 10, notice: 88} {
+	for kind, n := range map[string]int{client: 111, server: 10, notice: 88} {
 		c := s.cat[kind]
 		if len(c.Methods) != n {
 			t.Fatalf("%s count", kind)

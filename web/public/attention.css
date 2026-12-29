@@ -111,3 +111,6 @@
 .view-surface .needs-issue {display:inline-flex;flex:none;align-items:center;width:fit-content;max-width:100%;border-radius:6px;padding:3px 7px;background:var(--orange-soft);color:var(--orange-ink);font-size:11px;font-weight:650;white-space:nowrap;text-decoration:none}
 .view-surface .needs-issue:hover {text-decoration:underline}
 .work-card .needs-issue {margin-block:4px}
+.needs .needs-explain {margin:14px 0 10px}
+.needs-explain small,.needs-main [data-job]>small {color:var(--muted);font-size:13px}
+.needs .needs-main [data-update] summary {color:var(--orange-ink)}

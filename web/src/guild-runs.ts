@@ -1,4 +1,5 @@
 import { assignmentSummary, recommendedChoice, usageWait, type Guild, type Run } from './guild-state.js';
+import { autonomyReady, discovery, executionStatus } from './guild-runners.js';
 import { esc, icon } from './ui.js';
 
 const status=(name:string)=>esc(name.replace(/([a-z])([A-Z])/g,'$1 $2').replaceAll('_',' ').toLowerCase());
@@ -74,7 +75,8 @@ export function livePayload(job:Run|undefined,kind:string,data:FormData,requestI
 }
 
 function management(g:Guild){
-    return g.assistant.mode==='byos'&&g.assistant.connected&&(g.assistant.liveSupported||g.assistant.features?.version);
+    const discovered=g.runnerReports?.some(r=>r.connected&&r.features?.version)??g.assistant.features?.version;
+    return g.assistant.mode==='byos'&&g.assistant.connected&&(g.assistant.liveSupported||discovered);
 }
 
 export function chatTools(g:Guild){
@@ -104,30 +106,23 @@ export function usageWindows(g:Guild){
         if(!w||!Number.isFinite(w.usedPercent))return '';
         const minutes=w.windowDurationMins||0;
         const title=minutes>0?(minutes%1440===0?minutes/1440+'d':minutes%60===0?minutes/60+'h':minutes+' min'):(key==='primary'?'Primary':'Secondary');
-        const reset=w.resetsAt?new Date(w.resetsAt*1000):undefined;
+        const reset=w.resetsAt!=null?new Date(w.resetsAt*1000):undefined;
+        if(reset&&(!Number.isFinite(+reset)||+reset<=Date.now()))return '';
         const remaining=Math.max(0,Math.min(100,Math.round(100-w.usedPercent)));
         return `<div class="g-usage"><div class="g-line"><strong>${esc(title)} window</strong><span>${remaining}% left</span></div>
         <meter aria-label="${esc(title)} allowance remaining" min="0" max="100" value="${remaining}"></meter>
-        ${reset&&Number.isFinite(+reset)?`<small>Resets ${esc(reset.toLocaleString())}</small>`:''}</div>`;
+        ${reset?`<small>Resets ${esc(reset.toLocaleString())}</small>`:''}</div>`;
     }).join('');
-    return rows?`<section class="g-stack"><h3>Codex usage</h3>${rows}<small>Use Check connection to refresh these limits.</small></section>`:'';
+    const hint=rows?'Latest account report. Use Check connection to refresh these limits.':'No current usage report. Choose Check connection to refresh it.';
+    return `<section class="g-stack"><h3>Codex usage</h3>${rows}<small>${hint}</small></section>`;
 }
 
 export function runnerTools(g:Guild){
     const a=g.assistant;
     if(!a.paired)return '';
-    const f=a.features;
-    const categories=['skills','hooks','plugins','apps','mcp','profiles','providers','features','warnings'] as const;
-    const labels=['Skills','Hooks','Plugins','Apps','Model Context Protocol servers','Profiles','Model providers','Features','Warnings'];
-    return `<article class="g-card"><h2>Runner tools</h2>
-      <p>Discover what your ${a.mode==='byok'?'hosted':'personal'} runner reports. Listed tools may still need setup or authorization.</p>
-      <p>Updated runners give Dawn, specialists and QA on-demand Dayguild access. ${a.mode==='byos'?'Every session can use the enabled tools, hooks, plugins and skills in your matching Codex profile, including background tasks and private briefs. Access depends on the session’s permissions.':'Hosted runners use the tools available to your API connection.'}</p>
+    return `<article class="g-card" data-panel="tools">${discovery(g)}
       ${a.mode==='byos'?`<details data-panel="profile"><summary>Choose a Codex profile</summary>
-       <p>Run <code>dayguild tools status</code> on this computer to check which profile is active. To use only your separate Connect profile, run <code>dayguild tools paired</code>. Restore the default with <code>dayguild tools profile</code>. Changing profiles restarts Connect. Wait until it is idle.</p></details>`:''}
-      ${a.online&&a.connected?button('Discover runner tools','discover'):'<small>Connect your runner to discover tools.</small>'}
-      ${f?.version?`<h3>Runner · ${esc(f.version)}</h3>
-      ${categories.map((k,i)=>`<details data-panel="${k}"><summary>${labels[i]} · ${f[k]?.length||0}</summary>
-      ${f[k]?.length?`<ul>${f[k].map(name=>`<li>${esc(name)}</li>`).join('')}</ul>`:'<p>None reported.</p>'}</details>`).join('')}`:''}
+       <p>Every session can use enabled tools, hooks, plugins and skills in the matching Codex profile, including background work and private briefs. Run <code>dayguild tools status</code> on the paired computer to check its active profile. To use only the separate Connect profile, run <code>dayguild tools paired</code>. Restore the default with <code>dayguild tools profile</code>. Changing profiles restarts Connect. Wait until it is idle.</p></details>`:''}
       ${a.mode==='byos'?`<details data-panel="studio"><summary>Local tools in Dayguild Studio</summary>
       <p>On your computer, choose <strong>Open Dayguild Studio</strong> in Dayguild Connect or run <code>dayguild-worker studio</code> in a terminal. Studio uses a separate private profile. Its projects, approvals and chats stay separate from Guild assignments.</p>
       <ol><li>Enter <code>login</code> and follow the device sign-in steps.</li>
@@ -135,7 +130,7 @@ export function runnerTools(g:Guild){
       <li>Choose <code>project /path/to/project</code> for read-only access. Enter <code>new</code>, then <code>send Summarize this project</code>.</li>
       <li>Use <code>review</code> for uncommitted changes or <code>pending</code> to review an approval.</li></ol>
       <p>Explore commands with <code>palette</code> or try <code>find goal</code>. Availability depends on your platform, account and permissions.</p></details>`:''}
-    </article>${management(g)?`<article class="g-card"><div class="g-line"><h2>Dawn conversations</h2>${button('New chat','thread-new')}</div>
+    </article>${management(g)?`<article class="g-card" data-panel="conversations"><div class="g-line"><h2>Dawn conversations</h2>${button('New chat','thread-new')}</div>
       <p>A new chat starts with your next message. Resume an earlier chat or fork it to continue in a separate conversation. Changing your shared memory note starts a fresh conversation list.</p><p>Goals stay paused until you send Dawn a message. Saving a goal won’t start work or spend your allowance.</p>
       ${g.threads?.map(t=>`<details data-panel="thread-${esc(t.id)}"><summary>${esc(t.name||'Untitled chat')} ${t.active?'· Current':t.archived?'· Archived':''}</summary>
         <div class="g-stack"><div class="g-line">${t.local?(t.active?'':button('Resume','thread-resume',t.id)):t.archived?button('Restore','thread-unarchive',t.id):
@@ -240,7 +235,7 @@ export function queueReason(g:Guild,job:Run) {
     if(!g.assistant.online)return 'Waiting for the runner to come online. Open Dayguild Connect on your paired computer.';
     if(!g.assistant.connected)return 'Waiting for Codex sign-in. Check your connection in Codex.';
     const current=g.jobs.find(j=>j.state==='running');
-    if(job.autonomyRole&&!(g.autonomousRunner??g.assistant.autonomy))return 'Dawn and independent QA are paused on this computer.';
+    if(job.autonomyRole&&!autonomyReady(g))return 'Dawn and independent QA are paused. No connected runner is ready for delegated work.';
     const capacity=g.assistant.parallelism||1;
     if(current&&capacity>1) {
         const busy=g.jobs.filter(j=>j.state==='running').length;
@@ -266,7 +261,7 @@ function idleHint(g:Guild) {
     const counts=g.assignmentCounts;
     if(!counts)return '';
     if(g.attention?.length)return 'Open Needs you to see what’s still missing.';
-    if(a.delegated)return (g.autonomousRunner??a.autonomy)?'Dawn handles eligible blockers and independent reviews.':'Delegated reviews require autonomy on a connected runner.';
+    if(a.delegated)return autonomyReady(g)?'Dawn handles eligible blockers and independent reviews.':'Delegated reviews require autonomy on a connected runner.';
     if(counts.blocked)return 'If an agent needs evidence, add the missing details in a task comment.';
     if(counts.uncertain||counts.failed)return 'Check the last result before retrying a task.';
     if(counts.review)return 'Review the results under Agent assignments.';
@@ -276,13 +271,9 @@ function idleHint(g:Guild) {
 export function executionSettings(g:Guild,projects:{name:string,id:string,paused?:boolean}[]=[]) {
     const a=g.assistant;
     if(a.mode!=='byos'||!a.paired)return '';
-    const n=a.parallelism||0;
-    return `<article class="g-card"><h3>Agent execution</h3>
-        ${n?`<p><strong>Approve for me</strong> · ${n===1?'1 session':'Up to '+esc(n)+' sessions'}</p>
-        <p>${a.autonomy?'Dawn checks stalled tasks. Independent QA verifies submissions before closure.':'Automatic coordination and independent QA are off.'}</p>
-        ${a.online?'':'<p>Last reported by your offline computer.</p>'}`:'<p>This computer has not reported project execution. Agents can still use connected tools.</p>'}
-        ${a.recovery==='ready'?'<p>Automatic recovery checks interrupted assignments and retries only verified failures before tool execution.</p>':a.recovery==='unavailable'?'<p role="alert">Connect needs repair. Reinstall the current version to resume work.</p>':''}
-        <details><summary>Configure on this computer</summary>
+    return `<article class="g-card" data-panel="execution"><h2>Agent execution</h2>
+        ${executionStatus(g)}
+        <details data-panel="configure"><summary>Configure each computer</summary>
         <p>Use an updated Dayguild Connect on your paired computer. This lets agents run commands, edit project files and search the web. Codex reviews requests for extra access. When Codex requires a human, open Decisions to approve the exact command once or decline it. Automated checks use your account allowance.</p>
         <pre>dayguild execution approve-for-me 4
 dayguild execution status
@@ -291,7 +282,7 @@ dayguild execution off</pre>
         ${projects.length?`<details><summary>Find a project folder</summary>
         <p>Run the command for your project on the paired computer. The folder is created on its first run.</p>
         ${projects.filter(p=>!p.paused&&/^[a-zA-Z0-9_-]{1,128}$/.test(p.id)).map(p=>`<p>${esc(p.name)}</p><pre>dayguild execution status ${esc(p.id)}</pre>`).join('')}</details>`:''}
-        <p>To pause Dawn’s checks and QA while keeping tools, run <code>dayguild execution autonomy off</code>. Use <code>on</code> to resume. These commands restart Connect, so wait for active work to finish.</p></details></article>`;
+        <p>To pause Dawn’s checks and QA while keeping tools, run <code>dayguild execution autonomy off</code>. To resume, run <code>dayguild execution autonomy on</code>. These commands restart Connect, so wait for active work to finish.</p></details></article>`;
 }
 
 export function runOverview(g:Guild){

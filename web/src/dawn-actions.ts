@@ -1,6 +1,7 @@
 import {command,request} from './api.js';
 import {suggestedUpdate} from './attention.js';
-import {readyReply,reportStep} from './attention-guide.js';
+import {memberGuidance,decisionExplanation} from './member-guidance.js';
+import {readyReply} from './attention-guide.js';
 import {decisionCount,proposedAnswer} from './decision-inbox.js';
 import {portrait} from './dawn.js';
 import type {Guild} from './guild-state.js';
@@ -21,14 +22,15 @@ export function suggestions(g:Guild) {
         const draft=proposedAnswer(d);
         if(!d.id||!d.recordId||!d.projectId||d.followup||!readyReply(draft)||!d.recommendation||!d.version||!d.recordVersion)continue;
         list.push({kind:'answer',id:d.id,version:d.version,recordVersion:d.recordVersion,recordId:d.recordId,projectId:d.projectId,
-            label:[d.projectName,d.key].filter(Boolean).join(' · '),title:d.title,action:d.question,explanation:d.context,reason:d.recommendation,draft});
+            label:[d.projectName,d.key].filter(Boolean).join(' · '),title:d.title,action:d.question,explanation:decisionExplanation(d.context),reason:d.recommendation,draft});
     }
     for(const j of g.attention||[]){
         const draft=suggestedUpdate(j);
         if(!j.id||!j.recordId||!j.projectId||!draft||!j.recommendation||!j.version||!j.recordVersion||j.state!=='blocked'||j.needsSource||j.workspaceWait||j.waitingForBackground||j.recovery==='unverified')continue;
+        const {action,context,tried,reason}=memberGuidance(j);
         list.push({kind:'comment',id:j.id,version:j.version,recordVersion:j.recordVersion,recordId:j.recordId,projectId:j.projectId,
-            label:[j.projectName,j.key].filter(Boolean).join(' · '),title:j.title,action:reportStep(j).action,
-            explanation:j.text?.match(/^Only you:[ \t]*(.+)$/mi)?.[1]?.trim()||'',reason:j.recommendation,draft});
+            label:[j.projectName,j.key].filter(Boolean).join(' · '),title:j.title,action,
+            explanation:[context,tried,reason].filter(Boolean).join(' '),reason:j.recommendation,draft});
     }
     return list;
 }

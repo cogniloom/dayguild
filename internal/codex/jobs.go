@@ -12,6 +12,7 @@ import (
 )
 
 type Job struct {
+	ReportCounts                                                                      bool                                    `json:"reportCounts,omitempty"`
 	PublishResults                                                                    bool                                    `json:"publishResults,omitempty"`
 	RecordID                                                                          string                                  `json:"recordId,omitempty"`
 	Isolated                                                                          bool                                    `json:"isolated,omitempty"`

@@ -1,6 +1,6 @@
 # Dayguild Codex worker
 
-Each worker polls one trusted Dayguild HTTPS origin for **one person's** work. The worker starts an isolated Codex CLI 0.179.0 process per claim and never listens for inbound traffic. By default it handles one request at a time. Personal workers can enable local execution and automatic review on the paired computer.
+Each worker polls one trusted Dayguild HTTPS origin for **one person's** work. The worker starts an isolated Codex CLI 0.180.0 process per claim and never listens for inbound traffic. By default it handles one request at a time. Personal workers can enable local execution and automatic review on the paired computer.
 
 ## Agent tools
 
@@ -34,7 +34,7 @@ The native worker starts after approval and remembers the latest pairing in your
 
 Pairing and resume install and start the service immediately. Wait for startup confirmation before closing SSH or the terminal. Linux uses systemd with user lingering. macOS installs a LaunchDaemon with administrator approval and runs it as the pairing user. Windows uses a limited Task Scheduler job at boot and needs permission to register it and sign in as a batch job. Use the same account in an elevated PowerShell if needed. Open **Disable background service** or run `autostart disable` to stop and remove the service. Linux lingering stays enabled for other services. Disconnect and unpair in Dayguild to revoke access.
 
-For a macOS or Linux terminal, run `./dayguild-worker connect` to create a fresh link or `./dayguild-worker connect https://app.dayguild.com --headless` to print the link without opening a browser. To resume without any browser launch use `./dayguild-worker resume`. Use `./dayguild-worker autostart enable` or `./dayguild-worker autostart disable` to manage automatic startup. When building from source without a bundled Codex executable, install Codex CLI 0.179.0 on PATH. An alternate trusted HTTPS origin can be compiled with `-ldflags="-X main.defaultOrigin=https://your-host"`.
+For a macOS or Linux terminal, run `./dayguild-worker connect` to create a fresh link or `./dayguild-worker connect https://app.dayguild.com --headless` to print the link without opening a browser. To resume without any browser launch use `./dayguild-worker resume`. Use `./dayguild-worker autostart enable` or `./dayguild-worker autostart disable` to manage automatic startup. When building from source without a bundled Codex executable, install Codex CLI 0.180.0 on PATH. An alternate trusted HTTPS origin can be compiled with `-ldflags="-X main.defaultOrigin=https://your-host"`.
 
 In Windows PowerShell, open the extracted folder and use `& ".\Dayguild Connect.exe" resume` to resume the last pairing. Use `connect` in place of `resume` for a new connection. To update the bundle, finish active runs, disable the background service and quit Studio. Extract the full replacement bundle, then reopen Connect. The pairing stays under `%LOCALAPPDATA%\Dayguild.com` on a local fixed drive.
 
@@ -69,10 +69,10 @@ The first command downloads missing pinned `@openai/codex` archives from npm. Om
 
 | Target | Input | Output |
 | --- | --- | --- |
-| Windows x64 | `codex-0.179.0-win32-x64.tgz` | `windows-amd64.zip` |
-| Windows ARM64 | `codex-0.179.0-win32-arm64.tgz` | `windows-arm64.zip` |
-| macOS Apple silicon | `codex-0.179.0-darwin-arm64.tgz` | `darwin-arm64.zip` |
-| Linux x86-64 | `codex-0.179.0-linux-x64.tgz` | `linux-amd64.tar.gz` |
+| Windows x64 | `codex-0.180.0-win32-x64.tgz` | `windows-amd64.zip` |
+| Windows ARM64 | `codex-0.180.0-win32-arm64.tgz` | `windows-arm64.zip` |
+| macOS Apple silicon | `codex-0.180.0-darwin-arm64.tgz` | `darwin-arm64.zip` |
+| Linux x86-64 | `codex-0.180.0-linux-x64.tgz` | `linux-amd64.tar.gz` |
 
 Run `python3 cmd/dayguild-worker/package.py INPUT_DIRECTORY OUTPUT_DIRECTORY` for all targets. Append target IDs such as `windows-amd64 windows-arm64` to build a subset. Set `DAYGUILD_RELEASE_ORIGIN` to the intended deployment before building. The script verifies pinned SHA-512 digests, packages the native CLI, code mode host and required Windows helpers, embeds SHA-256 pins for the CLI and host in the launcher, and generates checksums.
 
@@ -82,7 +82,7 @@ Run `go test -race ./cmd/dayguild-worker` for offline link, retry, expiry, autho
 
 ## Legacy manual token pairing
 
-Use a computer you control. The standalone macOS and Linux workers require Codex CLI 0.179.0 on PATH. Windows uses the full Connect ZIP. In Dayguild open Codex settings, select your personal subscription and create your pairing token. From the directory containing the worker binary run
+Use a computer you control. The standalone macOS and Linux workers require Codex CLI 0.180.0 on PATH. Windows uses the full Connect ZIP. In Dayguild open Codex settings, select your personal subscription and create your pairing token. From the directory containing the worker binary run
 
 ```sh
 ./dayguild-worker pair https://app.dayguild.com
@@ -170,7 +170,7 @@ Matching assignment prompts include up to 12 explicitly named text files, 32 KiB
 
 ## Offline sign-in verification
 
-Run `go test -race ./internal/codex -run TestSubscriptionPipeline` for a simulated device approval, connected status, model catalog, reply, blocked task, disconnect and signed-out check. For the real CLI protocol check use a network-disabled sandbox with Codex 0.179.0 on PATH and run `DAYGUILD_TEST_CLI=1 go test -count=1 -v ./internal/codex -run CLI`. That test expects the device-code request to fail at the network boundary and checks ephemeral key storage using a dummy sentinel. It cannot verify live approval or account eligibility.
+Run `go test -race ./internal/codex -run TestSubscriptionPipeline` for a simulated device approval, connected status, model catalog, reply, blocked task, disconnect and signed-out check. For the real CLI protocol check use a network-disabled sandbox with Codex 0.180.0 on PATH and run `DAYGUILD_TEST_CLI=1 go test -count=1 -v ./internal/codex -run CLI`. That test expects the device-code request to fail at the network boundary and checks ephemeral key storage using a dummy sentinel. It cannot verify live approval or account eligibility.
 
 For full UI exercises against a disposable HTTPS test gateway only, compile `go build -buildvcs=false -o /tmp/dayguild-mockcli/codex ./internal/codex/testdata/fake` and prepend that directory to PATH for the worker process only. Use separate temporary state and a dedicated test pairing. The simulated code TEST-ONLY completes after four seconds without visiting any URL. This fake models a successful exchange and must never be installed on a real worker.
 

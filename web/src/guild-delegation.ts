@@ -1,5 +1,6 @@
 import {esc} from './ui.js';
 import type {Guild,Run} from './guild-state.js';
+import {delegationWarning} from './guild-runners.js';
 
 export function delegationFields(g:Guild) {
     const a=g.assistant;
@@ -14,8 +15,7 @@ export function delegationFields(g:Guild) {
             <p>Agents may deploy after independent review when the task explicitly requests it. Existing access limits, command approvals and external release rules still apply.</p>
             ${hiring}
             <p>Enables background work using your Codex allowance. Requires autonomy in Dayguild Connect.</p>
-            ${!available?'<strong>Connect a personal runner to enable delegation.</strong>':
-                !a.autonomy?'<strong>Check Agent execution above. Your runner last reported autonomy off.</strong>':''}
+            <strong data-delegation-warning role="status">${esc(delegationWarning(g))}</strong>
         </div></div>
         <label class="g-check"><input type="checkbox" name="autoClose" ${a.delegated?'disabled':a.autoClose?'checked':''}>Allow eligible tasks to close without my review</label>`;
 }
