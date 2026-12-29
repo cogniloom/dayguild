@@ -165,11 +165,18 @@ func (j *GuildJob) coordinatorCandidate(r *Record) bool {
 // Called in the serialized worker claim only after ordinary work and missed
 // assignments. One small batch makes room for new interactive and task work.
 // A later poll sees each new job as the latest attempt, including failures.
-func (t *Tx) recoverAutonomy(owner string, jobs []*GuildJob) ([]*GuildJob, error) {
+func (t *Tx) recoverAutonomy(owner string, jobs []*GuildJob, now int64) ([]*GuildJob, error) {
 	a := t.personal(owner)
 	busy := map[string]bool{}
 	for _, job := range jobs {
-		if job.Owner == owner && job.Kind == "task" && (job.State == "queued" || job.State == "running") {
+		if job.Owner != owner || job.Kind != "task" {
+			continue
+		}
+		// A future check holds no lease. An isolated lease holds only
+		// its own issue checkout. The claim still checks the exact route
+		// and CanOverlap before dispatching any recovered pass.
+		if job.State == "queued" && job.CheckAfter <= now ||
+			job.State == "running" && (job.Workspace == nil || !job.Workspace.Isolated) {
 			busy[job.projectID(t)] = true
 		}
 	}

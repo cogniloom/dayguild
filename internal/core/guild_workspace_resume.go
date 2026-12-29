@@ -12,8 +12,13 @@ const missingVerb = `\b(?:no|missing|absent|unavailable|lacks?|without|inaccessi
 
 var sourceBlock = regexp.MustCompile(`(?i)(?:` + missingVerb + `[^.!?\n]{0,80}` + sourceNoun + `|` + sourceNoun + `[^.!?\n]{0,50}` + missingVerb + `)`)
 
+// Agents also request the actual checkout directly, without saying it is
+// missing. Match only a leading request for source, never instructions
+// quoted inside a report or generic requests for workspace access.
+var sourceRequest = regexp.MustCompile(`(?i)^next step:[ \t]+(?:please[ \t]+)?(?:(?:mount|link|connect|reconnect|supply|provide) [^.!?\r\n]{0,80}` + sourceNoun + `|make [^.!?\r\n]{0,80}(?:` + sourceNoun + `|\bsource\b)[^.!?\r\n]{0,48}\b(?:available|accessible)\b)`)
+
 func (j *GuildJob) needsSource() bool {
-	return j.State == "blocked" && sourceBlock.MatchString(j.Text)
+	return j.State == "blocked" && (sourceBlock.MatchString(j.Text) || sourceRequest.MatchString(j.Text))
 }
 
 // Called on the paired computer's first acknowledgement of a member's

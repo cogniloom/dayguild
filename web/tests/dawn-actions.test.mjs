@@ -82,3 +82,53 @@ test('assigning a goal uses a writable project without guessing among multiple c
     assert.equal(assignForm(empty,{boot:{...ctx.boot,user:{role:'viewer'}}}),'');
     assert.equal(assignForm({...empty,assistant:{...assistant,background:false}},ctx),'');
 });
+
+test('Dawn groups private checks by project and brief without proposing replies or counting old runs',()=>{
+    const row={...issue,title:'Check build',suggestedReply:'',key:'ATL-1',brief:{id:'b1',state:'done',text:'Checked <build>. No receipt.'}};
+    const live={...row,id:'other',key:'ATL-2',state:'uncertain',awaitEvidence:false};
+    const running={...row,id:'third',key:'ATL-3',brief:{id:'b2',state:'running',text:'hidden partial'}};
+    const waiting={...row,id:'x/4',key:'ABC-1',projectName:'<Harbor>',projectId:'two',brief:{id:'b3',state:'queued',text:'not started'}};
+    const review={...row,id:'five',key:'ATL-5',state:'review',brief:undefined};
+    const g={...empty,attention:[row,live,running,waiting,review],jobCounts:{task:{blocked:78}}};
+    const page=homeQueue();
+    const html=page.render(g);
+    assert.match(html,/5 tasks across 2 projects/);
+    assert.match(html,/3 blocked · 1 unknown outcome · 1 ready for approval/);
+    assert.match(html,/Dawn’s private checks/);
+    assert.equal(html.split('Checked &lt;build&gt;. No receipt.').length,2);
+    assert.equal(html.split('data-panel="project-atlas"').length,2);
+    assert.match(html,/3 tasks · 1 check ready · 1 check in progress/);
+    assert.match(html,/&lt;Harbor&gt;.*1 task · Check queued/);
+    for(const j of [row,live,running,waiting])assert.ok(html.includes('href="#attention/'+encodeURIComponent(j.id)+'">'+j.key));
+    assert.doesNotMatch(html,/78 blocked|hidden partial|not started|<Harbor>|data-op="suggestion"|data-run-op|Retry run/);
+    assert.doesNotMatch(page.render({...g,attention:[live,running,waiting].slice(1)}),/Checked|ATL-1|ATL-2/);
+    assert.equal(page.render({...g,assistant:{...assistant,delegated:false}}),'');
+});
+
+test('a live private check refresh preserves reply identity and decision priority',()=>{
+    const page=homeQueue();
+    const before=key(page.render(both));
+    const updated={...both,attention:[{...issue,brief:{id:'b1',state:'done',text:'Read-only findings'}}]};
+    const html=page.render(updated);
+    assert.equal(key(html),before);
+    assert.match(html,/Read-only findings/);
+    assert.doesNotMatch(html.match(/<form[^]*?<\/form>/)[0],/Read-only findings/);
+    const urgent={id:'urgent',interactive:true,state:'running',turnRef:'turn',question:{approval:{command:'do not render'},questions:[{}]}};
+    const initial=homeQueue().render({...updated,jobs:[urgent]});
+    assert.ok(initial.indexOf('A command needs approval')<initial.indexOf('Read-only findings'));
+    assert.doesNotMatch(initial,/data-op="suggestion"|do not render/);
+});
+
+test('activity shows private checks without counting them as task runs or chat sessions',async()=>{
+    const {nowMarkup,liveWork}=await import('../public/assets/work-activity.js');
+    const {runOverview}=await import('../public/assets/guild-runs.js');
+    for(const state of ['running','queued']){
+        const row={...issue,brief:{id:'b1',state,text:'Private text'}};
+        const g={...empty,attention:[row,{...row,id:'two'}]};
+        assert.deepEqual(liveWork(g).active,[]);
+        for(const html of [runOverview(g),nowMarkup(g,{})]){
+            assert.match(html,state==='running'?/Dawn is checking reports privately/:/A private check is queued/);
+            assert.doesNotMatch(html,/Waiting for you|No active run|Private text/);
+        }
+    }
+});

@@ -1,4 +1,4 @@
-import { assignmentSummary, recommendedChoice, usageWait, type Guild, type Run } from './guild-state.js';
+import { assignmentSummary, privateCheckStatus, recommendedChoice, usageWait, type Guild, type Run } from './guild-state.js';
 import { autonomyReady, discovery, executionStatus } from './guild-runners.js';
 import { esc, icon } from './ui.js';
 
@@ -293,11 +293,12 @@ export function runOverview(g:Guild){
     const work=g.jobs.filter(j=>j.kind!=='chat');
     const current=work.find(j=>j.state==='running');
     const next=work.find(j=>j.queuePosition===1)||work.find(j=>j.state==='queued');
-    const title=current?runLabel(current):next?'Waiting to start':'No active run';
+    const checks=privateCheckStatus(g);
+    const title=current?runLabel(current):next?'Waiting to start':checks||'No active run';
     const item=current||next;
     const focus=item?.kind==='task';
     const text=focus?item.input:item?.kind;
-    const hint=current?.activity?.message||current?.text||(current?'':next?queueReason(g,next):idleHint(g));
+    const hint=current?.activity?.message||current?.text||(current?'':next?queueReason(g,next):checks?'See Needs you for each report.':idleHint(g));
     const summary=!item&&assignmentSummary(g);
     const steps=current?.activity?.plan||[];
     const complete=steps.filter(step=>step.status==='completed').length;

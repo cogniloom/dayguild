@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/cogniloom/dayguild/internal/codex"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -297,6 +298,21 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 		statusPending, threadPending := false, false
 		for _, j := range all[GuildJob](t, guildRun) {
 			if j.Owner != p.ID || !j.live() || j.State == "review" {
+				continue
+			}
+			// Private checks share the chat scratch space. Yield to a direct
+			// member message without cancelling a requested brief or any task.
+			// If chat validation fails the transaction rolls this back too.
+			if operation == "chat" && p.TokenID == "" && p.TokenScope == "" && p.guildMCP == nil && j.automaticBrief() {
+				if e := j.finish(t, "cancelled", "Dawn stopped this check to answer your message."); e != nil {
+					return e
+				}
+				continue
+			}
+			if operation == "config" && j.automaticBrief() && !j.briefGrant(a) {
+				if e := j.finish(t, "cancelled", "Delegation changed."); e != nil {
+					return e
+				}
 				continue
 			}
 			if operation == "config" && j.releaseStage() && !j.currentGrant(a) {
@@ -821,9 +837,34 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				return e
 			}
 		}
+		canOverlap := func(j *GuildJob, workspace *workspaceAffinity) bool {
+			if len(running) == 0 {
+				return true
+			}
+			candidate := j.concurrencyJob(t, workspace)
+			if j.Kind == "chat" {
+				candidate.ThreadID = a.ChatThread
+			}
+			for _, active := range running {
+				if !candidate.CanOverlap(active) {
+					return false
+				}
+			}
+			return true
+		}
 		var receipts []codex.ReceiptCheck
 		if !discoveryOnly && (len(a.Runners) == 0 || a.Runners[a.runner].Connected) && a.Config.Connected && a.Config.Background && !full {
-			if len(queue) == 0 {
+			// A conflict with an existing lease leaves this slot free for
+			// another project. Account and thread operations still take
+			// priority and drain running work before any new task starts.
+			available := func(j *GuildJob) bool {
+				if j.Kind != "task" && j.workerKind() != "chat" {
+					return true
+				}
+				workspace, ok, _ := a.workspaceRoute(t, j, options, now)
+				return ok && canOverlap(j, workspace)
+			}
+			if !draining && !slices.ContainsFunc(queue, available) {
 				queue, e = t.recoverAssignments(id, jobs, options.Autonomy)
 			}
 			if e == nil && options.Recovery == "ready" {
@@ -834,8 +875,8 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 					receipts = checks
 				}
 			}
-			if e == nil && len(queue) == 0 && len(receipts) == 0 && options.Autonomy {
-				queue, e = t.recoverAutonomy(id, jobs)
+			if e == nil && !draining && len(receipts) == 0 && options.Autonomy && !slices.ContainsFunc(queue, available) {
+				queue, e = t.recoverAutonomy(id, jobs, now)
 			}
 			if e != nil {
 				return e
@@ -851,11 +892,15 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			}
 			queue = append(queue, a.discoveryJob(a.runner))
 		}
+		if !discoveryOnly && !draining && len(queue) == 0 && len(receipts) == 0 && len(running) == 0 {
+			if j := t.idleBrief(a, jobs, options, now); j != nil {
+				queue = append(queue, j)
+			}
+		}
 		sort.Slice(queue, func(i, j int) bool { return guildQueueLess(queue[i], queue[j]) })
 		// Avoid a full long poll after each stale entry. Bound the amount of
 		// work under the store lock and issue at most one lease per claim.
 		checked := 0
-	candidates:
 		for _, j := range queue {
 			if checked >= claimBatchLimit {
 				break
@@ -874,14 +919,8 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 					// Drain running work before changing accounts or threads.
 					return nil
 				}
-				candidate := j.concurrencyJob(t, workspace)
-				if j.Kind == "chat" {
-					candidate.ThreadID = a.ChatThread
-				}
-				for _, active := range running {
-					if !candidate.CanOverlap(active) {
-						continue candidates
-					}
+				if !canOverlap(j, workspace) {
+					continue
 				}
 			}
 			checked++
@@ -936,6 +975,9 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			}
 			if j.Kind == "brief" {
 				instructions = briefInstructions
+				if j.automaticBrief() {
+					instructions += projectBriefInstructions
+				}
 				projectID = j.ProjectID
 				j.MemoryGeneration = a.MemoryGeneration
 				if j.AgentMCP {
@@ -974,6 +1016,8 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				if j.Kind == "task" {
 					j.AutonomyEnabled = options.Autonomy && j.TokenID == "" && j.TokenScope == ""
 					j.Runner = a.runner
+					// Use this claim's verified route for the very first prompt too.
+					j.Workspace = workspace
 					j.bindDelegation(t, a)
 				}
 				prompt, instructions, projectID = t.guildPrompt(p, a, j, jobs)
@@ -1006,7 +1050,6 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				reply["recordId"] = j.RecordID
 			}
 			if workspace != nil {
-				j.Workspace = workspace
 				reply["workspaceSourceId"] = workspace.SourceID
 				if workspace.Isolated {
 					reply["isolated"] = true

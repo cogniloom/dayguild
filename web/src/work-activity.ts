@@ -1,6 +1,6 @@
 import {request} from './api.js';
 import {esc,icon,num,option} from './ui.js';
-import {assignmentSummary,runAgent,usageWait,type Guild} from './guild-state.js';
+import {assignmentSummary,privateCheckStatus,runAgent,usageWait,type Guild} from './guild-state.js';
 import type {UIContext} from './types.js';
 
 type TaskCounts={created:number;worked:number;completed:number;asOf:string};
@@ -51,7 +51,8 @@ export function nowMarkup(g:Guild,ctx:UIContext){
     });
     const current=g.jobs.find(j=>j.state==='running');
     const summary=!current&&!g.jobs.some(j=>j.state==='queued')&&assignmentSummary(g);
-    let idle=g.attention?.length?'Waiting for you':g.assignmentCounts?'No work queued':'No agents working right now';
+    const checks=privateCheckStatus(g);
+    let idle=checks||(g.attention?.length?'View stopped tasks and reviews':g.assignmentCounts?'No work queued':'No agents working right now');
     if(waiting)idle=waiting.pending?'Delivering your reply':'Waiting for your answer';
     else if(!g.assistant.paired)idle='Connect Codex to start work';
     else if(!g.assistant.online)idle='Runner offline';
@@ -63,7 +64,7 @@ export function nowMarkup(g:Guild,ctx:UIContext){
         (!g.assistant.paired||!g.assistant.online||!g.assistant.connected)?'#codex':!current&&!queued&&g.assistant.background===false?'#codex/defaults':g.attention?.length&&!current&&!queued?'#attention':'';
     return `<div class="work-heading"><h2><i class="work-dot ${n?'on':''}"></i>Your Codex</h2>
             <span class="work-queue">${g.assistant.parallelism&&g.assistant.online?`Limit ${num(g.assistant.parallelism)} · `:''}${num(queued)} queued</span></div>
-        <div class="work-numbers"><span><strong data-sessions>${n}</strong> active ${plural(n,'session')}</span>
+        <div class="work-numbers"><span><strong data-sessions>${n}</strong> active ${checks?'task or chat ':''}${plural(n,'session')}</span>
             <span><strong data-working-tasks>${tasks}</strong> ${plural(tasks,'task')} in progress</span></div>
         ${n?rows.join(''):target?`<a class="work-idle" href="${target}">${esc(idle)} ${icon('arrow')}</a>`:`<span class="work-idle">${esc(idle)}</span>`}
         ${summary?`<span class="work-idle">Current assignments · ${esc(summary)}</span>`:''}`;

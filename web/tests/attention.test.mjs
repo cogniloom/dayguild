@@ -127,3 +127,23 @@ test('new reports lead with purpose and consequences and retain the original act
     assert.match(html,/Use &lt;home&gt;/);
     assert.doesNotMatch(html,/<home>/);
 });
+
+test('an uncertain outcome shows the whole private check while keeping retry behind the full report',()=>{
+    const brief={id:'check',state:'done',text:'File <exists>. Delivery remains unknown.'};
+    const pending={...row,id:'one',key:'ATL-1',state:'uncertain',awaitEvidence:false,brief};
+    const others=[pending,{...row,id:'two',key:'ATL-2',brief},{...row,id:'three',key:'ATL-3'}];
+    const html=exceptionDetail(pending,'',false,undefined,others,true);
+    const [main,report]=html.split('Full report');
+    assert.match(main,/ATL-1, ATL-2 · Private/);
+    assert.match(main,/File &lt;exists&gt;/);
+    assert.doesNotMatch(main,/ATL-3|<exists>|Retry|retry|data-explain|<textarea/);
+    assert.match(report,/data-run-op="retry"/);
+    const taking={...pending,brief:{...brief,state:'running',text:'Partial output'}};
+    assert.match(exceptionDetail(taking,'',false),/Dawn is checking/);
+    assert.doesNotMatch(exceptionDetail(taking,'',false),/Partial output/);
+    assert.match(exceptionDetail({...pending,brief:undefined},'',false,undefined,[],true),/data-explain/);
+    const suggested={...row,brief,suggestedReply:'Use the lab phone.'};
+    const detail=exceptionDetail(suggested,'',false,suggested.suggestedReply);
+    assert.match(detail,/File &lt;exists&gt;/);
+    assert.match(detail,/<textarea[^>]*>Use the lab phone\.<\/textarea>/);
+});

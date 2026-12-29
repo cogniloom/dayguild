@@ -114,6 +114,13 @@ export function assignmentSummary(g:Guild) {
         .map(([key,label])=>counts[key].toLocaleString()+' '+label).join(' · ');
 }
 
+// Private checks belong to attention, outside task and chat run counts.
+export function privateCheckStatus(g:Guild) {
+    if(g.attention?.some(j=>j.brief?.state==='running'))return 'Dawn is checking reports privately';
+    if(g.attention?.some(j=>j.brief?.state==='queued'))return 'A private check is queued';
+    return '';
+}
+
 export function usageWait(g:Guild) {
     const limits=g.assistant.rateLimits;
     if(!limits)return '';

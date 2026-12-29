@@ -313,6 +313,25 @@ type workspaceAffinity struct {
 	Isolated                            bool
 }
 
+// workspaceRoute has already verified the live binding. Keep the label out
+// of the stored affinity, shared assignment and developer instructions.
+func (a *GuildPrivate) linkedSourceLabel(route *workspaceAffinity) string {
+	if route == nil || route.Runner != a.runner {
+		return ""
+	}
+	for _, host := range a.Workspaces {
+		if host.Runner != route.Runner || host.InstallationID != route.InstallationID {
+			continue
+		}
+		for _, source := range host.Sources {
+			if source.ID == route.SourceID {
+				return source.Label
+			}
+		}
+	}
+	return ""
+}
+
 func (j *GuildJob) concurrencyJob(t *Tx, workspace *workspaceAffinity) codex.Job {
 	candidate := codex.Job{ID: j.ID, Kind: j.workerKind(), ThreadID: j.ThreadID, ProjectID: j.projectID(t), RecordID: j.RecordID}
 	if workspace != nil {

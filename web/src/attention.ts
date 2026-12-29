@@ -56,9 +56,12 @@ export function groups(rows:Attention[],combined='',delegated=false){
 
 export function attentionSummary(rows:Attention[]){
     const review=rows.filter(j=>j.state==='review').length;
-    const checks=rows.filter(j=>j.state==='failed'||j.state==='uncertain').length;
-    const blocked=rows.length-review-checks;
-    return [blocked&&blocked+' blocked',review&&review+' ready for approval',checks&&checks+' to verify'].filter(Boolean).join(' · ');
+    const uncertain=rows.filter(j=>j.state==='uncertain').length;
+    const failed=rows.filter(j=>j.state==='failed').length;
+    const queued=rows.filter(j=>j.state==='queued').length;
+    const blocked=rows.length-review-uncertain-failed-queued;
+    return [blocked&&blocked+' blocked',uncertain&&qty(uncertain,'unknown outcome'),failed&&failed+' failed',
+        queued&&queued+' queued',review&&review+' ready for approval'].filter(Boolean).join(' · ');
 }
 
 export function attentionCall(g:Guild,project=''){
@@ -121,7 +124,7 @@ function guidance(group:Group){
         evidence:jobs.length===1&&reportStep(jobs[0]).suggestion||replies[need].hint,
         review:'Read each result before approving it. Approval shares the full result on the issue and closes it.',
         connection:'Check the runner and background permission. Eligible assignments will resume when the connection is restored.',
-        uncertain:'Check what changed before retrying. Look for an existing result or receipt to avoid repeating work.',
+        uncertain:'The run ended without a confirmed result. Some work may have taken effect.',
         retry:'Check the last report and fix the cause before starting a fresh run.'
     }[kind];
 }
@@ -130,9 +133,10 @@ const pending=(j:Attention)=>j.brief?.state==='queued'||j.brief?.state==='runnin
 const names=(jobs:Attention[])=>jobs.map(j=>j.key||j.title).join(', ');
 function advice(jobs:Attention[],all:Attention[]){
     // Searching by one key must retain the full scope of a multi-task brief.
-    const ids=new Set(jobs.flatMap(j=>j.brief?[j.brief.id]:[]));
+    const ids=new Set(jobs.flatMap(j=>j.brief?.id?[j.brief.id]:[]));
     return [...ids].map(id=>{
         const batch=all.filter(j=>j.brief?.id===id);
+        if(!batch.length)return '';
         const {state,text}=batch[0].brief!;
         const label=state==='done'?'Dawn’s brief':state==='queued'?'Waiting for Dawn':
             state==='running'?'Dawn is checking the reports…':'Dawn couldn’t prepare a brief';
@@ -153,7 +157,7 @@ function row(j:Attention,kind:Kind,selected:boolean,open:boolean){
             kind!=='connection'&&kind!=='offline'?'<button class="btn small" data-run-op="retry">Retry run</button>':''}</div></details></article>`;
 }
 
-export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:string,help='') {
+export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:string,rows:Attention[]=[j],canAsk=false) {
     const kind=nextStep(j);
     const {action,context,tried,reason,recommendation,access}=memberGuidance(j);
     const hint=kind==='evidence'?'':guidance(groups([j])[0]);
@@ -161,6 +165,7 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
     const step=j.workspaceWait||(['evidence','retry','files'].includes(kind)?action||hint:hint);
     const proposed=suggestedUpdate(j);
     const replyFirst=!!proposed||kind==='evidence';
+    const clarify=canAsk&&!j.workspaceWait&&!proposed&&(j.state==='blocked'||kind==='uncertain')&&!pending(j)&&j.brief?.state!=='done';
     const editor=draft===undefined?'':`<form><label for="needs-update">${proposed?'Suggested update · Edit if needed':access?'What did you find out?':'What changed?'}</label>
         <textarea id="needs-update" rows="${Math.min(10,Math.max(2,Math.ceil(draft.length/34)))}" required maxlength="480" placeholder="Tell the agent what’s available now…">${esc(draft)}</textarea>
         <div><small>Posts to ${esc(j.key||'the issue')} and resumes work using your Codex allowance. Keep secrets out.</small>
@@ -172,18 +177,22 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
             ${reason&&reason!==step?`<p>${esc(reason)}</p>`:''}
             ${step||!context?`<p>${esc(step||explain)}</p>`:''}</div></div>
         ${recommendation?`<div class="dg-recommendation"><strong>Dawn recommends</strong><p>${esc(recommendation)}</p></div>`:''}
-        ${help}
+        ${j.brief?advice([j],rows):''}
+        ${clarify?`<div class="needs-actions needs-explain">
+            <button class="btn primary" data-explain>Ask Dawn to check and explain</button>
+            <small>Private · Uses one Codex request with existing access</small></div>`:''}
         ${access?'<small>A comment here can’t grant access. Keep passwords and private links out.</small>':''}
         ${replyFirst&&access&&!proposed&&editor?`<details data-update ${draft?'open':''}><summary><strong>Share an update</strong>${icon('down')}</summary>${editor}</details>`:replyFirst?editor:''}
         <div class="needs-actions">
             ${shortcut}
             ${j.workspaceWait?`<a class="btn small" href="#dawn/run/${encodeURIComponent(j.id)}">Check or stop run</a>`:''}
             ${kind==='review'?'<button class="btn primary" data-run-op="approve">Approve &amp; close</button>':
-                !proposed&&!access&&kind!=='connection'&&kind!=='offline'&&kind!=='files'?'<button class="btn small" data-run-op="retry">Retry run</button>':''}
+                !proposed&&!access&&(kind==='evidence'||kind==='retry')?'<button class="btn small" data-run-op="retry">Retry run</button>':''}
             <a class="btn small" href="#record/${encodeURIComponent(j.recordId)}" target="_blank" rel="noopener">Open issue ↗</a>
         </div>
         <details ${open||kind==='review'?'open':''}><summary><strong>${esc(runAgent(j,j.agentName))} · Full report</strong>${icon('down')}</summary>
-            <div class="needs-report">${esc(explain)}</div></details>
+            <div class="needs-report">${esc(explain)}</div>
+            ${kind==='uncertain'?'<div class="needs-actions"><button class="btn small" data-run-op="retry">Retry run</button></div>':''}</details>
         ${replyFirst?'':editor}`;
 }
 
@@ -254,8 +263,9 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         list.innerHTML=all.map((b,i)=>{
             if(individual(b.items[0],delegated)){
                 const j=b.items[0];
+                const note=delegated&&suggestedUpdate(j)?'Suggested reply':pending(j)?'Preparing brief':j.brief?.state==='done'?'Brief ready':'';
                 return `<button data-needs-group="${esc(b.key)}" aria-current="${current===b.key}">
-                    <span><em>${esc(b.project)} · ${esc(j.key)}</em><strong>${esc(j.title)}</strong>${delegated&&suggestedUpdate(j)?'<small>Suggested reply</small>':''}</span></button>`;
+                    <span><em>${esc(b.project)} · ${esc(j.key)}</em><strong>${esc(j.title)}</strong>${note?`<small>${note}</small>`:''}</span></button>`;
             }
             const note=b.items.some(pending)?'Preparing brief':b.items.some(j=>j.brief?.state==='done')?'Brief ready':
                 !i&&all.length>1&&reach(b)>1?'Suggested first':'';
@@ -296,12 +306,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         const canAsk=g.assistant.paired&&g.assistant.connected&&kind!=='connection';
         if(singleTask){
             const j=jobs[0];
-            const clarify=j.state==='blocked'&&!suggestedUpdate(j)&&!j.workspaceWait;
-            const help=!clarify?'':j.brief&&(pending(j)||j.brief.state==='done')?advice([j],rows):
-                (j.brief?advice([j],rows):'')+(canAsk?`<div class="needs-actions needs-explain">
-                <button class="btn primary" data-explain>Ask Dawn to check and explain</button>
-                <small>Private · Uses one Codex request with existing access</small></div>`:'');
-            main.innerHTML=nav+`<section data-job="${esc(j.id)}">${exceptionDetail(j,shortcut,expanded.has(token(j)),draft?.body,help)}</section>`;
+            main.innerHTML=nav+`<section data-job="${esc(j.id)}">${exceptionDetail(j,shortcut,expanded.has(token(j)),draft?.body,rows,canAsk)}</section>`;
             sync();
             return;
         }

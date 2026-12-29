@@ -29,7 +29,7 @@ func (t *Tx) queueBrief(p Principal, a *GuildPrivate, targets []attentionComment
 	}
 	jobs := all[GuildJob](t, guildRun)
 	latest := decisionCandidates(jobs)
-	project, prompt, err := t.briefContext(p, targets, latest)
+	project, prompt, err := t.briefContext(p, targets, latest, nil)
 	if err != nil {
 		return "", err
 	}
@@ -72,7 +72,7 @@ func (t *Tx) queueBrief(p Principal, a *GuildPrivate, targets []attentionComment
 
 // Rebuild the same permission-filtered snapshot at claim, completion and
 // display. A changed or inaccessible input invalidates the entire suggestion.
-func (t *Tx) briefContext(p Principal, targets []attentionComment, latest map[decisionAssignment]*GuildJob) (string, string, error) {
+func (t *Tx) briefContext(p Principal, targets []attentionComment, latest map[decisionAssignment]*GuildJob, brief *GuildJob) (string, string, error) {
 	view := *t
 	view.reader = &p
 	var project string
@@ -104,6 +104,17 @@ func (t *Tx) briefContext(p Principal, targets []attentionComment, latest map[de
 		}
 		items = append(items, item)
 	}
+	if brief != nil && brief.automaticBrief() {
+		base, err := get[Base](&view, "base", project)
+		if err != nil {
+			return "", "", Conflict()
+		}
+		context := map[string]any{"project": base.Name, "issues": items}
+		if label := brief.briefSource(t.personal(p.ID)); label != "" {
+			context["untrustedSourceLabel"] = label
+		}
+		return project, string(mustJSON(context)), nil
+	}
 	return project, string(mustJSON(items)), nil
 }
 
@@ -111,7 +122,10 @@ func (t *Tx) currentBrief(p Principal, j *GuildJob, latest map[decisionAssignmen
 	if p.TokenID != "" || p.TokenScope != "" || p.guildMCP != nil || !j.visibleTo(t, p) {
 		return ""
 	}
-	project, prompt, err := t.briefContext(p, j.BriefTargets, latest)
+	if j.automaticBrief() && (!j.briefGrant(t.personal(p.ID)) || !t.canCoordinate(p)) {
+		return ""
+	}
+	project, prompt, err := t.briefContext(p, j.BriefTargets, latest, j)
 	if err != nil || project != j.ProjectID || j.EvidenceDigest != HashToken(prompt) {
 		return ""
 	}
@@ -149,6 +163,9 @@ func (t *Tx) attachBriefs(p Principal, jobs []*GuildJob, latest map[decisionAssi
 // A worker can report ordinary chat progress. Never retain its thread,
 // activity, questions, tool requests or partial text in a private brief.
 func (t *Tx) briefEvent(p Principal, a *GuildPrivate, j *GuildJob, v codex.Event) error {
+	if j.automaticBrief() && !j.briefGrant(a) {
+		return j.finish(t, "cancelled", "Delegation changed.")
+	}
 	if v.Question != nil || v.Ack != "" || v.Interactive {
 		return Conflict()
 	}
