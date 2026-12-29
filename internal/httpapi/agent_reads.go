@@ -47,9 +47,14 @@ var profileOperations = []operation{
 	{"agent_profiles.batch", "Save instructions for 1 to 32 agents atomically. Each update requires resourceId, version from agent_profiles_list and instructions (up to 12000 UTF-8 bytes). Preserves model and effort. An empty string clears instructions.", "write", profileBatch{}, []string{"updates"}},
 }
 
+const sharedRunScope = "Shared provider runs only. Use project_status with a project prefix and issue key for personal Guild assignments. An empty list does not mean no work ran."
+
 func agentOperations(p core.Principal) []operation {
 	ops := make([]operation, 0, len(operations))
 	for _, op := range operations {
+		if op.Name == "agentRuns.list" {
+			op.Description = sharedRunScope
+		}
 		if agentRead(op) || op.Access == "write" && p.AllowsGuildMCPWrite(op.Name) {
 			ops = append(ops, op)
 		}
@@ -152,6 +157,11 @@ func CallAgentTool(ctx context.Context, svc *core.Service, p core.Principal, nam
 		}
 		if err != nil {
 			return nil, err
+		}
+		if op.Name == "agentRuns.list" {
+			if result, ok := value.(map[string]any); ok {
+				result["scope"] = sharedRunScope
+			}
 		}
 		orderReadLists(value)
 		return AgentReadPage(value, path, offset)

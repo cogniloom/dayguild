@@ -205,3 +205,120 @@ func TestDawnProjectCurrentBlockerOnly(t *testing.T) {
 	setGuildPause(t, s, r.BaseID, true)
 	check(false)
 }
+
+func TestDawnProjectAssignmentCountsBeyondSample(t *testing.T) {
+	s, r := queueFixture(t, true)
+	run := queueJob(t, s, "writer")
+	for i := 0; i < 8; i++ {
+		parallelTask(t, s, r.BaseID)
+	}
+	if err := s.Store.Write(admin, func(tx *Tx) error {
+		run.State, run.Turns, run.PriorTurns = "blocked", 2, 3
+		run.Text = "Needs a separate receipt"
+		return tx.put(guildRun, run)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	chat := newGuildJob(admin.ID, "chat")
+	chat.AgentMCP = true
+	check := func(want bool) {
+		t.Helper()
+		if err := s.Store.Read(func(tx *Tx) error {
+			val, err := tx.dawnLookup(admin, chat, "TST", r.Key)
+			if err != nil {
+				return err
+			}
+			project := val.(dawnLookupResult).Projects[0]
+			if !want {
+				if project.MemberAssignmentCounts != nil || project.Sample[0].MemberRun != "" {
+					t.Fatal("private feed escaped read scope")
+				}
+				return nil
+			}
+			if len(project.Sample) != 6 || project.MemberAssignmentCounts == nil || (*project.MemberAssignmentCounts)["queued"] != 8 || (*project.MemberAssignmentCounts)["blocked"] != 1 {
+				t.Fatal("counts limited to sample", project.MemberAssignmentCounts)
+			}
+			var found bool
+			for _, item := range project.Sample {
+				if item.MemberRun == "blocked" && item.MemberRunTurns == 5 && item.MemberRunUpdated != "" {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("missing attempt context")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(true)
+	chat.TokenScope = "read"
+	check(false)
+}
+
+func TestDawnProjectVerifiedClosureOnlyOnExactVersion(t *testing.T) {
+	s, r := hiringFixture(t, false)
+	setHiringDelegation(t, s, true, 0)
+	idleBlock(t, s)
+	qa := verificationClaim(t, s)
+	sendVerification(t, s, qa, verifiedFixture(r))
+	chat := newGuildJob(admin.ID, "chat")
+	chat.AgentMCP = true
+	check := func(want bool) {
+		t.Helper()
+		if err := s.Store.Read(func(tx *Tx) error {
+			data, err := tx.dawnLookup(admin, chat, "TST", r.Key)
+			if err != nil {
+				return err
+			}
+			project := data.(dawnLookupResult).Projects[0]
+			if project.MemberAssignmentCounts == nil || ((*project.MemberAssignmentCounts)["done"] == 1) != want || (project.Sample[0].MemberRunRole == "Independent QA") != want {
+				t.Fatal("incorrect completion receipt", project)
+			}
+			if strings.Contains(string(mustJSON(data)), "private-receipt") {
+				t.Fatal("private QA evidence exposed")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(true)
+	row := detail(t, s, r.ID)
+	row.Title = "Updated after closure"
+	call(t, s, "records.save", row.Record)
+	check(false)
+}
+
+func TestDawnPortfolioAssignmentsRequireExactLookup(t *testing.T) {
+	s, _ := queueFixture(t, true)
+	base, err := s.CreateBase(admin, "portfolio", "Western Operations", "WOP", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := parallelTask(t, s, base.ID)
+	chat := newGuildJob(admin.ID, "chat")
+	chat.AgentMCP = true
+	if err := s.Store.Read(func(tx *Tx) error {
+		for _, q := range []string{"", "wes", "wop", "Western Operations"} {
+			val, err := tx.dawnLookup(admin, chat, q, issue.Key)
+			if err != nil {
+				return err
+			}
+			raw := string(mustJSON(val))
+			if q == "" || q == "wes" {
+				if strings.Contains(raw, "Western Operations") {
+					t.Fatal("portfolio appeared in project search")
+				}
+				continue
+			}
+			if !strings.Contains(raw, issue.Key) || !strings.Contains(raw, `"memberAssignmentCounts":{"queued":1}`) {
+				t.Fatal("missing portfolio task", raw)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

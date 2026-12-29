@@ -189,7 +189,7 @@ func workerTools(catalog, writable bool) []any {
 		}
 	}
 	query := map[string]any{"type": "string", "maxLength": 120}
-	tools := []any{tool("project_status", "Read one Dayguild project by name or prefix. Omit query to list visible projects. Task evidence cannot verify external outcomes.", map[string]any{
+	tools := []any{tool("project_status", "Read one Dayguild project by name or prefix. Omit query to list visible projects. For a portfolio use its exact prefix or name. A single active match can include memberAssignmentCounts by latest state, plus a bounded sample. Use focus for a specific issue key. Missing counts mean unavailable. Task evidence cannot verify external outcomes.", map[string]any{
 		"query": query,
 		"focus": map[string]any{"type": "string", "maxLength": 256, "description": "Optional keywords or issue key"},
 	})}

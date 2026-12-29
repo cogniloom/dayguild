@@ -12,6 +12,9 @@ type dawnLookupResult struct {
 	More     bool          `json:"more,omitempty"`
 }
 type dawnProject struct {
+	// All current visible assignments, not just the six sampled records.
+	MemberAssignmentCounts *map[string]int `json:"memberAssignmentCounts,omitempty"`
+
 	BaseID         string         `json:"baseId,omitempty"`
 	Name           string         `json:"name"`
 	Prefix         string         `json:"prefix"`
@@ -24,16 +27,19 @@ type dawnProject struct {
 }
 
 type dawnIssue struct {
-	ID        string `json:"id,omitempty"`
-	Key       string `json:"key"`
-	Title     string `json:"title,omitempty"`
-	Status    string `json:"status,omitempty"`
-	Priority  string `json:"priority,omitempty"`
-	Updated   string `json:"updated,omitempty"`
-	Due       string `json:"due,omitempty"`
-	Detail    string `json:"detail,omitempty"`
-	MemberRun string `json:"memberRun,omitempty"`
-	Blocker   string `json:"blocker,omitempty"`
+	ID               string `json:"id,omitempty"`
+	Key              string `json:"key"`
+	Title            string `json:"title,omitempty"`
+	Status           string `json:"status,omitempty"`
+	Priority         string `json:"priority,omitempty"`
+	Updated          string `json:"updated,omitempty"`
+	Due              string `json:"due,omitempty"`
+	Detail           string `json:"detail,omitempty"`
+	MemberRun        string `json:"memberRun,omitempty"`
+	MemberRunUpdated string `json:"memberRunUpdated,omitempty"`
+	MemberRunTurns   int    `json:"memberRunTurns,omitempty"`
+	MemberRunRole    string `json:"memberRunRole,omitempty"`
+	Blocker          string `json:"blocker,omitempty"`
 }
 
 func dawnWords(text string) []string {
@@ -98,7 +104,9 @@ func (t *Tx) dawnLookup(p Principal, j *GuildJob, query, focus string) (any, err
 	var matches []*Base
 	best := 0
 	for _, b := range all[Base](&view, "base") {
-		if b.Archived || b.Kind == "portfolio" {
+		// Portfolios can own assignments too. Preserve the project-only
+		// directory and fuzzy search. Require an exact portfolio lookup.
+		if b.Archived || b.Kind == "portfolio" && (query == "" || !strings.EqualFold(query, b.Prefix) && !strings.EqualFold(query, b.Name)) {
 			continue
 		}
 		name := strings.Join(dawnWords(b.Name), "")
@@ -170,6 +178,7 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 	}
 	var best []candidate
 	counts := map[string]int{}
+	assignments := map[string]int{}
 	scanned := 0
 	err := view.indexedEach("record", "baseId", []string{b.ID}, func(id string) error {
 		r, err := get[Record](view, "record", id)
@@ -186,9 +195,11 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 			row.ID = r.ID
 		}
 		score := 0
+		closed := false
 		for _, status := range b.Statuses {
 			if status.ID == r.Status {
 				row.Status = status.Name
+				closed = status.Category == "done"
 				counts[status.Name]++
 				if status.Category != "done" {
 					score += 3
@@ -211,14 +222,30 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 		// output into a field-restricted view.
 		for _, agent := range r.Assignees {
 			run := latest[decisionAssignment{r.ID, agent}]
-			if run == nil || run.Owner != view.reader.ID || run.SourceVersion != r.Version || run.MemoryGeneration != j.MemoryGeneration {
+			if run == nil || run.Owner != view.reader.ID || run.MemoryGeneration != j.MemoryGeneration || run.TokenID != "" || run.TokenScope != "" {
+				continue
+			}
+			// Completion increments the task version in the same commit.
+			// Reopening, a later edit or reassignment invalidates this receipt.
+			if closed {
+				if run.State != "done" || run.SourceVersion+1 != r.Version || r.Progress != 100 {
+					continue
+				}
+			} else if run.SourceVersion != r.Version || run.State == "done" {
+				continue
+			}
+			assignments[run.State]++
+			// Keep one sample per record but count each distinct assignee.
+			if row.MemberRun == "blocked" {
 				continue
 			}
 			row.MemberRun = run.State
+			row.MemberRunTurns = run.PriorTurns + run.Turns
+			row.MemberRunRole = run.runLabel()
+			row.MemberRunUpdated = run.UpdatedAt
 			if run.State == "blocked" {
 				score += 2
 				row.Blocker = decisionPreview(run.Text, 240)
-				break
 			}
 		}
 		best = append(best, candidate{row, score})
@@ -239,6 +266,9 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 	} else {
 		project.VisibleRecords = &scanned
 		project.StatusCounts = counts
+		if latest != nil {
+			project.MemberAssignmentCounts = &assignments
+		}
 	}
 	for _, c := range best {
 		project.Sample = append(project.Sample, c.issue)

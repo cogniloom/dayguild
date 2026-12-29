@@ -73,3 +73,10 @@ func TestAgentReadPagesOnlyVisibleJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentRunCatalogDistinguishesProviderRuns(t *testing.T) {
+	result := AgentTools(core.Principal{}, "agentRuns_list").(map[string]any)
+	if result["description"] != sharedRunScope || !strings.Contains(sharedRunScope, "project_status") {
+		t.Fatal("misleading worker run source")
+	}
+}
