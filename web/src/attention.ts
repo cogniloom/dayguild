@@ -32,6 +32,29 @@ export function suggestedUpdate(j:Attention) {
     return j.awaitEvidence&&readyReply(reply)?reply:'';
 }
 
+// Distinguish the number of things a member can act on from the
+// number of affected tasks. Keep every task and its individual controls.
+export function sharedActionKey(j:Attention){
+    const v=j.verification;
+    if(v?.state!=='waiting'||!v.action?.trim()||!j.projectId||j.state==='review')return '';
+    return JSON.stringify([j.projectId,v.action.trim().replace(/\s+/g,' ')]);
+}
+function waitingOnly(j:Attention){
+    return j.state==='blocked'&&(j.verification?.state==='running'||
+        j.verification?.state==='waiting'&&!j.verification.action?.trim());
+}
+export function attentionCount(rows:Attention[]=[]){
+    const steps=new Set<string>();
+    let individual=0;
+    for(const j of rows){
+        if(waitingOnly(j))continue;
+        const key=sharedActionKey(j);
+        if(key)steps.add(key);
+        else individual++;
+    }
+    return steps.size+individual;
+}
+
 export function groups(rows:Attention[],combined='',delegated=false){
     // Escalations are individual exceptions. Never merge them on a guess
     // about shared evidence, or route one reply to several tasks.
@@ -49,7 +72,12 @@ export function groups(rows:Attention[],combined='',delegated=false){
         if(!groups.has(key))groups.set(key,{key,kind,need,title,project:j.projectName||'Project',items:[]});
         groups.get(key)!.items.push(j);
     }
-    const ready=(group:Group)=>Number(delegated&&group.kind==='evidence'&&!!suggestedUpdate(group.items[0]));
+    const ready=(group:Group)=>{
+        const j=group.items[0];
+        if(waitingOnly(j))return -1;
+        if(sharedActionKey(j))return 1;
+        return delegated&&group.kind==='evidence'&&suggestedUpdate(j)?2:0;
+    };
     return [...groups.values()].sort((a,b)=>ready(b)-ready(a)||reach(b)-reach(a)||b.items.length-a.items.length||
         Object.keys(labels).indexOf(a.kind)-Object.keys(labels).indexOf(b.kind)||a.project.localeCompare(b.project));
 }
@@ -68,7 +96,7 @@ export function attentionCall(g:Guild,project=''){
     const rows=(g.attention||[]).filter(j=>!project||j.projectId===project);
     const top=g.assistant?.delegated?undefined:groups(rows)[0];
     return `<a class="needs-call" href="#attention${project?'/'+encodeURIComponent(project):''}" data-needs-call="${esc(project)}" ${rows.length?'':'hidden'}>
-        ${icon('flag')}<span><strong>Needs you</strong> ${esc(attentionSummary(rows))}
+        ${icon('flag')}<span><strong>${attentionCount(rows)?'Needs you':'Waiting'}</strong> ${esc(attentionSummary(rows))}
         ${top&&top.items.length>1?`<small>${esc(top.title)} · ${esc(top.project)} · ${qty(top.items.length,'assignment')}</small>`:''}</span>
         ${icon('arrow')}</a>`;
 }
@@ -98,13 +126,13 @@ export function markAssignments(root:ParentNode,g:Guild){
 
 export function updateAttention(g:Guild){
     markAssignments(document,g);
-    const count=g.attention?.length||0;
+    const count=attentionCount(g.attention);
     for(const node of document.querySelectorAll<HTMLElement>('[data-needs-count]')){
         node.hidden=!count;
         node.textContent=String(count);
         if(node.parentElement?.matches('[data-mobile-needs]')){
             node.parentElement.hidden=!count;
-            node.parentElement.setAttribute('aria-label','Needs you, '+qty(count,'assignment'));
+            node.parentElement.setAttribute('aria-label','Needs you, '+qty(count,'item'));
         }
     }
     for(const node of document.querySelectorAll<HTMLElement>('[data-needs-call]')){

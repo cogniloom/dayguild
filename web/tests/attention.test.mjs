@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {groups,attentionCall,nextStep,attentionSummary,exceptionDetail} from '../public/assets/attention.js';
+import {groups,attentionCount,attentionCall,nextStep,attentionSummary,exceptionDetail} from '../public/assets/attention.js';
 import {nextDecisionKey} from '../public/assets/decision-inbox.js';
 
 const row={state:'blocked',projectId:'one',projectName:'<b>Atlas</b>',awaitEvidence:true};
@@ -165,4 +165,15 @@ test('latest independent findings precede old advice and never populate an issue
     assert.doesNotMatch(exceptionDetail(checking,'',false),/Unfinished finding|Ignore/);
     assert.match(exceptionDetail({...item,brief:undefined},'',false,'My draft',[],true),/data-explain/);
     assert.match(exceptionDetail({...item,brief:undefined},'',false,'My draft',[],true),/>My draft<\/textarea>/);
+});
+
+test('the badge counts shared actions once and keeps every task available',()=>{
+    const check=(id,action,projectId='one')=>({...row,id,version:1,recordVersion:1,projectId,verification:{state:'waiting',action}});
+    const batch=[check('a','Collect report'),check('b',' Collect  report '),check('c','Collect report','two'),check('d','')];
+    assert.equal(attentionCount(batch),2);
+    const all=groups(batch,'',true);
+    assert.equal(all.length,4);
+    assert.equal(all[3].items[0].id,'d');
+    assert.equal(attentionCount([{...batch[3],state:'uncertain'},{...batch[3],state:'review'},row]),3);
+    assert.equal(attentionCount([{...row,verification:{state:'running'}}]),0);
 });

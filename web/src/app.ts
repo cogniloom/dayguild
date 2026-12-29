@@ -1,4 +1,4 @@
-import { attentionCall, markAssignments, updateAttention } from './attention.js';
+import { attentionCount, attentionCall, markAssignments, updateAttention } from './attention.js';
 import { activityPanel, mountWorkActivity, sessionLink } from './work-activity.js';
 import { productOptions, showImport } from './transfer-ui.js';
 import { products } from './product-formats.js';
@@ -121,7 +121,7 @@ async function refresh(full = false, snapshot?: Boot): Promise<void> {
 }
 function setContext(): void { ctx = { boot: boot!, baseId: base?.id || '', records: queryResult?.records || [], getQuery, refresh, refreshNavigation: async () => { await loadBoot(); drawSidebar(); }, openRecord: async (id?: string) => { await openRecordEditor(ctx, id); } }; }
 function navigate(hash: string): void { location.hash = hash; closeNavigation(); }
-function nav(label: string, target: string, ico: string): string { return `<button type="button" class="nav-item ${routeKey === target || pageName === target ? 'active' : ''}" data-nav="${esc(target)}" ${routeKey === target || pageName === target ? 'aria-current="page"' : ''}>${icon(ico)}<span class="nav-text">${esc(label)}</span>${target==='attention'?`<span class="decision-count" data-needs-count ${guild?.attention?.length?'':'hidden'}>${guild?.attention?.length||0}</span>`:target==='decisions'?`<span class="decision-count" data-decision-count ${guild&&decisionCount(guild)?'':'hidden'}>${guild?decisionCount(guild):''}</span>`:''}</button>`; }
+function nav(label: string, target: string, ico: string): string { return `<button type="button" class="nav-item ${routeKey === target || pageName === target ? 'active' : ''}" data-nav="${esc(target)}" ${routeKey === target || pageName === target ? 'aria-current="page"' : ''}>${icon(ico)}<span class="nav-text">${esc(label)}</span>${target==='attention'?`<span class="decision-count" data-needs-count ${attentionCount(guild?.attention)?'':'hidden'}>${attentionCount(guild?.attention)}</span>`:target==='decisions'?`<span class="decision-count" data-decision-count ${guild&&decisionCount(guild)?'':'hidden'}>${guild?decisionCount(guild):''}</span>`:''}</button>`; }
 function homeRoute(): string { return guild ? 'dawn' : 'portfolio'; }
 function drawSidebar(): void {
     if (!boot || !root.querySelector('.sidebar'))

@@ -174,3 +174,26 @@ test('a verification update cannot replace a decision draft or mark an uncertain
     assert.deepEqual(suggestions(verified),suggestions(checking));
     assert.doesNotMatch(page.render(verified),/Untrusted reply|task closed|task complete/i);
 });
+
+test('the goal goes straight to one matching teammate, with a visible and overridable choice',()=>{
+    const team=[{id:'one',name:'Scout',role:'Project specialist',kind:'agent'},
+        {id:'two',name:'Pat',role:'Editor',kind:'agent',skills:['CSV','Proofreading']},
+        {id:'person',name:'Member',kind:'person',skills:['CSV']},
+        {id:'old',name:'Old',kind:'agent',skills:['CSV'],archived:true}];
+    const make=rs=>({boot:{...ctx.boot,resources:[...ctx.boot.resources,...rs]}});
+    const group=make(team);
+    const html=assignForm(empty,group);
+    assert.match(html,/name="teammate"/);
+    assert.match(html,/Assign to Scout/);
+    assert.doesNotMatch(html,/Member|Old/);
+    const assign=(goal,choice='',context=group)=>newAssignment(empty,context,'atlas',goal,choice).assignees;
+    assert.deepEqual(assign('Test a CSV export'),['two']);
+    assert.deepEqual(assign('Fix a csvx export'),['one']);
+    assert.deepEqual(assign('Proofreading needed','one'),['one']);
+    assert.deepEqual(assign('CSV data','dawn'),['dawn']);
+    for(const id of ['old','person','removed'])assert.throws(()=>assign('Check this',id),/agent/i);
+    assert.deepEqual(assign('CSV notes','',make([team[1],{id:'other',kind:'agent',skills:['csv']}])),['dawn']);
+    assert.deepEqual(assign('Need an editor'),['two']);
+    assert.throws(()=>newAssignment(empty,group,'atlas','Test CSV','','one'),/changed/);
+    assert.deepEqual(newAssignment({...empty,assistant:{...assistant,delegated:false}},group,'atlas','CSV').assignees,['dawn']);
+});

@@ -12,7 +12,7 @@ function form(){
     return data;
 }
 
-test('first goal offers one explicit assignment without changing execution settings',()=>{
+test('first goal assigns Scout with Dawn coordinating and preserves execution settings',()=>{
     const detailed='<form data-op="setup"></form>';
     const html=quickSetup(first,detailed);
     assert.match(html,/Studio &lt;b&gt;One&lt;\/b&gt;/);
@@ -20,12 +20,17 @@ test('first goal offers one explicit assignment without changing execution setti
     assert.match(html,/name="version" value="3"/);
     assert.match(html,/name="guildId" value="studio"/);
     assert.match(html,/required name="goal"/);
-    assert.match(html,/Create and assign to Dawn/);
-    assert.match(html,/wait until you connect/);
+    assert.match(html,/Scout, a virtual project specialist/);
+    assert.match(html,/Dawn coordinates/);
+    assert.match(html,/Create project and assign to Scout/);
+    assert.match(html,/wait until you connect Codex and allow background work/);
     assert.match(html,/data-detailed-setup/);
     assert.ok(html.includes(detailed));
     assert.doesNotMatch(html,/name="(?:background|delegated|autoClose)"/);
-    assert.match(quickSetup({...first,assistant:{connected:true,paired:true,background:true}},detailed),/Codex allowance/);
+    const connected={connected:true,paired:true};
+    assert.match(quickSetup({...first,assistant:connected},detailed),/wait until you allow background work/);
+    assert.match(quickSetup({...first,assistant:{background:true}},detailed),/wait until you connect Codex\./);
+    assert.match(quickSetup({...first,assistant:{...connected,background:true}},detailed),/Codex allowance/);
     for(const g of [{...first,owner:false}, ...[{step:1},{done:true},{answers:['Saved']},{version:0}].map(s=>({...first,setup:{...first.setup,...s}}))]){
         assert.equal(quickSetup(g,detailed),detailed);
         assert.throws(()=>quickSetupPayload(g,form()),/Setup changed/);
@@ -34,7 +39,7 @@ test('first goal offers one explicit assignment without changing execution setti
 
 test('first goal binds the Guild and draft, trims fields, validates encoded limits',()=>{
     const data=form();
-    const quick={guildId:first.id,version:3,goal:'Repair export\nCheck quoted commas.',projectName:''};
+    const quick={guildId:first.id,version:3,goal:'Repair export\nCheck quoted commas.',projectName:'',team:true};
     assert.deepEqual(quickSetupPayload(first,data),{quick});
     data.set('projectName','  Files  ');
     assert.deepEqual(quickSetupPayload(first,data),{quick:{...quick,projectName:'Files'}});

@@ -1,5 +1,5 @@
 import {command,request} from './api.js';
-import {attentionSummary,suggestedUpdate} from './attention.js';
+import {attentionCount,sharedActionKey,attentionSummary,suggestedUpdate} from './attention.js';
 import {memberGuidance,decisionExplanation} from './member-guidance.js';
 import {readyReply} from './attention-guide.js';
 import {decisionCount,proposedAnswer} from './decision-inbox.js';
@@ -93,12 +93,12 @@ function checks(rows:Attention[]){
     const states={running:'in progress',waiting:'waiting',verified:'verified',failed:'inconclusive'};
     const byState=new Map<State,Attention[]>();
     for(const j of inspected){
-        const {state,action}=j.verification!;
+        const {state}=j.verification!;
         const items=byState.get(state)??[];
         items.push(j);
         byState.set(state,items);
-        if(state!=='waiting'||!action?.trim()||!j.projectId)continue;
-        const key=JSON.stringify([j.projectId,action.trim().replace(/\s+/g,' ')]);
+        const key=sharedActionKey(j);
+        if(!key)continue;
         const batch=steps.get(key)??[];
         batch.push(j);
         steps.set(key,batch);
@@ -166,7 +166,8 @@ function dawnActions(g:Guild,first?:Prompt,urgent?:Guild['jobs'][number]) {
     if(!g.assistant.delegated)return '';
     const rows=g.attention||[];
     const decisions=decisionCount(g),tasks=rows.length;
-    const total=decisions+tasks;
+    const actionable=attentionCount(rows);
+    const total=decisions+actionable;
     const followup=g.decisions?.find(d=>d.followup)||g.jobs.find(j=>j.followup&&j.question?.questions.length&&j.turnRef&&!j.pending&&j.state==='running');
     const liveLink=urgent?jump('decisions/'+encodeURIComponent(urgent.id),urgent.question?.approval?'Review command':'Answer now'):'';
     const nav=`<div class="dawn-links">${liveLink}${decisions?jump('decisions',count(decisions,'decision')):''}${tasks?jump('attention',count(tasks,'task')):''}</div>`;
@@ -192,6 +193,7 @@ function dawnActions(g:Guild,first?:Prompt,urgent?:Guild['jobs'][number]) {
     const projects=new Set(rows.map(j=>j.projectId)).size;
     const title=urgent?.question?.approval?'A command needs approval':urgent?'A live question is waiting':
         decisions?count(decisions,'decision')+' waiting':setup?'Delegated work is paused':
+        tasks&&actionable<tasks?(actionable?count(actionable,'item')+' to review':'Waiting for evidence'):
         tasks?count(tasks,'task')+(projects>1?' across '+count(projects,'project'):' in '+(rows[0].projectName||'this project')):
         followup?'No new decisions':'Nothing needs your attention';
     const detail=urgent?.question?.approval?'Review the exact command and working folder.':urgent?urgent.input:
@@ -200,7 +202,7 @@ function dawnActions(g:Guild,first?:Prompt,urgent?:Guild['jobs'][number]) {
         !ready?'Enable autonomous execution in Dayguild Connect on a paired computer.':
         tasks?'':
         followup?'A previous conversation has a follow-up.':'Dawn is handling eligible reviews and fixes.';
-    const target=urgent?liveLink:decisions?nav:tasks?jump('attention','View tasks'):setup?jump('codex','Check connection'):
+    const target=urgent?liveLink:decisions?nav:tasks?jump('attention',actionable<tasks?'View all '+count(tasks,'task')+(projects>1?' across '+count(projects,'project'):''):'View tasks'):setup?jump('codex','Check connection'):
         followup?jump('decisions/'+encodeURIComponent(followup.id),'View follow-up'):jump('codex/defaults','Delegation settings');
     return `<div class="g-card dawn-summary"><div class="dawn-line">${portrait(total?'question':setup?'concern':'welcome')}
         <div><h2>${esc(title)}</h2>${detail?`<p>${esc(detail)}</p>`:''}
@@ -214,27 +216,64 @@ function assignable(ctx:UIContext){
     return ctx.boot.bases.filter(b=>b.kind==='project'&&activeBase(b)&&b.types?.includes('task')&&
         b.statuses.some(s=>s.category==='todo')&&!b.fields?.some(f=>f.required)&&can(ctx,'records.write',b.id));
 }
+// Match only complete skill and role names. A tie goes to Dawn for
+// coordination. Keep the chosen agent visible before submitting records.save.
+function teammates(ctx:UIContext){
+    return ctx.boot.resources.filter(r=>r.kind==='agent'&&!r.archived);
+}
+function goalRecipient(g:Guild,ctx:UIContext,goal:string,choice:string){
+    const team=teammates(ctx);
+    const direct=team.find(r=>r.id===(choice||'dawn'));
+    if(!direct)throw new Error('That agent is unavailable. Choose a current teammate.');
+    if(choice||!g.assistant.delegated)return direct;
+    const words=(value:string)=>' '+value.toLowerCase().replace(/[^\p{L}\p{N}+#]+/gu,' ').trim()+' ';
+    const text=words(goal);
+    const matches=team.filter(r=>r.id!=='dawn'&&[r.role,...(r.skills||[])].some(label=>{
+        const phrase=words(label||'');
+        return phrase.trim().length>=3&&text.includes(phrase);
+    }));
+    if(matches.length===1)return matches[0];
+    const generalists=team.filter(r=>r.id!=='dawn'&&r.role==='Project specialist');
+    return !matches.length&&generalists.length===1?generalists[0]:direct;
+}
+
+export function previewAssignment(form:HTMLFormElement,g:Guild,ctx:UIContext){
+    const button=form.querySelector<HTMLButtonElement>('button[type=submit]');
+    if(!button)return;
+    const data=new FormData(form);
+    const agent=goalRecipient(g,ctx,String(data.get('goal')||''),String(data.get('teammate')||''));
+    button.textContent='Assign to '+agent.name;
+    form.dataset.agent=agent.id;
+}
+
 export function assignForm(g:Guild,ctx:UIContext){
     if(!g.setup.done||!g.assistant.connected||!g.assistant.background)return '';
     const bases=assignable(ctx);
     if(!bases.length)return '';
     const dest=bases.length===1?`<input type="hidden" name="project" value="${esc(bases[0].id)}"><strong>${esc(bases[0].name)}</strong>`:
         `<select name="project" required aria-label="Project"><option value="">Choose project</option>${bases.map(b=>option(b.id,b.name,'')).join('')}</select>`;
-    return `<form class="g-card dawn-assign" data-op="assign">
-        <label>What should Dawn do next?<textarea rows="2" name="goal" maxlength="4000" required placeholder="Describe the outcome you want…"></textarea></label>
-        <div class="dawn-line">${dest}<button type="submit" class="btn primary">Assign to Dawn</button></div>
+    const team=teammates(ctx);
+    const agent=goalRecipient(g,ctx,'','');
+    const control=team.length>1?`<select name="teammate" aria-label="Assign to">
+        ${g.assistant.delegated?option('','Auto · match skills',''):''}
+        ${team.map(r=>option(r.id,r.name+(r.role?' · '+r.role:''),g.assistant.delegated?'':'dawn')).join('')}</select>`:'';
+    return `<form class="g-card dawn-assign" data-op="assign" data-agent="${esc(agent.id)}">
+        <label>What should the team do next?<textarea rows="2" name="goal" maxlength="4000" required placeholder="Describe the outcome you want…"></textarea></label>
+        <div class="dawn-line">${dest}${control}<button type="submit" class="btn primary">Assign to ${esc(agent.name||"Dawn")}</button></div>
         <small>Creates a shared task. Background work uses your Codex allowance.</small>
     </form>`;
 }
-export function newAssignment(g:Guild,ctx:UIContext,project:string,input:string){
+export function newAssignment(g:Guild,ctx:UIContext,project:string,input:string,choice='',preview?:string){
     const base=assignable(ctx).find(b=>b.id===project);
     const goal=input.trim();
     if(!g.setup.done||!g.assistant.connected||!g.assistant.background||!base)throw new Error('Choose an active project with background work enabled.');
     if(!goal||goal.length>4000)throw new Error('Enter a goal of up to 4,000 characters.');
+    const agent=goalRecipient(g,ctx,goal,choice);
+    if(preview&&agent.id!==preview)throw new Error('The team changed. Check the recipient and submit again.');
     const title=[...goal.split(/\r?\n/,1)[0]].slice(0,120);
     const encoder=new TextEncoder();
     while(encoder.encode(title.join('')).length>240)title.pop();
     const line=title.join('').trim();
     return {baseId:base.id,title:line,description:goal===line?'':goal,kind:'task',status:base.statuses.find(s=>s.category==='todo')!.id,
-        priority:'normal',assignees:['dawn']};
+        priority:'normal',assignees:[agent.id]};
 }

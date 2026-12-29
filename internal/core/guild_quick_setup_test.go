@@ -117,8 +117,79 @@ func TestGuildQuickSetupPreservesMultilineGoal(t *testing.T) {
 	}
 }
 
+func TestGuildQuickSetupScoutAndDawn(t *testing.T) {
+	s, p, req := firstGoalFixture(t)
+	if err := s.Store.Write(p, func(tx *Tx) error {
+		a := tx.personal(p.ID)
+		a.Config = GuildConfig{Paired: true, Connected: true, Mode: "byos"}
+		a.WorkerHash = HashToken("worker")
+		return tx.put(guildPrivate, a)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	setHiringDelegation(t, s, true, 0)
+	req.Team = true
+	if err := s.GuildQuickSetup(p, req); err != nil {
+		t.Fatal(err)
+	}
+	scout := claimAutonomous(t, s)
+	if scout == nil || !strings.Contains(scout["prompt"].(string), "Scout") || !strings.Contains(scout["prompt"].(string), "Project specialist") {
+		t.Fatal("the first worker did not receive Scout's role")
+	}
+	source := readAutonomous(t, s, scout["id"].(string))
+	if source.AgentID == "dawn" || source.AutonomyRole != "" || source.DelegationVersion != 1 {
+		t.Fatal("unexpected first worker or changed delegation")
+	}
+	completeAutonomous(t, s, scout, "block", "The export fixture is missing.")
+	dawn := claimAutonomous(t, s)
+	if dawn == nil || !strings.Contains(dawn["instructions"].(string), "You are Dawn coordinating") || !strings.Contains(dawn["prompt"].(string), "The export fixture is missing.") {
+		t.Fatal("Dawn did not receive Scout's blocker")
+	}
+	next := readAutonomous(t, s, dawn["id"].(string))
+	if next.AutonomyFrom != source.ID || next.AutonomyRole != "dawn" || next.AgentID != source.AgentID || next.RecordID != source.RecordID || next.DelegationVersion != source.DelegationVersion {
+		t.Fatal("coordination lost the original assignment or grant")
+	}
+}
+
+func TestGuildQuickSetupScoutConflict(t *testing.T) {
+	for _, kind := range []string{"agent", "person", "equipment", "archived"} {
+		t.Run(kind, func(t *testing.T) {
+			s, p, req := firstGoalFixture(t)
+			existing := &Resource{Meta: Meta{ID: "existing"}, Kind: kind, Name: "  sCoUt ", Role: "Original", Color: "#13795b"}
+			if kind == "archived" {
+				existing.Kind, existing.Archived = "agent", true
+			}
+			if err := s.Store.Write(p, func(tx *Tx) error { return tx.put("resource", existing) }); err != nil {
+				t.Fatal(err)
+			}
+			req.Team = true
+			if err := s.GuildQuickSetup(p, req); StatusOf(err) != 409 {
+				t.Fatal("did not reject conflicting name", err)
+			}
+			if err := s.Store.Read(func(tx *Tx) error {
+				r, err := get[Resource](tx, "resource", existing.ID)
+				if err != nil || r.Version != existing.Version || r.Name != existing.Name || r.Role != existing.Role || len(all[Resource](tx, "resource")) != 2 {
+					t.Fatal("changed or duplicated an existing resource")
+				}
+				if len(all[Base](tx, "base")) != 0 || len(all[Record](tx, "record")) != 0 || len(all[GuildJob](tx, guildRun)) != 0 {
+					t.Fatal("conflict left a partial setup")
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			req.Team = false
+			if err := s.GuildQuickSetup(p, req); err != nil {
+				t.Fatal("the original form should still work", err)
+			}
+			queueJob(t, s, "dawn")
+		})
+	}
+}
+
 func TestGuildQuickSetupBoundaries(t *testing.T) {
 	s, p, req := firstGoalFixture(t)
+	req.Team = true
 	for _, reason := range []string{"nonowner", "no session", "api", "foreign", "stale", "empty", "too long", "invalid name", "multiline name", "plan limit"} {
 		t.Run(reason, func(t *testing.T) {
 			actor, x := p, req
@@ -150,7 +221,7 @@ func TestGuildQuickSetupBoundaries(t *testing.T) {
 			}
 			if err := s.Store.Read(func(tx *Tx) error {
 				d, err := get[GuildDraft](tx, guildDraft, "first")
-				if err != nil || d.Done || d.Version != req.Version || len(all[Base](tx, "base")) != 0 || len(all[Record](tx, "record")) != 0 || len(all[GuildJob](tx, guildRun)) != 0 {
+				if err != nil || d.Done || d.Version != req.Version || len(all[Base](tx, "base")) != 0 || len(all[Record](tx, "record")) != 0 || len(all[GuildJob](tx, guildRun)) != 0 || len(all[Resource](tx, "resource")) != 1 {
 					t.Fatal("failed setup made changes")
 				}
 				return nil

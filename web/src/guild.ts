@@ -12,7 +12,7 @@ import { jobExpression, portrait } from './dawn.js';
 import { approveConnect, clearConnect, connectPending, connectReview, connectSetup, platformSetup, standaloneDownloads, tokenSetup } from './guild-connect.js';
 import { nativeAvailable, nativeEnabled, nativeRequest } from './guild-native.js';
 import { command, request } from './api.js';
-import { assignForm, homeQueue, newAssignment, replyTarget, sendSuggestion } from './dawn-actions.js';
+import { assignForm, homeQueue, newAssignment, previewAssignment, replyTarget, sendSuggestion } from './dawn-actions.js';
 import { quickSetup, quickSetupPayload } from './guild-quick-setup.js';
 import { $, esc, option, icon, dialog, confirmDialog, toast, errorMessage } from './ui.js';
 import type { UIContext } from './types.js';
@@ -847,6 +847,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
     },{signal});
     root.addEventListener('input',event=>{
         const el=event.target as HTMLInputElement;
+        if(el.form?.dataset.op==='assign')previewAssignment(el.form,shown,ctx);
         if(el.form?.dataset.op==='chat'&&el.name==='text'){
             if(el.value.trim())el.form.dataset.draftThread??=guild?.threads?.find(t=>t.active)?.id||'';
             else delete el.form.dataset.draftThread;
@@ -967,7 +968,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                     break;
                 case 'assign':
                     if(!guild||!form||guild.id!==g.id||guild.userId!==g.userId||pausedProjects.has(get('project')))throw new Error('This project is unavailable.');
-                    await command('records.save',newAssignment(guild,ctx,get('project'),get('goal')));
+                    await command('records.save',newAssignment(guild,ctx,get('project'),get('goal'),get('teammate'),form.dataset.agent));
                     break;
                 case 'setup':case 'back':
                     await post('setup',{step,answer:op==='back'?'':step===6?'confirm':get('answer'),back:op==='back'});
@@ -1051,7 +1052,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                 const posted=sentId;
                 if(incremental)refreshCurrent?.();
                 else draw(next);
-                if(op==='assign')toast('Task created and assigned to Dawn.');
+                if(op==='assign')toast('Task assigned. Follow progress in Dawn.');
                 if(op==='suggestion')toast('Reply sent. You can follow the work in Dawn.');
                 if(op==='correct')toast('Fix queued. Lesson saved under My project lessons.');
                 if(op==='forget')toast('Lesson removed from future work.');

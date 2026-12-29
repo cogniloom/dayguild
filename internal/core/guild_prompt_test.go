@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"github.com/cogniloom/dayguild/internal/codex"
 	"strings"
 	"testing"
 )
@@ -157,5 +158,57 @@ func TestGuildStatelessContext(t *testing.T) {
 		return nil
 	}); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestDelegatedDawnRoutesToSkilledAgentWithoutHiring(t *testing.T) {
+	s, r := hiringFixture(t, false)
+	if err := s.Store.Write(admin, func(tx *Tx) error {
+		agent, err := get[Resource](tx, "resource", "reviewer")
+		if err != nil {
+			return err
+		}
+		agent.Skills = []string{"Mobile device testing"}
+		return tx.put("resource", agent)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.Assignees = []string{"dawn"}
+	call(t, s, "records.save", r)
+	setHiringDelegation(t, s, true, 0)
+	dawn := runnerClaim(t, s, "worker", idleOptions(), "task")
+	var input struct {
+		Recipients map[string]string `json:"authorizedRecipients"`
+	}
+	if err := json.Unmarshal([]byte(dawn["prompt"].(string)), &input); err != nil {
+		t.Fatal(err)
+	}
+	var target string
+	for key, label := range input.Recipients {
+		if strings.Contains(label, "Mobile device testing") {
+			target = key
+		}
+	}
+	instructions := dawn["instructions"].(string)
+	if target == "" || !strings.Contains(instructions, "first hand off") || strings.Contains(instructions, "proposeSpecialist") {
+		t.Fatal("missing routing context or implied hiring permission")
+	}
+	err := s.GuildEvent(admin.ID, "worker", codex.Event{Type: "result", ID: dawn["id"].(string), Lease: dawn["lease"].(string), Outcome: "handoff", Handoff: target, Text: "Check the specified mobile behavior."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := runnerClaim(t, s, "worker", idleOptions(), "task")
+	agent := readAutonomous(t, s, claim["id"].(string))
+	if agent.AgentID != "reviewer" || agent.HandoffFrom != dawn["id"] || agent.PriorTurns != 1 || agent.RecordID != r.ID {
+		t.Fatal("wrong assignee or budget")
+	}
+	completeAutonomous(t, s, claim, "complete", "Confirmed on the requested device.")
+	qa := runnerClaim(t, s, "worker", idleOptions(), "task")
+	if qa["reviewOnly"] != true || readAutonomous(t, s, qa["id"].(string)).AutonomyRole != "qa" {
+		t.Fatal("not independently checked")
+	}
+	completeAutonomous(t, s, qa, "complete", "Reproduced from the attached test report.")
+	if current := detail(t, s, r.ID); current.Progress != 100 || len(current.Assignees) != 1 || current.Assignees[0] != "reviewer" {
+		t.Fatal("team did not finish")
 	}
 }

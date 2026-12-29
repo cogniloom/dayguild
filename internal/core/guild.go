@@ -581,6 +581,7 @@ type GuildFirstGoal struct {
 	Version     int64  `json:"version"`
 	Goal        string `json:"goal"`
 	ProjectName string `json:"projectName"`
+	Team        bool   `json:"team,omitempty"`
 }
 
 func firstGoalLabel(line string, limit int) string {
@@ -625,8 +626,22 @@ func (s *Service) GuildQuickSetup(p Principal, x GuildFirstGoal) error {
 			if err != nil {
 				return err
 			}
+			assignee := "dawn"
+			if x.Team {
+				// This request authorizes creating Scout only. A matching name
+				// cannot authorize assigning an existing resource.
+				for _, r := range all[Resource](tx.unrestricted(), "resource") {
+					if sameSpecialty(r.Name, "Scout") {
+						return &Problem{409, "Scout already exists. Use step-by-step setup or rename the existing resource first."}
+					}
+				}
+				assignee = ID()
+				if err := newTeammate(tx, assignee, "Scout", "Project specialist"); err != nil {
+					return err
+				}
+			}
 			task := &Record{BaseID: project.ID, Title: firstGoalLabel(line, 240), Kind: "task",
-				Status: "backlog", Priority: "normal", Assignees: []string{"dawn"}}
+				Status: "backlog", Priority: "normal", Assignees: []string{assignee}}
 			if task.Title != goal {
 				task.Description = goal
 			}
