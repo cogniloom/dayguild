@@ -97,7 +97,7 @@ func (t *Tx) reserveResult(p Principal, worker *GuildPrivate, token, installatio
 	j, e := get[GuildJob](t, guildRun, a.ID)
 	if e != nil || j.Owner != p.ID || j.Kind != "task" || j.Runner != worker.runner || j.Workspace == nil ||
 		installation == "" || j.InstallationID != installation || j.Workspace.InstallationID != installation || !j.CanApprove ||
-		j.AutonomyRole == "qa" || j.TokenID != "" || j.TokenScope != "" || !j.activelyWorking(now) || !hmac.Equal([]byte(j.Lease), []byte(a.Lease)) {
+		j.readOnlyReview() || j.TokenID != "" || j.TokenScope != "" || !j.activelyWorking(now) || !hmac.Equal([]byte(j.Lease), []byte(a.Lease)) {
 		return nil, Forbidden()
 	}
 	if _, e = j.actor(t); e != nil {

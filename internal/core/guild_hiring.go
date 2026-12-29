@@ -1,6 +1,7 @@
 package core
 
 import (
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -9,7 +10,7 @@ const specialistInstructions = `
 Only when a missing role prevents completion, exhaust the existing team (including related roles and skills) and safe alternatives first. Prefer a direct handoff to an existing capable agent. A new role cannot fix missing access, unavailable tools, a service outage or a required human decision.
 If no specialist can do the work, you may propose one shared virtual agent. Return outcome block with text containing ONLY this JSON object, replacing the example values:
 {"proposeSpecialist":{"name":"Nia","role":"Accessibility auditor","reason":"Explain the gap, what you checked and why this task needs the role."}}
-Use a unique short name and a concise role, one line per field. Never ask for a hire through a question or claim approval. Only the owner can approve creation and assignment in Decisions.`
+Use a unique short name and a concise role, one line per field. Never ask for a hire through a question or claim approval. Dayguild applies the owner's hiring settings. A virtual agent receives no extra access.`
 
 type GuildHireProposal struct {
 	Name   string `json:"name"`
@@ -113,7 +114,8 @@ func (t *Tx) existingSpecialist(j *GuildJob, h *GuildHireProposal) (string, bool
 }
 
 func (j *GuildJob) proposeSpecialist(t *Tx, p Principal, h *GuildHireProposal) error {
-	if h == nil || !j.canProposeHire(p, t.personal(p.ID)) {
+	a := t.personal(p.ID)
+	if h == nil || !j.canProposeHire(p, a) {
 		return j.finish(t, "blocked", "A virtual hiring proposal was unavailable.")
 	}
 	if recipient, exists := t.existingSpecialist(j, h); exists {
@@ -122,18 +124,118 @@ func (j *GuildJob) proposeSpecialist(t *Tx, p Principal, h *GuildHireProposal) e
 		}
 		return j.finish(t, "blocked", "The proposed specialist overlaps with an existing team member.")
 	}
-	for _, prev := range decisionCandidates(all[GuildJob](t, guildRun)) {
+	jobs := all[GuildJob](t, guildRun)
+	latest := decisionCandidates(jobs)
+	for _, prev := range latest {
 		if prev.Owner == j.Owner && prev.Hire != nil && (sameSpecialty(prev.Hire.Role, h.Role) || sameSpecialty(prev.Hire.Name, h.Name)) && t.pendingDecision(p, prev) != nil {
 			return j.finish(t, "blocked", "Another proposal for this specialist is already pending.")
 		}
+	}
+	if j.delegated(a) {
+		current := latest[decisionAssignment{j.RecordID, j.AgentID}]
+		if current == nil || current.ID != j.ID || !t.eligibleDelegatedHire(j, a, jobs) {
+			return j.finish(t, "blocked", "Dawn could not add another specialist within the assignment's permissions or remaining turns.")
+		}
+		j.Hire = h
+		j.recordHireDecision(&GuildDecisionPrompt{Question: "Hire " + h.Name + " as " + h.Role + "?", Context: h.Reason}, delegatedHireAnswer)
+		return t.assignSpecialists(p, []*GuildJob{j})
 	}
 	j.Hire = h
 	return j.finish(t, "blocked", "Dawn proposed a virtual specialist for this task.")
 }
 
-// Only this explicit owner action can create a proposed specialist. The
-// server retrieves the exact reviewed profile from the original private run.
-// Creation, transfer, receipt and normal assignment scheduling commit together.
+const delegatedHireAnswer = "Dawn hired and assigned this specialist under delegated approval."
+
+// Require the same assignment, personal runner and turn budget as other
+// autonomous work. A handoff can change the assignee or start a fresh QA
+// thread, but the trail still includes every recipient in this chain.
+func (t *Tx) eligibleDelegatedHire(j *GuildJob, a *GuildPrivate, jobs []*GuildJob) bool {
+	if !j.delegated(a) || !a.workspaceConnected(j.Runner) || a.runnerRecovery(j.Runner) == "unavailable" {
+		return false
+	}
+	check := *j
+	check.Hire = nil // The proposal itself is the only pending input allowed.
+	if r, _ := t.autonomyEligible(&check, a); r == nil {
+		return false
+	}
+	for _, prev := range jobs {
+		if prev.RecordID == j.RecordID && prev.State == "handed_off" && prev.Hire != nil && hasString(j.Trail, prev.HandoffID) {
+			return false
+		}
+	}
+	return true
+}
+
+// Only an explicit opt-in can adopt pre-existing personal proposals. Never
+// revive an expired grant, a changed assignment or an older hiring preference.
+func (t *Tx) delegatePendingHires(p Principal, a *GuildPrivate) error {
+	if !hiringOwner(p) || !a.HiringEnabled || !a.Config.Delegated || a.Config.DelegationVersion <= 0 {
+		return nil
+	}
+	jobs := all[GuildJob](t, guildRun)
+	var pending []*GuildJob
+	for _, j := range decisionCandidates(jobs) {
+		if j.Owner == p.ID && j.Hire != nil && j.State == "blocked" && j.DelegationVersion == 0 {
+			pending = append(pending, j)
+		}
+	}
+	sort.Slice(pending, func(i, k int) bool { return guildQueueLess(pending[i], pending[k]) })
+	var approved []*GuildJob
+	for _, j := range pending {
+		prompt := t.pendingDecision(p, j)
+		if prompt == nil {
+			continue
+		}
+		j.DelegationVersion = a.Config.DelegationVersion
+		if !t.eligibleDelegatedHire(j, a, jobs) {
+			continue
+		}
+		j.recordHireDecision(prompt, delegatedHireAnswer)
+		approved = append(approved, j)
+	}
+	if len(approved) == 0 {
+		return nil
+	}
+	return t.assignSpecialists(p, approved)
+}
+
+func (j *GuildJob) recordHireDecision(prompt *GuildDecisionPrompt, answer string) {
+	j.Decision = &guildDecisionReply{GuildDecisionPrompt: *prompt, ID: j.ID, Version: j.Version, FollowupID: j.ID,
+		RecordVersion: j.SourceVersion, Answer: answer, AskedAt: j.UpdatedAt, AnsweredAt: Now()}
+}
+
+// Authorize the shared resources together before writing any private receipts.
+// Both manual and delegated hires use the same atomic handoff and scheduler.
+func (t *Tx) assignSpecialists(p Principal, jobs []*GuildJob) error {
+	if err := t.writeAs(p, func(tx *Tx) error {
+		for _, j := range jobs {
+			id := ID()
+			if err := newTeammate(tx, id, j.Hire.Name, j.Hire.Role); err != nil {
+				return err
+			}
+			tx.event("resource.saved", id, j.Hire.Name, nil)
+			j.HandoffTargets = []string{id}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, j := range jobs {
+		message := "Assigned to the approved virtual specialist."
+		if j.Decision.Answer == delegatedHireAnswer {
+			message = delegatedHireAnswer
+		}
+		if err := j.apply(t, p, "handoff", j.HandoffTargets[0], message, false); err != nil {
+			return err
+		}
+		if j.State != "handed_off" {
+			return Conflict()
+		}
+	}
+	return nil
+}
+
+// A manual decision is bound to the exact reviewed private proposal.
 func (s *Service) GuildHire(p Principal, x GuildHireAction) (*GuildJob, error) {
 	if !hiringOwner(p) {
 		return nil, Forbidden()
@@ -169,30 +271,12 @@ func (s *Service) GuildHire(p Principal, x GuildHireAction) (*GuildJob, error) {
 		if prompt == nil || latest == nil || latest.ID != j.ID {
 			return Conflict()
 		}
-		j.Decision = &guildDecisionReply{GuildDecisionPrompt: *prompt, ID: j.ID, Version: j.Version, FollowupID: j.ID,
-			RecordVersion: j.SourceVersion, Answer: answer, AskedAt: j.UpdatedAt, AnsweredAt: Now()}
+		j.recordHireDecision(prompt, answer)
 		if x.Action == "decline" {
 			j.State, j.Text = "declined", "Virtual hire declined. The assignment is unchanged."
 			return t.put(guildRun, j)
 		}
-		id := ID()
-		if e = t.writeAs(p, func(tx *Tx) error {
-			if err := newTeammate(tx, id, j.Hire.Name, j.Hire.Role); err != nil {
-				return err
-			}
-			tx.event("resource.saved", id, j.Hire.Name, nil)
-			return nil
-		}); e != nil {
-			return e
-		}
-		j.HandoffTargets = []string{id}
-		if e = j.apply(t, p, "handoff", id, "Assigned to the approved virtual specialist.", false); e != nil {
-			return e
-		}
-		if j.State != "handed_off" {
-			return Conflict()
-		}
-		return nil
+		return t.assignSpecialists(p, []*GuildJob{j})
 	})
 	if err != nil {
 		return nil, err

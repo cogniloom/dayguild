@@ -1,6 +1,6 @@
 import {request} from './api.js';
 import {esc,icon,num,option} from './ui.js';
-import {assignmentSummary,usageWait,type Guild} from './guild-state.js';
+import {assignmentSummary,runAgent,usageWait,type Guild} from './guild-state.js';
 import type {UIContext} from './types.js';
 
 type TaskCounts={created:number;worked:number;completed:number;asOf:string};
@@ -44,7 +44,7 @@ export function nowMarkup(g:Guild,ctx:UIContext){
     const {active,tasks,queued,waiting}=liveWork(g);
     const n=active.length;
     const rows=active.map(j=>{
-        const agent=j.autonomyRole==='qa'?'Independent QA':j.autonomyRole==='dawn'||j.kind==='chat'||j.agentId==='dawn'?'Dawn':ctx.boot.resources.find(r=>r.id===j.agentId)?.name||'Agent';
+        const agent=runAgent(j,ctx.boot?.resources.find(r=>r.id===j.agentId)?.name||'Agent');
         const label=j.kind==='chat'?'Replying in chat':j.input;
         return `<a href="${j.kind==='chat'?'#dawn/chat':'#dawn/run/'+encodeURIComponent(j.id)}" data-active-run="${esc(j.id)}">
             <strong>${esc(agent)}</strong><span>${esc(label)}</span>${icon('arrow')}</a>`;

@@ -2,7 +2,7 @@ import {command,request} from './api.js';
 import {answerUpdate,eligible,pendingDecisions,readDecision} from './decisions.js';
 import {portrait} from './dawn.js';
 import {esc,icon,initials,errorMessage} from './ui.js';
-import type {Decision,Guild,Run} from './guild-state.js';
+import {recommendedChoice,runAgent,type Decision,type Guild,type Run} from './guild-state.js';
 import type {ComputedRecord,UIContext} from './types.js';
 
 type Option={label:string;description?:string;value:string};
@@ -61,14 +61,14 @@ function liveEntries(ctx:UIContext,g:Guild):Entry[]{
         const [key,...title]=j.input.split(' · ');
         return {id:j.id,version:0,recordId:j.recordId,recordVersion:0,key:chat?'':key,title:j.input,projectId:j.projectId||'',
             projectName:chat?'Chat':title.join(' · '),agentId:j.agentId,
-            agentName:chat?'Dawn':ctx.boot.resources.find(r=>r.id===j.agentId)?.name||'Agent',
+            agentName:runAgent(j,ctx.boot.resources.find(r=>r.id===j.agentId)?.name||'Agent'),
             at:j.updatedAt||j.at,question:q.question,context:chat?j.input:q.header,choices:[],live:j,followup:j.followup};
     });
 }
 
 // A run may ask several different questions. Scope both the selection and
 // any draft to the exact question, never to its position in the queue.
-const draftKey=(d:Entry)=>JSON.stringify([d.id,d.version,d.recordVersion,d.live?.turnRef,d.live?.question,d.hire]);
+const draftKey=(d:Entry)=>JSON.stringify([d.id,d.version,d.recordVersion,d.live?.turnRef,d.live?.question,d.hire,d.recommendation,d.suggestedReply]);
 export function nextDecisionKey(order:string[],answered:string,available:Set<string>){
     const index=order.indexOf(answered);
     if(index<0)return '';
@@ -86,12 +86,19 @@ export function choicesFor(d:Entry,index=0):Option[]{
         return {label:split?split[1]:value,description:split?.[2],value};
     });
 }
+export function proposedAnswer(d:Entry) {
+    if(d.live||d.hire||d.record||d.answer)return '';
+    const reply=d.suggestedReply?.trim()||'';
+    return [...reply].length<=480?reply:'';
+}
+
 export function composeAnswer(d:Entry,drafts:Draft[]){
     if(d.hire)throw new Error('Review the proposed agent and choose Approve & assign or Decline.');
     return (d.live?.question?.questions||[null]).map((_,i)=>{
         const draft=drafts[i];
         const chosen=draft?.choice===undefined?'':choicesFor(d,i)[draft.choice]?.value;
-        const text=[chosen,draft?.note.trim()].filter(Boolean).join('\n\n');
+        // A different choice replaces the proposed reply, including edits.
+        const text=[chosen,chosen&&proposedAnswer(d)?'':draft?.note.trim()].filter(Boolean).join('\n\n');
         if(!text)throw new Error(drafts.length>1?'Answer each question before sending.':'Choose an option or write a reply first.');
         if(new TextEncoder().encode(text).length>(d.live?2048:4096))throw new Error('Please shorten your reply before sending.');
         return text;
@@ -111,7 +118,7 @@ export function approvalCard(a:NonNullable<NonNullable<Run['question']>['approva
           <button type="button" class="di-option" data-choice="1"><span>${icon('checkCircle')}</span><strong>Approve once</strong>${icon('arrow')}</button>
         </div><p class="di-error" role="alert"></p></section>`;
 }
-export function hireCard(d:Entry,background:boolean){
+export function hireCard(d:Entry,background:boolean,delegated=false){
     if(!d.hire||d.answer)return '';
     const {name,role,reason}=d.hire;
     return `<section class="di-part di-hire">
@@ -119,7 +126,7 @@ export function hireCard(d:Entry,background:boolean){
         <p class="di-context"><strong>${esc(name)}</strong> · ${esc(role)}</p>
         ${d.title?`<p class="di-context">Task · ${esc(d.title)}</p>`:''}
         <p class="di-context">${esc(reason)}</p>
-        <p class="di-help">Approval creates one shared virtual agent and assigns this task to them. ${background?'Work can start using your connected account under your background settings.':'Work will wait until you enable background work.'} Declining leaves the task paused with Dawn.</p>
+        <p class="di-help">${delegated?'Dawn could not hire automatically for this task. ':''}Approval creates one shared virtual agent and assigns this task to them. ${background?'Work can start using your connected account under your background settings.':'Work will wait until you enable background work.'} Declining leaves the task paused.</p>
         <div class="di-options">
           <button type="button" class="btn primary" data-hire="approve">Approve &amp; assign</button>
           <button type="button" class="btn" data-hire="decline">Decline</button>
@@ -149,7 +156,7 @@ function stamp(at:string){
 }
 function face(d:Entry){
     const tone=Array.from(d.agentName).reduce((a,c)=>a+c.charCodeAt(0),0)%5;
-    return d.agentId==='dawn'?portrait('welcome'):`<span aria-hidden="true" class="di-avatar tone-${tone}">${esc(initials(d.agentName))}</span>`;
+    return d.agentId==='dawn'||d.live?.autonomyRole==='dawn'?portrait('welcome'):`<span aria-hidden="true" class="di-avatar tone-${tone}">${esc(initials(d.agentName))}</span>`;
 }
 const join=(...parts:string[])=>parts.filter(Boolean).join(' · ');
 const nextState:Record<string,string>={awaiting_runner:'Waiting for runner confirmation',unconfirmed:'Delivery unconfirmed. Check the original run.',waiting_for_background:'Waiting for background access',queued:'Queued',running:'Running',review:'Ready for review',blocked:'Blocked',done:'Done',failed:'Failed',uncertain:'Outcome unknown',cancelled:'Cancelled',answered:'Answered',handed_off:'Handed off'};
@@ -163,7 +170,7 @@ export function mountDecisionInbox(root:HTMLElement,ctx:UIContext,initial:Guild,
     const sent=new Map<string,Entry>();
     const getDrafts=(d:Entry)=>{
         const key=draftKey(d);
-        if(!drafts.has(key))drafts.set(key,Array.from({length:d.live?.question?.questions.length||1},()=>({note:''})));
+        if(!drafts.has(key))drafts.set(key,Array.from({length:d.live?.question?.questions.length||1},()=>({note:proposedAnswer(d)})));
         return drafts.get(key)!;
     };
     root.innerHTML=`<section class="di" aria-label="Decisions">
@@ -248,7 +255,7 @@ export function mountDecisionInbox(root:HTMLElement,ctx:UIContext,initial:Guild,
         const focused=document.activeElement;
         const cursor=d&&focused instanceof HTMLTextAreaElement&&pane.contains(focused)&&pane.dataset.current===draftKey(d)?
             {key:focused.dataset.note,start:focused.selectionStart,end:focused.selectionEnd,scroll:details.scrollTop}:null;
-        const signature=d?JSON.stringify([draftKey(d),d.answer,d.followupId,d.followupState,g.assistant.background,tab,completed?null:items.length,index,d.question,d.context]):JSON.stringify([tab,query,items.length]);
+        const signature=d?JSON.stringify([draftKey(d),d.answer,d.followupId,d.followupState,g.assistant.background,g.assistant.delegated,tab,completed?null:items.length,index,d.question,d.context]):JSON.stringify([tab,query,items.length]);
         if(lastRender===signature)return;
         lastRender=signature;
         pane.dataset.current=d?draftKey(d):'';
@@ -282,27 +289,35 @@ export function mountDecisionInbox(root:HTMLElement,ctx:UIContext,initial:Guild,
         }else if(d.live?.question?.approval){
             pane.innerHTML=heading+approvalCard(d.live.question.approval);
         }else if(d.hire){
-            pane.innerHTML=heading+hireCard(d,g.assistant.background);
+            pane.innerHTML=heading+hireCard(d,g.assistant.background,g.assistant.delegated);
         }else{
             const edits=getDrafts(d);
             const multi=edits.length>1;
             const form=edits.map((edit,i)=>{
                 const part=d.live?.question?.questions[i];
                 const opts=choicesFor(d,i),title=part?.question||d.question;
-                const choices=opts.map((opt,n)=>`<button type="button" data-choice="${n}" data-part="${i}" class="di-option" ${multi?`aria-pressed="${edit.choice===n}"`:''}>
+                const proposal=proposedAnswer(d);
+                const recommendation=!d.live&&!d.record&&d.recommendation?.trim();
+                const suggested=recommendation||proposal;
+                const choices=opts.map((opt,n)=>`<button type="button" data-choice="${n}" data-part="${i}" class="di-option" ${recommendedChoice(opt.label,n)?'data-recommended':''} ${multi?`aria-pressed="${edit.choice===n}"`:''}>
                     <span class="di-letter" aria-hidden="true">${opts.length>26?n+1:String.fromCharCode(65+n)}</span>
                     <span><strong>${esc(opt.label)}</strong>${opt.description?`<small>${esc(opt.description)}</small>`:''}</span>
                     ${icon(multi?edit.choice===n?'checkCircle':'circle':'arrow')}</button>`).join('');
                 return `<section class="di-part"><h2 tabindex="-1">${esc(title)}</h2>
                   ${i===0?context:part?.header?`<p class="di-context">${esc(part.header)}</p>`:''}
-                  ${!multi&&opts.length?'<p class="di-help">Choose to send now, or add a note below first.</p>':''}
+                  ${suggested?`<div class="dg-recommendation">
+                    <strong>Dawn recommends</strong>${recommendation?`<p>${esc(recommendation)}</p>`:''}
+                    ${proposal?`<label>Suggested reply<textarea data-note="0" rows="2" maxlength="4096" required>${esc(edit.note)}</textarea></label>
+                        <small>Send this reply to ${esc(d.agentName)} as written or edit it first.</small>
+                        <button class="btn primary" type="submit">Send reply</button>`:''}</div>`:''}
+                  ${!multi&&opts.length?`<p class="di-help">${proposal?'Choose an option to send it instead of the reply above.':'Choose to send now, or add a note below first.'}</p>`:''}
                   ${d.record?`<p class="di-help">Your reply will be saved on the shared task and assigned to Dawn.</p>`:''}
                   ${choices?`<div class="di-options">${choices}</div>`:''}
-                  <div class="di-write"><label>${icon('edit')}
+                  ${proposal?'':`<div class="di-write"><label>${icon('edit')}
                     <textarea data-note="${i}" rows="1" maxlength="${d.live?2048:4096}" aria-label="Note or custom reply${multi?' '+(i+1):''}" placeholder="${opts.length?'Add a note or write your own reply…':'Write your reply…'}">${esc(edit.note)}</textarea></label>
-                    ${multi?'':'<button class="btn" type="submit">'+icon('arrow')+'Send custom reply</button>'}</div></section>`;
+                    ${multi?'':'<button class="btn" type="submit">'+icon('arrow')+'Send custom reply</button>'}</div>`}</section>`;
             }).join('');
-            const guidance=multi?'Choose an option or type an answer for each question. Tap a selected option to clear it.':
+            const guidance=proposedAnswer(d)?'Track the follow-up in Answered.':multi?'Choose an option or type an answer for each question. Tap a selected option to clear it.':
                 'Your answer goes to '+d.agentName+'. You can track the follow-up in Answered.';
             pane.innerHTML=heading+`<form>${form}
                 ${multi?'<button class="btn primary" type="submit">Send answers</button>':''}
@@ -406,7 +421,7 @@ export function mountDecisionInbox(root:HTMLElement,ctx:UIContext,initial:Guild,
         const btn=(e.target as Element).closest('button');
         if(!btn||sending)return;
         const data=btn.dataset;
-        const instant=data.choice!==undefined||data.hire!==undefined;
+        const instant=data.choice!==undefined||data.hire!==undefined||!!btn.closest('.dg-recommendation');
         if(active&&e.detail>0&&(instant||btn.type==='submit')){
             // Touch browsers can restart the click count when a card is replaced.
             const repeat=lastTap&&lastTap.key!==selection&&e.timeStamp-lastTap.time<300&&

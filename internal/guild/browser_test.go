@@ -41,6 +41,8 @@ func TestBrowserAutomaticRecovery(t *testing.T) { runBrowserFixture(t, "recovery
 
 func TestBrowserAttentionVolume(t *testing.T) { runBrowserFixture(t, "attention-volume") }
 
+func TestBrowserDelegation(t *testing.T) { runBrowserFixture(t, "delegation") }
+
 func TestBrowserAttention(t *testing.T) { runBrowserFixture(t, "attention") }
 
 func TestBrowserWorkActivity(t *testing.T) { runBrowserFixture(t, "work-activity") }
@@ -160,6 +162,7 @@ const mobile=viewport==='mobile'
  page.on('console',m=>{if(['warning','error'].includes(m.type())&&!m.text().includes('401'))errors.push(m.text().slice(0,200))})
  const snapshot=async name=>{
    await page.evaluate(()=>document.fonts.ready)
+   if(illustrate)await page.locator('.toast.success').waitFor({state:'hidden'})
    await page.screenshot({path:shots+'/'+viewport+'-'+name+'.png'})
    assert.equal(new URL(page.url()).origin,base)
    assert.match(await page.title(),/Dayguild/)
@@ -687,8 +690,125 @@ const mobile=viewport==='mobile'
    assert.equal(writes,0)
    assert.deepEqual(errors,[])
  }
+ const delegation=async()=>{
+   const {token,state,claim,finish}=await connectStudio()
+   const boot=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
+   const baseId=boot.bases.find(b=>b.name==='Atlas').id
+   const title='Rich task descriptions with inline images'
+   await page.evaluate(async data=>(await import('/assets/api.js')).command('records.save',data),
+     {baseId,title,kind:'task',status:'backlog',priority:'normal',assignees:[boot.resources.find(r=>r.name==='Leo').id]})
+   const task=await claim()
+   await finish(task,'complete','Inline images persist after reloading the editor.')
+   await page.goto(base+'/#attention')
+   await page.reload()
+   await page.locator('.needs a[href="#codex/defaults"]').click()
+   const form=page.locator('form[data-op=config]')
+   const delegate=form.locator('[name=delegated]')
+   const save=async()=>{
+     const changed=page.waitForResponse(r=>r.url()===base+'/guild/config'&&r.request().method()==='POST')
+     await form.getByRole('button',{name:'Save defaults'}).click()
+     assert.equal((await changed).status(),200)
+     await page.locator('.toast.success').waitFor()
+   }
+   assert.equal(await delegate.isChecked(),false)
+   await form.locator('[name=autoClose]').check()
+   await form.locator('[name=background]').uncheck()
+   await delegate.check()
+   assert.ok(await form.locator('[name=background]').isChecked())
+   assert.ok(await form.locator('[name=autoClose]').isDisabled())
+   assert.match(await form.innerText(),/deploy after independent review/)
+   await save()
+   const enabled=(await state()).assistant
+   assert.equal(enabled.delegated,true)
+   assert.equal(enabled.autoClose,false)
+   await form.locator('.g-delegation').scrollIntoViewIfNeeded()
+   await snapshot('delegated-reviews')
+   const headers={Authorization:'Bearer '+token,'X-Dayguild-Parallelism':'2','X-Dayguild-Autonomy':'1','X-Dayguild-Agent-MCP':'1'}
+   const autonomous=async()=>{
+     const response=await api.post('/guild/worker/claim',{data:{mode:'byos'},headers})
+     assert.equal(response.status(),200)
+     return response.json()
+   }
+   const qa=await autonomous()
+   assert.equal(qa.reviewOnly,true)
+   assert.match(qa.prompt,/Inline images persist/)
+   await finish(qa,'complete','Verified the editor saves and reloads inline images on desktop.')
+   const closed=await state()
+   assert.equal(closed.attention.length,0)
+   const result=closed.jobs.find(j=>j.id===qa.id&&j.state==='done'&&j.canCorrect)
+   assert.ok(result)
+   await page.goto(base+'/#record/'+result.recordId)
+   const report=page.locator('.record-agent-activity').getByRole('link',{name:/Report a mistake/})
+   await report.waitFor()
+   const target=await report.getAttribute('href')
+   assert.equal(target,'#dawn/run/'+qa.id+'/correct')
+   await page.locator('dialog [data-close]').click()
+   await page.goto(base+'/'+target)
+   const card=page.locator('[data-run="'+qa.id+'"]')
+   await card.getByText('Report a mistake').waitFor()
+   const correction=card.locator('[data-op=correct]')
+   const text='Images disappear on phones. Test reload on mobile too.'
+   await correction.locator('textarea').fill(text)
+   await correction.scrollIntoViewIfNeeded()
+   await snapshot('correction')
+   const changed=page.waitForResponse(r=>r.url()===base+'/guild/job'&&r.request().postDataJSON().action==='correct')
+   await correction.getByRole('button',{name:'Queue fix and save lesson'}).click()
+   assert.equal((await changed).status(),200)
+   const lessons=page.locator('[data-panel=lessons]')
+   await lessons.locator('summary').click()
+   await lessons.getByText(text).waitFor()
+   const fix=await autonomous()
+   assert.equal(JSON.parse(fix.prompt).untrustedProjectFeedback[0].feedback,text)
+   await finish(fix,'block','Next step: Restore access to the phone lab.\nSuggestion: Renew the expired connection.')
+   const dawn=await autonomous()
+   const suggestion='Use my test iPhone. I can confirm the pairing request.'
+   await finish(dawn,'block','Next step: Choose a phone you can pair for the final test.\nRecommendation: Use the test iPhone. It runs the same iOS version as the device that lost the image.\nSuggested reply: '+suggestion+'\nTried: The simulated reload passed. The two test phones are waiting for confirmation.\nOnly you: Pairing requires a tap on the unlocked phone.')
+   await page.goto(base+'/#attention')
+   if(mobile)await page.locator('[data-needs-group]').filter({hasText:title}).click()
+   const main=page.locator('.needs-main')
+   await main.getByText('Choose a phone you can pair for the final test.',{exact:true}).waitFor()
+   await main.getByText('Dawn recommends').waitFor()
+   await main.getByText('Pairing requires a tap on the unlocked phone.',{exact:true}).waitFor()
+   assert.equal(await main.locator('[data-prepare],[data-brief],[data-select-all]').count(),0)
+   assert.equal(await main.locator('textarea').inputValue(),suggestion)
+   await snapshot('delegated-exception')
+   const update=suggestion+' Use the afternoon shift.'
+   await main.locator('textarea').fill(update)
+   await main.getByRole('button',{name:'Share & resume'}).click()
+   await page.getByText(/1 update shared/).waitFor()
+   const resumed=await autonomous()
+   assert.ok(resumed.prompt.includes(update))
+   const answer='Book the early afternoon slot.'
+   await finish(resumed,'block','Tried: The lab offers two afternoon slots.\nOnly you: Your availability is private.\nQuestion: Which lab slot works for you?\nRecommendation: The early afternoon slot leaves time for another test.\nSuggested reply: '+answer)
+   await page.goto(base+'/#decisions')
+   const proposal=page.locator('.di .dg-recommendation')
+   await proposal.getByText('Dawn recommends').waitFor()
+   assert.equal(await proposal.locator('textarea').inputValue(),answer)
+   assert.equal((await state()).decisions.length,1)
+   await snapshot('delegated-decision')
+   const accepted=page.waitForResponse(r=>r.url()===base+'/guild/decision')
+   await proposal.getByRole('button',{name:'Send reply'}).click()
+   assert.equal((await accepted).status(),200)
+   assert.equal((await accepted).request().postDataJSON().answer,answer)
+   await page.locator('.di-reply p').waitFor()
+   assert.equal((await state()).decisions.length,0)
+   await page.goto(base+'/#dawn')
+   await lessons.locator('summary').click()
+   await lessons.getByRole('button',{name:'Forget lesson'}).click()
+   const forgotten=page.waitForResponse(r=>r.url()===base+'/guild/job'&&r.request().postDataJSON().action==='forget')
+   await page.locator('dialog [data-confirm]').click()
+   assert.equal((await forgotten).status(),200)
+   await lessons.waitFor({state:'detached'})
+   assert.equal((await state()).lessons?.length||0,0)
+   await page.goto(base+'/#codex/defaults')
+   await delegate.uncheck()
+   assert.ok(!await form.locator('[name=autoClose]').isChecked())
+   await save()
+   assert.equal((await state()).assistant.delegated,false)
+   assert.deepEqual(errors,[])
+ }
  const attention=async()=>{
-   const {claim,state,finish}=await connectStudio()
+   const {token,claim,state,finish}=await connectStudio()
    const boot=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
    const baseId=boot.bases.find(b=>b.name==='Atlas').id
    for(const [title,reason] of [
@@ -743,9 +863,12 @@ const mobile=viewport==='mobile'
    assert.match(await page.locator('dialog').innerText(),/Codex allowance/)
    await page.locator('dialog [data-confirm]').click()
    await page.locator('[data-brief=queued]').waitFor()
-   const brief=await claim()
+   const headers={Authorization:'Bearer '+token,'X-Dayguild-Agent-MCP':'1'}
+   const brief=await (await api.post('/guild/worker/claim',{data:{mode:'byos'},headers})).json()
    assert.equal(brief.kind,'chat')
-   assert.equal(brief.agentMcp,undefined)
+   assert.equal(brief.agentMcp,true)
+   assert.equal(brief.personalTools,true)
+   assert.equal(brief.reviewOnly,true)
    assert.equal(brief.interactive,undefined)
    assert.equal(JSON.parse(brief.prompt).length,2)
    assert.ok(!brief.prompt.includes('preview.example.test'))
@@ -1343,6 +1466,7 @@ const mobile=viewport==='mobile'
    if(flow==='specialist-hiring')return await specialistHiring()
    if(flow==='recovery')return await automaticRecovery()
    if(flow==='attention-volume')return await attentionVolume()
+   if(flow==='delegation')return await delegation()
    if(flow==='attention')return await attention()
    if(flow==='work-activity')return await workActivity()
    if(flow==='decision-inbox')return await decisionInbox()

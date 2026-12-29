@@ -49,7 +49,7 @@ func showTools(ctx context.Context, w codex.Worker) error {
 		return err
 	}
 	fmt.Println(f.Version)
-	fmt.Printf("Reported by Codex · %d MCP servers · %d callable apps · %d enabled plugins · %d enabled skills\n", len(f.MCP), f.CallableApps, f.EnabledPlugins, f.EnabledSkills)
+	fmt.Println(toolSummary(f))
 	if w.UseCodexProfile {
 		fmt.Println("Use the local Codex profile when the signed-in user and workspace match.")
 	} else {
@@ -59,4 +59,9 @@ func showTools(ctx context.Context, w codex.Worker) error {
 		fmt.Println(msg)
 	}
 	return nil
+}
+
+func toolSummary(f *codex.Features) string {
+	return fmt.Sprintf("Reported by Codex · MCP servers %d · callable apps %d · enabled plugins %d · enabled skills %d · enabled trusted or managed hooks %d",
+		len(f.MCP), f.CallableApps, f.EnabledPlugins, f.EnabledSkills, f.EnabledHooks)
 }

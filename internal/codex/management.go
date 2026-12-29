@@ -16,7 +16,9 @@ type Features struct {
 	CallableApps   int      `json:"-"`
 	EnabledPlugins int      `json:"-"`
 	EnabledSkills  int      `json:"-"`
+	EnabledHooks   int      `json:"-"`
 	Version        string   `json:"version"`
+	Hooks          []string `json:"hooks"`
 	Skills         []string `json:"skills"`
 	Plugins        []string `json:"plugins"`
 	Apps           []string `json:"apps"`
@@ -34,10 +36,42 @@ type entry struct {
 	Name, ID, RuntimeName                 string
 	Enabled, Callable, Installed, Allowed bool
 	Skills, Plugins                       []entry
+	Hooks                                 []hookEntry
+}
+
+// Skip all commands, hook input, source paths, project matchers and warnings.
+// The app-server reports enabled=true even for hooks awaiting local trust.
+type hookEntry struct {
+	EventName, TrustStatus string
+	Enabled                bool
+}
+
+func (f *Features) addHook(h hookEntry) {
+	switch h.EventName {
+	case "preModelRequest", "postModelRequest", "preToolUse", "permissionRequest", "postToolUse",
+		"preCompact", "postCompact", "sessionStart", "sessionEnd", "userPromptSubmit",
+		"subagentStart", "subagentStop", "stop", "interrupt":
+	default:
+		return
+	}
+	name := h.EventName
+	switch {
+	case !h.Enabled:
+		name += " (off)"
+	case h.TrustStatus == "trusted" || h.TrustStatus == "managed":
+		f.EnabledHooks++
+	case h.TrustStatus == "modified":
+		name += " (modified)"
+	default:
+		name += " (untrusted)"
+	}
+	if len(f.Hooks) < 256 {
+		f.Hooks = append(f.Hooks, name)
+	}
 }
 
 func (s *server) discover(ctx context.Context) (*Features, error) {
-	f := &Features{Version: "Connect " + ConnectVersion(), Skills: []string{}, Plugins: []string{}, Apps: []string{}, MCP: []string{}, Profiles: []string{}, Providers: []string{}, Features: []string{}, Warnings: []string{}}
+	f := &Features{Version: "Connect " + ConnectVersion(), Hooks: []string{}, Skills: []string{}, Plugins: []string{}, Apps: []string{}, MCP: []string{}, Profiles: []string{}, Providers: []string{}, Features: []string{}, Warnings: []string{}}
 	if s.version != "" {
 		f.Version += " · Codex " + s.version
 	}
@@ -45,7 +79,7 @@ func (s *server) discover(ctx context.Context) (*Features, error) {
 		method string
 		dest   *[]string
 	}{
-		{"skills/list", &f.Skills}, {"plugin/installed", &f.Plugins}, {"app/installed", &f.Apps}, {"mcpServerStatus/list", &f.MCP}, {"permissionProfile/list", &f.Profiles}, {"modelProvider/list", &f.Providers}, {"experimentalFeature/list", &f.Features},
+		{"hooks/list", &f.Hooks}, {"skills/list", &f.Skills}, {"plugin/installed", &f.Plugins}, {"app/installed", &f.Apps}, {"mcpServerStatus/list", &f.MCP}, {"permissionProfile/list", &f.Profiles}, {"modelProvider/list", &f.Providers}, {"experimentalFeature/list", &f.Features},
 	} {
 		var r struct {
 			Data, Marketplaces, Apps []entry
@@ -86,6 +120,18 @@ func (s *server) discover(ctx context.Context) (*Features, error) {
 		}
 		list := r.Data
 		switch q.method {
+		case "hooks/list":
+			total := 0
+			for _, dir := range r.Data {
+				total += len(dir.Hooks)
+				for _, hook := range dir.Hooks {
+					f.addHook(hook)
+				}
+			}
+			if total > len(f.Hooks) {
+				f.Warnings = append(f.Warnings, q.method+" shows a limited selection")
+			}
+			continue
 		case "app/installed":
 			list = r.Apps
 		case "plugin/installed":

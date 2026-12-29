@@ -11,6 +11,12 @@ import (
 )
 
 type GuildJob struct {
+	CorrectionFrom                       string             `json:",omitempty"`
+	DelegationVersion                    int64              `json:",omitempty"`
+	LessonDigest                         string             `json:",omitempty"`
+	Deployment                           *deploymentPlan    `json:",omitempty"`
+	CheckAfter                           int64              `json:",omitempty"`
+	CheckCount                           int                `json:",omitempty"`
 	BriefTargets                         []attentionComment `json:"briefTargets,omitempty"`
 	Workspace                            *workspaceAffinity `json:",omitempty"`
 	WorkspaceChanged                     bool               `json:",omitempty"`
@@ -72,6 +78,8 @@ type GuildJob struct {
 	Turns                                                       int
 }
 type GuildAction struct {
+	Delegated                                                               *bool
+	DelegationVersion                                                       int64
 	Targets                                                                 []attentionComment
 	Version, RecordVersion                                                  int64
 	AddRunner                                                               bool
@@ -156,6 +164,11 @@ func (j *GuildJob) activelyWorking(now int64) bool {
 }
 
 func (j *GuildJob) finish(t *Tx, state, msg string) error {
+	// Losing an executing release lease cannot prove that the external
+	// effect stopped. Never let a cancellation become retryable evidence.
+	if j.AutonomyRole == "release" && j.State == "running" && (state == "blocked" || state == "failed" || state == "cancelled") {
+		state = "uncertain"
+	}
 	j.clearLive()
 	j.State = state
 	j.HandoffTargets = nil
@@ -225,6 +238,9 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 	var returned string
 	e := s.Store.Write(p, func(t *Tx) error {
 		a := t.personal(p.ID)
+		if operation == "job" && (b.Action == "correct" || b.Action == "forget") {
+			return t.correctWork(p, a, b)
+		}
 		if operation == "job" && b.Action == "prepare" {
 			var err error
 			returned, err = t.queueBrief(p, a, b.Targets)
@@ -257,11 +273,35 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				return t.put(guildPrivate, a)
 			}
 		}
+		// An opt-in may atomically assign pending hires. Validate the
+		// shared changes before staging private expired-lease receipts.
+		if operation == "config" {
+			if b.Background && !a.Config.Connected {
+				return Bad("Connect Codex first.")
+			}
+			a.Config.Model = b.Model
+			a.Config.Effort = b.Effort
+			if _, _, _, e := a.resolve("", b.Model, b.Effort); e != nil {
+				return e
+			}
+			a.BackgroundPreference = &b.Background
+			a.Config.Background = b.Background
+			if err := t.saveDelegation(p, a, b); err != nil {
+				return err
+			}
+			a.Config.AutoClose = b.AutoClose && !a.Config.Delegated
+		}
 		now := time.Now().Unix()
 		live := 0
 		statusPending, threadPending := false, false
 		for _, j := range all[GuildJob](t, guildRun) {
 			if j.Owner != p.ID || !j.live() || j.State == "review" {
+				continue
+			}
+			if operation == "config" && j.releaseStage() && !j.currentGrant(a) {
+				if e := j.finish(t, "blocked", delegationEnded); e != nil {
+					return e
+				}
 				continue
 			}
 			if j.State == "running" && j.Until <= now {
@@ -311,7 +351,11 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				previous := a.Config.Background
 				a.BackgroundPreference = &previous
 			}
-			a.Config = GuildConfig{Models: []GuildModel{}}
+			generation := a.Config.DelegationVersion
+			if a.Config.Delegated {
+				generation++
+			}
+			a.Config = GuildConfig{Models: []GuildModel{}, DelegationVersion: generation}
 			a.WorkerHash = ""
 			a.Runners = nil
 			a.Hosts = nil
@@ -354,6 +398,7 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				}
 				if b.Action == "disconnect" {
 					a.Config.Connected = false
+					a.revokeDelegation()
 					a.Workspaces = nil
 					a.Config.LiveSupported = false
 					a.Config.Features = nil
@@ -392,17 +437,6 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				return Bad("Unknown worker action.")
 			}
 		case "config":
-			if b.Background && !a.Config.Connected {
-				return Bad("Connect Codex first.")
-			}
-			a.Config.Model = b.Model
-			a.Config.Effort = b.Effort
-			if _, _, _, e := a.resolve("", b.Model, b.Effort); e != nil {
-				return e
-			}
-			a.BackgroundPreference = &b.Background
-			a.Config.Background = b.Background
-			a.Config.AutoClose = b.AutoClose
 			if !b.Background {
 				for _, j := range all[GuildJob](t, guildRun) {
 					if j.Owner == p.ID && j.Kind == "task" && j.live() && j.State != "review" {
@@ -512,6 +546,8 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				j.Recovery, j.RecoveryFrom, j.RecoveryPair = "", "", ""
 				j.RecoveryCount, j.RecoveryChecks, j.RecoverAt = 0, 0, 0
 				j.NoReplay, j.StartPending = false, false
+				j.DelegationVersion, j.Deployment, j.CheckAfter, j.CheckCount = 0, nil, 0, 0
+				j.CorrectionFrom = ""
 				j.Activity = nil
 				j.State = "queued"
 				j.WaitingForBackground = false
@@ -715,7 +751,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 					return e
 				}
 			}
-			if j.State == "queued" && a.acceptsJob(j) && (j.AutonomyRole == "" || options.Autonomy) && !j.paused(t) &&
+			if j.State == "queued" && j.CheckAfter <= now && a.acceptsJob(j) && (j.AutonomyRole == "" || options.Autonomy) && !j.paused(t) &&
 				(j.RecoveryFrom == "" || options.Recovery == "ready") {
 				if _, ok, pending := a.workspaceRoute(t, j, options, now); ok {
 					queue = append(queue, j)
@@ -799,6 +835,12 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			switch {
 			case e != nil:
 				block = "Assignment, permissions or task version changed. Review before retrying."
+			case j.CorrectionFrom != "" && !t.correctionAvailable(p, a, j):
+				block = "Correction withdrawn or changed. Check the original result before starting new work."
+			case j.releaseStage() && !j.currentGrant(a):
+				block = delegationEnded
+			case j.Kind == "task" && j.PriorTurns+j.Turns >= 8:
+				block = "Turn limit reached. Inspect the work before continuing."
 			case j.Kind == "task" && (!a.Config.Background || !a.Config.Connected) || j.workerKind() == "chat" && !a.Config.Connected:
 				block = "An authorized connection is required."
 				if j.Kind == "task" && j.Turns == 0 {
@@ -828,8 +870,21 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				continue
 			}
 			prompt, instructions, projectID := j.Input, "", ""
+			// Bind capabilities once for every inference turn, including
+			// one-shot chat projections. Prompt type never removes tools.
+			if j.workerKind() == "task" || j.workerKind() == "chat" {
+				j.AgentMCP = options.AgentMCP
+				j.ChatMCP = !j.AgentMCP && options.ChatMCP && j.workerKind() == "chat" && j.AgentID == "dawn" && j.TokenID == "" && j.TokenScope == ""
+			}
 			if j.Kind == "brief" {
 				instructions = briefInstructions
+				projectID = j.ProjectID
+				j.MemoryGeneration = a.MemoryGeneration
+				if j.AgentMCP {
+					instructions += "\n" + j.agentInstructions(p)
+				} else if j.ChatMCP {
+					instructions += "\n" + chatLookupInstructions
+				}
 				prompt = t.currentBrief(p, j, decisionCandidates(jobs))
 				if prompt == "" {
 					if err := j.finish(t, "cancelled", "Assignments changed."); err != nil {
@@ -858,10 +913,15 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 					}
 					continue
 				}
-				dawnChat := j.Kind == "chat" && j.AgentID == "dawn"
-				j.AgentMCP = options.AgentMCP && (dawnChat || j.Kind == "task")
-				j.ChatMCP = !j.AgentMCP && options.ChatMCP && dawnChat && j.TokenID == "" && j.TokenScope == ""
+				if j.Kind == "task" {
+					j.AutonomyEnabled = options.Autonomy && j.TokenID == "" && j.TokenScope == ""
+					j.Runner = a.runner
+					j.bindDelegation(t, a)
+				}
 				prompt, instructions, projectID = t.guildPrompt(p, a, j, jobs)
+				if j.delegated(a) {
+					instructions += j.delegationPrompt()
+				}
 				if extra != "" {
 					instructions += "\n" + extra
 				}
@@ -871,7 +931,6 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			}
 			j.State = "running"
 			if j.Kind == "task" {
-				j.AutonomyEnabled = options.Autonomy && j.TokenID == "" && j.TokenScope == ""
 				j.RequireReason = true
 				j.LastWorkedAt = Now()
 			}
@@ -902,7 +961,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			if j.ChatMCP || j.AgentMCP {
 				reply["chatMcpToken"] = j.newChatMCPToken(s.TenantID)
 			}
-			if j.AutonomyRole == "qa" {
+			if j.readOnlyReview() || j.Kind == "brief" {
 				reply["reviewOnly"] = true
 			}
 			// A positive grant is required at both ends. A legacy gateway,
@@ -910,12 +969,12 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			j.CanApprove = false
 			if j.Kind == "task" && mode == "byos" && options.Parallelism > 0 && j.TokenID == "" && j.TokenScope == "" {
 				reply["executionAllowed"] = true
-				if options.Recovery == "ready" && j.Turns == 1 {
+				if options.Recovery == "ready" && j.Turns == 1 && j.AutonomyRole != "release" {
 					j.StartPending = true
 					j.RecoveryPair = a.recoveryPair()
 					reply["recoveryEnabled"] = true
 				}
-				if j.AutonomyRole != "qa" {
+				if !j.readOnlyReview() {
 					j.CanApprove = true
 					reply["humanApproval"] = true
 					if p.IsAdmin() && workspace != nil && t.resultStore(projectID).Endpoint != "" {
@@ -1085,6 +1144,7 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 			a.Config.RateLimits = mustJSON(v.RateLimits)
 			if !a.Config.Connected {
 				a.Config.Features = nil
+				a.revokeDelegation()
 				a.resetConversations()
 				a.Config.Background = false
 			}
@@ -1147,10 +1207,17 @@ func (j *GuildJob) apply(t *Tx, p Principal, outcome, handoff, msg string, appro
 	}
 	switch outcome {
 	case "block":
+		// A terminal reply would need a new turn. Keep the report and a
+		// working retry action visible instead of accepting an unusable reply.
+		if j.delegatedLimit() {
+			j.AwaitEvidence = false
+			return j.finish(t, "blocked", "Next step: The team used all eight turns on this task.\nSuggestion: Use Retry run to give the team a fresh attempt after resolving the remaining obstacle.\n\n"+msg)
+		}
 		if proposal, ok := specialistProposal(msg); ok {
 			return j.proposeSpecialist(t, p, proposal)
 		}
-		if j.RequireReason && taskDecision(msg, r.Key) == nil && asksForDecision(msg) {
+		_, questionText := recommendation(msg)
+		if j.RequireReason && taskDecision(msg, r.Key) == nil && asksForDecision(questionText) {
 			// A duplicate of a confirmed answer does not justify another turn.
 			if !t.alreadyAnswered(j, parseDecisionPrompt(msg, r.Title, r.Key)) {
 				return j.reconsider(t, msg)
@@ -1159,6 +1226,9 @@ func (j *GuildJob) apply(t *Tx, p Principal, outcome, handoff, msg string, appro
 		// Infrastructure failures, uncertain stops and user questions never
 		// qualify for an automatic evidence follow-up.
 		j.AwaitEvidence = j.RequireReason && taskDecision(msg, r.Key) == nil
+		if j.AwaitEvidence && j.DelegationVersion > 0 {
+			j.InternalRequest = ""
+		}
 		return j.finish(t, "blocked", msg)
 	case "continue":
 		// Do not pay for another turn that just repeats the same checkpoint.
@@ -1193,6 +1263,15 @@ func (j *GuildJob) apply(t *Tx, p Principal, outcome, handoff, msg string, appro
 				return j.finish(t, "blocked", "The proposed recipient was not offered. "+msg)
 			}
 			handoff = target
+		}
+		if j.DelegationVersion > 0 && j.PriorTurns+j.Turns >= 8 {
+			return j.finish(t, "blocked", "Turn limit reached. "+msg)
+		}
+		if handoff == "dawn" && j.delegated(t.personal(j.Owner)) {
+			if t.canCoordinate(p) && j.workerRole() != "dawn" {
+				return j.askDawn(t, r, msg)
+			}
+			return j.finish(t, "blocked", "Dawn cannot coordinate this assignment. "+msg)
 		}
 		a, e := get[Resource](t, "resource", handoff)
 		if e != nil || a.Archived || a.Kind != "agent" || hasString(j.Trail, handoff) || len(j.Trail) >= 6 || hasString(r.Assignees, handoff) || !t.canEntity(p, "resource", mustJSON(a), false) {

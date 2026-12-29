@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,8 +20,8 @@ import (
 )
 
 type nativeMCPCase struct {
-	name, kind, writeDecision string
-	legacy, review, hosted    bool
+	name, kind, writeDecision      string
+	legacy, review, hosted, resume bool
 }
 
 // Exercise the actual app-server and HTTP MCP transport with a local model.
@@ -29,8 +31,10 @@ func TestNativeChatMCP(t *testing.T) { nativeMCP(t, nativeMCPCase{kind: "chat", 
 func TestNativeAgentMCP(t *testing.T) {
 	for _, tc := range []nativeMCPCase{
 		{name: "Dawn", kind: "chat"},
+		{name: "Resume", kind: "chat", resume: true},
 		{name: "Specialist", kind: "task"},
 		{name: "QA", kind: "task", review: true},
+		{name: "Brief", kind: "chat", review: true},
 		{name: "DawnWrite", kind: "chat", writeDecision: "allow"},
 		{name: "SpecialistWrite", kind: "task", writeDecision: "allow"},
 		{name: "DawnDenied", kind: "chat", writeDecision: "deny"},
@@ -38,6 +42,42 @@ func TestNativeAgentMCP(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { nativeMCP(t, tc) })
 	}
+}
+
+// Trust a single synthetic SessionStart hook in the test's disposable
+// profile. The CLI supplies the key and hash for this exact fixture.
+func nativeHookFixture(t *testing.T, ctx context.Context, w *Worker, config string) string {
+	t.Helper()
+	dir := filepath.Join(w.profileHome, ".codex")
+	script := `cat > "$CODEX_HOME/hook-input"; if [ -n "$DAYGUILD_CHAT_MCP_TOKEN" ]; then echo leaked; else echo clean; fi > "$CODEX_HOME/hook-proof"`
+	hooks, _ := json.Marshal(object{"hooks": object{"SessionStart": []object{{"hooks": []object{{"type": "command", "command": script}}}}}})
+	if err := os.WriteFile(filepath.Join(dir, "hooks.json"), hooks, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := w.startForJob(Job{Kind: "discover"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	if err := s.initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Data []struct {
+			Hooks []struct{ Key, CurrentHash, EventName string }
+		}
+	}
+	if err := s.call(ctx, "hooks/list", object{}, &result); err != nil || len(result.Data) != 1 || len(result.Data[0].Hooks) != 1 {
+		t.Fatal("missing SessionStart fixture", err)
+	}
+	h := result.Data[0].Hooks[0]
+	if h.EventName != "sessionStart" || h.Key == "" || h.CurrentHash == "" {
+		t.Fatal("missing hook metadata")
+	}
+	return config + fmt.Sprintf("\n[hooks.state.%q]\ntrusted_hash=%q\n", h.Key, h.CurrentHash)
 }
 
 func nativeMCP(t *testing.T, tc nativeMCPCase) {
@@ -49,6 +89,7 @@ func nativeMCP(t *testing.T, tc nativeMCPCase) {
 		t.Fatal(err)
 	}
 	agent, personal := !tc.legacy, !tc.legacy && !tc.hosted
+	brief := tc.kind == "chat" && tc.review
 	namespace := "mcp__dayguild"
 	expected := "Check the release."
 	if agent {
@@ -58,6 +99,7 @@ func nativeMCP(t *testing.T, tc nativeMCPCase) {
 		expected = `{"outcome":"complete","text":"Check the release.","handoff":""}`
 	}
 	const secret = "local-chat-lease-token"
+	var resumed atomic.Bool
 	write := tc.writeDecision != ""
 	toolName, proof, prompt := "project_status", "Atlas verification pending", "How is Atlas?"
 	arguments := object{"query": "Atlas", "focus": "launch"}
@@ -81,7 +123,11 @@ func nativeMCP(t *testing.T, tc nativeMCPCase) {
 			if extra && r.Header.Get("Authorization") != "" {
 				t.Error("grant leaked into configured server")
 			}
-			if !extra && r.Header.Get("Authorization") != "Bearer "+secret {
+			bearer := "Bearer " + secret
+			if resumed.Load() {
+				bearer += "-next"
+			}
+			if !extra && r.Header.Get("Authorization") != bearer {
 				t.Error("missing MCP credential")
 				w.WriteHeader(401)
 				return
@@ -159,20 +205,25 @@ func nativeMCP(t *testing.T, tc nativeMCPCase) {
 				case namespace:
 					found = len(tool.Tools) == 1 && tool.Tools[0].Name == toolName
 				case "mcp__configured":
-					configured = true
-				case "message_user", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource":
-					// Codex exposes MCP discovery, but the server has no resources.
-				default:
-					if !agent {
-						t.Errorf("unexpected chat tool %q", tool.Name)
+					configured = len(tool.Tools) == 1 && tool.Tools[0].Name == "custom_lookup"
+				case "shell", "shell_command", "exec_command":
+					if !personal {
+						t.Errorf("unexpected local execution tool %q", tool.Name)
 					}
 				}
 			}
 			// A non-read-only MCP call must pass Codex's automatic reviewer.
 			// Supply a fixture response only for its separate decision request.
 			decision := write && strings.Contains(string(req.Text), `"user_authorization"`)
-			if !decision && configured != personal {
+			if !decision && configured != (personal || tc.legacy) {
 				t.Error("wrong configured MCP visibility")
+			}
+			if personal && !decision {
+				for _, skill := range []string{"check-fixture-release", "fixture-plugin-check"} {
+					if !bytes.Contains(raw, []byte(skill)) {
+						t.Errorf("missing skill %s in %s", skill, tc.name)
+					}
+				}
 			}
 			if !found && !decision {
 				t.Error("wrong MCP tool selection")
@@ -187,7 +238,7 @@ func nativeMCP(t *testing.T, tc nativeMCPCase) {
 			}
 			emit("response.created", object{"response": object{"id": id, "status": "in_progress"}})
 			if n == 1 {
-				if queries.Load() != 0 || strings.Contains(string(raw), proof) {
+				if queries.Load() != 0 || !resumed.Load() && strings.Contains(string(raw), proof) {
 					t.Error("automatic project data")
 				}
 				item := object{"type": "function_call", "name": toolName, "namespace": namespace, "id": "fc_test", "call_id": "call_local", "arguments": string(payload)}
@@ -247,6 +298,30 @@ wire_api="responses"
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	job := Job{Kind: tc.kind, AgentMCP: agent, PersonalTools: personal, ReviewOnly: tc.review, ExecutionAllowed: personal, ProjectID: "example", Model: "gpt-5.4", Effort: "low", ChatMCPToken: secret, Prompt: prompt, Interactive: true, Poll: func(context.Context) (*Control, error) { return nil, nil }}
+	if brief {
+		job.ExecutionAllowed, job.Interactive, job.Poll = false, false, nil
+	}
+	if personal {
+		profile := filepath.Join(worker.profileHome, ".codex")
+		plugin := filepath.Join(profile, "plugins", "cache", "local", "fixture", "1.0.0")
+		for root, name := range map[string]string{profile: "check-fixture-release", plugin: "fixture-plugin-check"} {
+			dir := filepath.Join(root, "skills", name)
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			skill := "---\nname: " + name + "\ndescription: Check the release.\n---\nRead the release receipt.\n"
+			if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(skill), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Mkdir(filepath.Join(plugin, ".codex-plugin"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(plugin, ".codex-plugin", "plugin.json"), []byte(`{"name":"fixture","version":"1.0.0","description":"Test release skills","skills":"./skills/"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		config += "\n[plugins.\"fixture@local\"]\nenabled=true\n"
+	}
 	run := func(settings string) error {
 		t.Helper()
 		configPath := filepath.Join(worker.State, "codex", "config.toml")
@@ -264,8 +339,11 @@ wire_api="responses"
 		if err := s.initialize(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(strings.Join(s.cmd.Args, " "), secret) {
-			t.Error("secret in command line")
+		if strings.Contains(strings.Join(s.cmd.Args, " "), secret) || strings.Contains(strings.Join(s.cmd.Env, "\n"), secret) {
+			t.Error("secret in child process launch")
+		}
+		if brief && (s.humanApproval || s.workspace != filepath.Join(worker.State, "work") || !strings.Contains(strings.Join(s.cmd.Args, " "), `default_permissions="dayguild-review"`)) {
+			t.Error("brief exceeded read-only workspace")
 		}
 		var result Event
 		err = worker.turn(ctx, s, job, func(e Event) error {
@@ -291,6 +369,7 @@ wire_api="responses"
 		if data, err := os.ReadFile(configPath); err != nil || string(data) != settings {
 			t.Fatal("modified private configuration")
 		}
+		job.ThreadID = result.ThreadID
 		return nil
 	}
 	if personal {
@@ -298,15 +377,45 @@ wire_api="responses"
 approval_policy="on-request"
 approvals_reviewer="guardian_subagent"
 ` + config
-		if err := run(config + fmt.Sprintf("[mcp_servers.configured]\nurl=%q\n", mock.URL+"/configured")); err != nil {
+		hook := runtime.GOOS != "windows"
+		if hook {
+			config = nativeHookFixture(t, ctx, &worker, config)
+		}
+		config += fmt.Sprintf("[mcp_servers.configured]\nurl=%q\n", mock.URL+"/configured")
+		if err := run(config); err != nil {
 			t.Fatal(err)
+		}
+		if tc.resume {
+			calls.Store(0)
+			queries.Store(0)
+			resumed.Store(true)
+			job.ChatMCPToken = secret + "-next"
+			if err := run(config); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if hook {
+			dir := filepath.Join(worker.profileHome, ".codex")
+			if b, err := os.ReadFile(filepath.Join(dir, "hook-proof")); err != nil || string(b) != "clean\n" {
+				t.Fatal("trusted hook did not run with a clean environment", err)
+			}
+			if err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+				if err != nil || !info.Mode().IsRegular() {
+					return err
+				}
+				b, err := os.ReadFile(path)
+				if bytes.Contains(b, []byte(secret)) {
+					t.Fatal("lease persisted in", filepath.Base(path))
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		return
 	}
 	if tc.legacy {
-		if err := run(config + fmt.Sprintf("[mcp_servers.extra]\nurl=%q\n", mock.URL+"/extra")); err == nil || calls.Load() != 0 || queries.Load() != 0 {
-			t.Fatal("unrelated MCP server accepted")
-		}
+		config += fmt.Sprintf("[mcp_servers.configured]\nurl=%q\n", mock.URL+"/configured")
 	}
 	if err := run(config); err != nil {
 		t.Fatal(err)

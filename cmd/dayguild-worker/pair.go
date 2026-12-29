@@ -126,7 +126,7 @@ func interactive(ctx context.Context, args []string) (codex.Worker, error) {
 			return empty, errors.New("Install the Codex CLI before pairing")
 		}
 		fmt.Printf("Pair a personal Codex worker with https://%s?\n", u.Host)
-		fmt.Println("Only continue for your own account on a machine you control. Dayguild can queue work using your ChatGPT allowance while this worker runs. Agents use your connected apps and matching Codex profile by default, including on background assignments. Use tools paired to limit them to the Connect profile. Task data and prompts go to OpenAI. Dayguild receives replies and temporary login codes. This machine retains the pairing secret, login and threads. Pairing starts a service that stays running after logout and reboot. Use autostart disable to stop it and revoke access in Dayguild.")
+		fmt.Println("Only continue for your own account on a machine you control. Dayguild can queue work using your ChatGPT allowance while this worker runs. Agents use the apps, MCP servers, plugins and skills in your matching Codex profile by default. Enabled hooks trusted by Codex can run automatically during background assignments. Use tools paired to limit agents to the Connect profile. Task data and prompts go to OpenAI. Dayguild receives replies and temporary login codes. This machine retains the pairing secret, login and threads. Pairing starts a service that stays running after logout and reboot. Use autostart disable to stop it and revoke access in Dayguild.")
 		fmt.Print("Type yes to consent: ")
 		answer, err := readLine(ctx, os.Stdin)
 		if err != nil || answer != "yes" {

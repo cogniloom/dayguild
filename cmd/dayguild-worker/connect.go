@@ -86,7 +86,7 @@ type linker struct {
 
 func newLinker(headless bool) linker {
 	return linker{client: &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, delay: 3 * time.Second, display: func(link, code string) {
-		notice := "Approval starts Dayguild Connect in the background, including after logout and reboot. Agents can use your connected tools and matching Codex profile by default. Stop the service with autostart disable."
+		notice := "Approval starts Dayguild Connect in the background, including after logout and reboot. Agents can use the apps, MCP servers, plugins and skills in your matching Codex profile. Enabled hooks trusted by Codex can run automatically. Stop the service with autostart disable."
 		if os.Getenv("DAYGUILD_CONTAINER") == "1" {
 			notice = "Approval allows Dayguild to run assignments with your Codex allowance while this container is running. Stop the container to pause the worker."
 		}

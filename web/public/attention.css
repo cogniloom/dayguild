@@ -41,6 +41,11 @@
 .needs-help {display:flex;align-items:flex-start;gap:14px;margin:12px 0 16px}
 .needs-help .dawn-portrait {flex:none;width:60px;border-radius:50%;background-color:var(--orange-soft)}
 .needs-help p {margin:0;max-width:62ch;font-size:15px;line-height:1.45}
+.needs-help p+p {margin-top:8px}
+.needs-help .needs-checked {font-size:14px;color:var(--muted)}
+.needs-main section[data-job] details {padding:16px 0}
+.needs-main section[data-job] summary {align-items:center;color:var(--muted)}
+.needs-main section[data-job] summary .icon {grid-row:1}
 .needs-help .needs-actions:not(:empty) {margin-top:10px}
 .needs-brief {padding:14px 18px;margin:12px 0;border-radius:10px;background:var(--subtle)}
 .needs-help .needs-brief {margin:0;padding:0;background:none}

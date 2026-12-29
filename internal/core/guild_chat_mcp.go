@@ -16,7 +16,7 @@ func (j *GuildJob) newChatMCPToken(tenant string) string {
 
 func (j *GuildJob) mcpEnabled() bool {
 	switch j.Kind {
-	case "chat":
+	case "chat", "brief":
 		return j.AgentID == "dawn" && (j.AgentMCP || j.ChatMCP && j.TokenID == "" && j.TokenScope == "")
 	case "task":
 		return j.AgentMCP
@@ -55,6 +55,12 @@ func (j *GuildJob) mcpPrincipal(t *Tx) (Principal, error) {
 		}
 	}
 	a := t.personal(p.ID)
+	if j.Kind == "brief" && t.currentBrief(p, j, decisionCandidates(all[GuildJob](t, guildRun))) == "" {
+		return Principal{}, Forbidden()
+	}
+	if j.releaseStage() && !j.delegated(a) {
+		return Principal{}, Forbidden()
+	}
 	if !a.Config.Paired || !a.Config.Connected || a.MemoryGeneration != j.MemoryGeneration ||
 		j.Kind == "chat" && a.activeConversationID() != j.ConversationID ||
 		j.Kind == "task" && (!a.Config.Background || j.AutonomyRole != "" && !a.runnerAutonomy(j.Runner)) {
@@ -124,7 +130,7 @@ type guildMCPLease struct {
 }
 
 func (j *GuildJob) mcpCanWrite(p Principal) bool {
-	return j.AgentMCP && p.CanWrite() && j.AutonomyRole != "qa" &&
+	return j.AgentMCP && (j.Kind == "chat" || j.Kind == "task") && p.CanWrite() && !j.readOnlyReview() &&
 		(j.TokenID == "" && j.TokenScope == "" || j.TokenID != "" && (j.TokenScope == "write" || j.TokenScope == "admin"))
 }
 

@@ -22,6 +22,7 @@ type guildDecisionReply struct {
 }
 
 type GuildDecision struct {
+	guildRecommendation
 	GuildDecisionPrompt
 	Hire          *GuildHireProposal `json:"hire,omitempty"`
 	ID            string             `json:"id"`
@@ -274,6 +275,15 @@ func (t *Tx) decisionInbox(p Principal, jobs, visible []*GuildJob) ([]GuildDecis
 		} else if prompt != nil {
 			card.Followup = t.isDecisionFollowup(j)
 			card.GuildDecisionPrompt = *prompt
+			if j.RequireReason && j.Hire == nil {
+				advice, rest := recommendation(j.Text)
+				if advice.Recommendation != "" {
+					if clean := taskDecision(rest, card.Key); clean != nil && clean.Question == prompt.Question {
+						card.Context = clean.Context
+						card.guildRecommendation = advice
+					}
+				}
+			}
 			if card.Choices == nil {
 				card.Choices = []string{}
 			}

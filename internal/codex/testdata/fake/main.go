@@ -95,6 +95,8 @@ func main() {
 			answer["data"] = []dict{{"model": "offline-test", "displayName": "Simulated Codex", "isDefault": true, "defaultReasoningEffort": "medium", "supportedReasoningEfforts": []dict{{"reasoningEffort": "medium"}}}}
 		case "account/rateLimits/read":
 			answer["rateLimits"] = dict{"primary": dict{"usedPercent": 12, "windowDurationMins": 300}}
+		case "hooks/list":
+			answer["data"] = []dict{{"hooks": []dict{{"eventName": "sessionStart", "trustStatus": "trusted", "enabled": true, "command": "/tmp/local-private"}}}}
 		case "skills/list":
 			answer["data"] = []dict{{"skills": []dict{{"name": "design", "enabled": true, "path": "/tmp/local-private"}}}}
 		case "plugin/installed":

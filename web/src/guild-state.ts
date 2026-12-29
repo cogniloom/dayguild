@@ -11,7 +11,8 @@ export interface MemoryPreview extends MemoryNote {guildId:string;previewId:stri
 export interface Run {
     id:string; kind:string; state:string; agentId:string; recordId:string; input:string; text:string; at:string;
     recovery?:'checking'|'waiting'|'held'|'limit'|'unverified'|'stopped'; recoveryCount?:number; recoverAt?:number;
-    autonomyRole?:'qa'|'dawn'; working?:boolean; followup?:boolean; superseded?:boolean; handoffName?:string; waitingForBackground?:boolean;
+    autonomyRole?:'qa'|'dawn'|'releaseReview'|'release'; working?:boolean; followup?:boolean; superseded?:boolean; handoffName?:string; waitingForBackground?:boolean;
+    canCorrect?:boolean; version?:number; recordVersion?:number;
     projectId?:string; projectName?:string; projectCreated?:boolean; updatedAt?:string; queuePosition?:number;
     conversationId?:string; turnRef?:string; interactive?:boolean; pending?:string;
     model?:string; effort?:string;
@@ -23,6 +24,7 @@ export interface Run {
     question?:{requestId:string;approval?:{command:string;cwd:string;reason?:string;environmentId?:string};questions:{id:string;header:string;question:string;isOther:boolean;options?:{label:string;description:string}[]}[]};
 }
 export interface Decision {
+    recommendation?:string; suggestedReply?:string;
     id:string;version:number;recordId:string;recordVersion:number;key:string;title:string;
     projectId:string;projectName:string;agentId:string;agentName:string;at:string;
     question:string;context:string;choices:string[];detail?:string;answer?:string;answeredAt?:string;
@@ -30,6 +32,7 @@ export interface Decision {
     followup?:boolean; followupId?:string;followupState?:string;
 }
 export interface Attention extends Run {
+    recommendation?:string; suggestedReply?:string;
     brief?:{id:string;state:string;text:string};
     version:number; recordVersion:number; key:string; title:string; agentName:string;
     projectId:string; awaitEvidence:boolean; needsSource?:boolean; workspaceWait?:string;
@@ -40,6 +43,7 @@ export interface Guild {
     reviewerPaused?:boolean;
     sourceAccess?:boolean;
     attention?:Attention[];
+    lessons?:{id:string;version:number;key:string;projectId:string;projectName:string;text:string}[];
     hiringEnabled?:boolean;
     hiringVersion?:number;
     decisions?:Decision[];
@@ -57,8 +61,9 @@ export interface Guild {
     setup:{step:number; answers:string[]; question:string; done:boolean};
     assistant: Preference & {
         pendingSignIn?:boolean; connected:boolean; online:boolean; paired:boolean; mode:string;
-        background:boolean; autoClose:boolean; parallelism?:number; autonomy?:boolean; recovery?:'ready'|'unavailable'; device?:{url:string; code:string};
-        liveSupported?:boolean; features?:{version:string;skills:string[];plugins:string[];apps:string[];mcp:string[];profiles:string[];providers:string[];features:string[];warnings:string[]};
+        background:boolean; autoClose:boolean; delegated?:boolean; delegationVersion?:number;
+        parallelism?:number; autonomy?:boolean; recovery?:'ready'|'unavailable'; device?:{url:string; code:string};
+        liveSupported?:boolean; features?:{version:string;skills:string[];hooks?:string[];plugins:string[];apps:string[];mcp:string[];profiles:string[];providers:string[];features:string[];warnings:string[]};
         models:Model[]; rateLimits?:Partial<Record<"primary"|"secondary",{usedPercent:number;windowDurationMins?:number;resetsAt?:number}>>;
     };
     profiles:(Preference & {resourceId:string; instructions:string})[];
@@ -68,6 +73,21 @@ export interface Guild {
     assignmentCounts?:Record<string,number>;
     notifications:{id:string; projectId?:string; title:string; body:string; at:string; read:boolean}[];
     pushKey:string; pushEnabled:boolean; emailEnabled:boolean;
+}
+
+// Only explicitly marked first options carry the agent’s endorsement.
+export function recommendedChoice(label:string,index:number) {
+    return index===0&&/\(recommended\)\s*$/i.test(label);
+}
+
+export function runAgent(job:Run, fallback:string) {
+    switch(job.autonomyRole){
+        case 'releaseReview':return 'Release review';
+        case 'release':return 'Release';
+        case 'qa':return 'Independent QA';
+        case 'dawn':return 'Dawn';
+    }
+    return job.kind==='chat'||job.agentId==='dawn'?'Dawn':fallback;
 }
 
 // Current assignments are counted across the full Guild history by the server.
@@ -94,7 +114,7 @@ export function usageWait(g:Guild) {
 export function visibleGuildWork(g:Guild, paused:ReadonlySet<string>):Guild {
     if (!paused.size) return g;
     const visible = (item:{projectId?:string}) => !item.projectId || !paused.has(item.projectId);
-    return {...g, attention:g.attention?.filter(visible), jobs:g.jobs.filter(visible), notifications:g.notifications.filter(visible),
+    return {...g, attention:g.attention?.filter(visible), lessons:g.lessons?.filter(visible), jobs:g.jobs.filter(visible), notifications:g.notifications.filter(visible),
         decisions:g.decisions?.filter(visible), decisionFollowups:g.decisionFollowups?.filter(visible),
         answeredDecisions:g.answeredDecisions?.filter(visible)};
 }

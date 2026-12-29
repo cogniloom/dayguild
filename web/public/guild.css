@@ -26,6 +26,12 @@
 .g-line,.g-check {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .g-check {flex-wrap:nowrap;line-height:1.5}
 .g-check input {flex:0 0 17px;width:17px;height:17px;accent-color:var(--orange-ink)}
+.g-delegation {border:1px solid var(--line);border-radius:12px;padding:14px}
+.g-delegation:has(:checked) {background:var(--orange-soft);border-color:var(--orange-ink)}
+.g-delegation>div {display:grid;gap:8px;margin-top:8px;font-size:13px;line-height:1.55}
+.g-delegation a {color:var(--orange-ink)}
+.g-delegation+.g-check:has(input:disabled) {display:none}
+.g-delegation label:has(input:disabled) {color:var(--muted)}
 .g-line:empty {display:none}
 .g-line small {margin-inline-start:auto}
 .g-tag {background:var(--subtle);font-size:12px;border-radius:20px;padding:5px 10px}
@@ -645,3 +651,13 @@
   .host-action,.host-version {margin-top:6px}
   .host-list .btn {min-height:42px}
 }
+
+/* Suggestions stay editable and never submit on their own. */
+.dg-recommendation {display:grid;gap:10px;padding:14px 16px;border:1px solid var(--orange-soft);border-radius:11px;background:var(--tint);margin:14px 0;overflow-wrap:anywhere}
+.dg-recommendation>strong {color:var(--orange-ink)}
+.dg-recommendation p {margin:0;white-space:pre-wrap;line-height:1.5}
+.dg-recommendation label {display:grid;gap:6px;min-width:0;font-size:14px;font-weight:600}
+.dg-recommendation textarea {width:100%;font-size:16px;line-height:1.45;font-weight:440;resize:vertical}
+.dg-recommendation small {color:var(--muted);line-height:1.5}
+.dg-recommendation .btn {justify-self:start}
+.di .di-option[data-recommended],.dg-choice[data-recommended] {border-color:var(--orange-ink);background:var(--tint)}

@@ -101,6 +101,9 @@ func memberQuestions(q *codex.Question) *codex.Question {
 // shared comment, assignment change, or member reply. A fresh claim checks
 // the task, scope, connection and recipient list again.
 func (j *GuildJob) reconsider(t *Tx, msg string) error {
+	if j.AutonomyRole == "release" {
+		return j.finish(t, "uncertain", "Release interrupted. Verify the target and prior effects before continuing.")
+	}
 	a := t.personal(j.Owner)
 	if j.InternalRequest != "" || j.PriorTurns+j.Turns >= 8 || !a.Config.Background || !a.Config.Connected ||
 		a.MemoryGeneration != j.MemoryGeneration || len(j.LiveReplies) != 0 {
@@ -129,6 +132,10 @@ func (j *GuildJob) updateReconsideration(t *Tx, v codex.Event) error {
 		if !v.ConfirmedInterrupt() || j.LastAck != j.Pending.ID {
 			return j.finish(t, "uncertain", "The runner did not confirm stopping. Check the original run before retrying.")
 		}
+		if j.delegateQuestion(t) {
+			r, _ := get[Record](t, "record", j.RecordID)
+			return j.askDawn(t, r, j.Pending.Text)
+		}
 		return j.reconsider(t, j.Pending.Text)
 	}
 	if v.Ack != "" {
@@ -138,4 +145,22 @@ func (j *GuildJob) updateReconsideration(t *Tx, v codex.Event) error {
 		j.LastAck = v.Ack
 	}
 	return nil
+}
+
+// Only a confirmed interrupt can transfer an ordinary live question.
+// Commands retain the worker's native mandatory approval protocol.
+func (j *GuildJob) delegateQuestion(t *Tx) bool {
+	if j.DelegationVersion == 0 || j.workerRole() == "dawn" || j.AutonomyRole == "release" || len(j.LiveReplies) > 0 {
+		return false
+	}
+	a := t.personal(j.Owner)
+	if !j.delegated(a) {
+		return false
+	}
+	candidate := *j
+	if j.reconsidering() {
+		candidate.Pending = nil
+	}
+	r, p := t.autonomyEligible(&candidate, a)
+	return r != nil && t.canCoordinate(p)
 }

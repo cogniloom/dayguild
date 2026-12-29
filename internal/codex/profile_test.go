@@ -79,18 +79,46 @@ func TestAgentLaunchOptions(t *testing.T) {
 		}
 		s.close()
 		args, env := strings.Join(s.cmd.Args, " "), strings.Join(s.cmd.Env, "\n")
-		for _, disabled := range []string{"apps", "plugins", "multi_agent", "shell_tool", "in_app_browser"} {
+		for _, disabled := range []string{"apps", "plugins", "hooks", "multi_agent", "shell_tool", "in_app_browser"} {
 			if strings.Contains(args, "--disable "+disabled) {
 				t.Fatal(disabled)
 			}
 		}
-		if s.workspace == "" || strings.Contains(args, j.ChatMCPToken) || !strings.Contains(env, chatMCPEnv+"="+j.ChatMCPToken) || !strings.Contains(args, "dayguild_call") {
+		if s.workspace == "" || strings.Contains(args, j.ChatMCPToken) || strings.Contains(env, j.ChatMCPToken) || !strings.Contains(args, "dayguild_call") {
 			t.Fatal("missing or misplaced tools")
 		}
-		for _, setting := range []string{"DAYGUILD_*", "web_search=\"live\""} {
-			if !strings.Contains(args, setting) {
-				t.Fatal(setting)
-			}
+		if !strings.Contains(args, `web_search="live"`) {
+			t.Fatal("missing web search")
+		}
+	}
+}
+
+func TestSessionToolsWithoutLocalExecution(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := Worker{Mode: "byos", State: canonicalTempDir(t), URL: "https://example.test", Executable: exe}
+	if err := os.Mkdir(filepath.Join(w.State, "work"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range []Job{
+		{Kind: "chat"}, {Kind: "task"}, {Kind: "discover"}, {Kind: "thread"},
+		{Kind: "chat", ChatMCPToken: "legacy"},
+		{Kind: "chat", AgentMCP: true, PersonalTools: true, ReviewOnly: true, ChatMCPToken: "brief"},
+		{Kind: "task", AgentMCP: true, ChatMCPToken: "scoped"},
+	} {
+		s, err := w.startForJob(j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.close()
+		args := strings.Join(s.cmd.Args, " ")
+		if s.workspace != "" || !strings.Contains(args, "--disable shell_tool") || !strings.Contains(args, "--disable unified_exec") {
+			t.Fatal(j.Kind, "acquired execution")
+		}
+		if strings.Count(args, "--disable ") != 2 || strings.Contains(args, "--enable hooks") || strings.Contains(args, `web_search="disabled"`) {
+			t.Fatal(j.Kind, "overrode the selected profile's tool settings")
 		}
 	}
 }

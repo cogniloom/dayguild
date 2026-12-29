@@ -60,10 +60,21 @@ func TestGuildBriefPrivateSingleTurn(t *testing.T) {
 	}
 	check("queued", "")
 	c, err := s.GuildClaimWithOptions(admin.ID, "worker", "byos", GuildClaimOptions{AgentMCP: true, ChatMCP: true, Parallelism: 4, Workspaces: true})
-	if err != nil || c["kind"] != "chat" || c["id"] != id || c["threadId"] != "" || c["projectId"] != "" {
+	if err != nil || c["kind"] != "chat" || c["id"] != id || c["threadId"] != "" || c["projectId"] != r.BaseID {
 		t.Fatal("bad claim", c, err)
 	}
-	for _, key := range []string{"agentMcp", "personalTools", "chatMcpToken", "executionAllowed", "humanApproval", "interactive", "workspaceSourceId", "recordId"} {
+	if c["agentMcp"] != true || c["personalTools"] != true || c["reviewOnly"] != true || !strings.Contains(c["instructions"].(string), "dayguild_call") {
+		t.Fatal("missing toolchain")
+	}
+	token := c["chatMcpToken"].(string)
+	reader, err := s.GuildMCPActor(token)
+	if err != nil || reader.GuildMCPWritable() {
+		t.Fatal("brief must have a read-only lease", err)
+	}
+	if _, err := s.GuildChatMCP(token, true, "TST", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"executionAllowed", "humanApproval", "interactive", "workspaceSourceId", "recordId"} {
 		if _, ok := c[key]; ok {
 			t.Fatal("unexpected grant", key)
 		}
@@ -91,6 +102,7 @@ func TestGuildBriefPrivateSingleTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("done", e.Text)
+	rejectAgentRead(t, s, token, reader)
 	view, err := s.GuildView(admin)
 	if err != nil {
 		t.Fatal(err)

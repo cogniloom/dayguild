@@ -272,7 +272,7 @@ func TestChatMCPScope(t *testing.T) {
 		args := strings.Join(s.cmd.Args, " ")
 		env := strings.Join(s.cmd.Env, "\n")
 		want := j.ChatMCPToken != ""
-		if strings.Contains(args, secret) || strings.Contains(args, w.URL+chatMCPPath) != want || strings.Contains(env, chatMCPEnv+"="+secret) != want {
+		if strings.Contains(args, secret) || strings.Contains(args, w.URL+chatMCPPath) != want || strings.Contains(env, secret) {
 			t.Error("chat lookup escaped its process scope")
 		}
 	}

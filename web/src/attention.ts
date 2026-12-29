@@ -3,7 +3,7 @@ import {confirmDialog,errorMessage,esc,icon} from './ui.js';
 import {portrait} from './dawn.js';
 import {readyReply,replies,replyType,reportStep,type Need} from './attention-guide.js';
 import {decisionCount} from './decision-inbox.js';
-import type {Attention,Guild} from './guild-state.js';
+import {runAgent,type Attention,type Guild} from './guild-state.js';
 
 const qty=(n:number,s:string)=>n+' '+s+(n===1?'':'s');
 const target=(j:Attention)=>({id:j.id,version:j.version,recordVersion:j.recordVersion});
@@ -25,10 +25,23 @@ function reach(group:Group){
     const shared=['files','offline','connection'].includes(group.kind)||group.need!=='other';
     return shared?group.items.length:1;
 }
-export function groups(rows:Attention[],combined=''){
+const individual=(j:Attention,delegated=false)=>!!(delegated||j.recommendation||j.suggestedReply);
+export function suggestedUpdate(j:Attention) {
+    const reply=j.suggestedReply?.trim()||'';
+    return j.awaitEvidence&&readyReply(reply)?reply:'';
+}
+
+export function groups(rows:Attention[],combined='',delegated=false){
+    // Escalations are individual exceptions. Never merge them on a guess
+    // about shared evidence, or route one reply to several tasks.
     const groups=new Map<string,Group>();
     for(const j of rows){
         const kind=nextStep(j);
+        if(individual(j,delegated)){
+            const key='exception/'+j.id;
+            groups.set(key,{key,kind,need:'other',title:j.title,project:j.projectName||'Project',items:[j]});
+            continue;
+        }
         const need=kind==='evidence'&&j.projectId!==combined?replyType(j):'other';
         const title=kind==='evidence'?replies[need].title:labels[kind];
         const key=kind+'/'+need+'/'+j.projectId;
@@ -48,7 +61,7 @@ export function attentionSummary(rows:Attention[]){
 
 export function attentionCall(g:Guild,project=''){
     const rows=(g.attention||[]).filter(j=>!project||j.projectId===project);
-    const top=groups(rows)[0];
+    const top=g.assistant?.delegated?undefined:groups(rows)[0];
     return `<a class="needs-call" href="#attention${project?'/'+encodeURIComponent(project):''}" data-needs-call="${esc(project)}" ${rows.length?'':'hidden'}>
         ${icon('flag')}<span><strong>Needs you</strong> ${esc(attentionSummary(rows))}
         ${top&&top.items.length>1?`<small>${esc(top.title)} · ${esc(top.project)} · ${qty(top.items.length,'assignment')}</small>`:''}</span>
@@ -127,7 +140,7 @@ function advice(jobs:Attention[],all:Attention[]){
     }).join('');
 }
 function row(j:Attention,kind:Kind,selected:boolean,open:boolean){
-    const name=j.autonomyRole==='qa'?'Independent QA':j.autonomyRole==='dawn'?'Dawn':j.agentName;
+    const name=runAgent(j,j.agentName);
     const {action}=reportStep(j);
     return `<article data-job="${esc(j.id)}">${j.awaitEvidence?`<input type="checkbox" aria-label="Include ${esc(j.key||j.title)}" ${selected?'checked':''}>`:''}
         <details ${open?'open':''}><summary><span>${esc(j.key)} · ${esc(name)}</span>
@@ -136,6 +149,45 @@ function row(j:Attention,kind:Kind,selected:boolean,open:boolean){
         <div class="needs-actions"><a class="btn small" href="#record/${encodeURIComponent(j.recordId)}" target="_blank" rel="noopener">Open issue ↗</a>
         ${kind==='review'?'<button class="btn primary" data-run-op="approve">Approve &amp; close</button>':
             kind!=='connection'&&kind!=='offline'?'<button class="btn small" data-run-op="retry">Retry run</button>':''}</div></details></article>`;
+}
+
+export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:string) {
+    const kind=nextStep(j);
+    const {action,suggestion}=reportStep(j);
+    const hint=kind==='evidence'?'':guidance(groups([j])[0]);
+    const explain=j.workspaceWait||j.text||'No report was returned.';
+    const step=j.workspaceWait||(['evidence','retry','files'].includes(kind)?action||hint:hint);
+    const reason=j.state==='blocked'?explain.match(/^Only you:[ \t]*(.+)$/mi)?.[1]?.trim():'';
+    const tried=j.state==='blocked'?explain.match(/^Tried:[ \t]*(.+)$/mi)?.[1]?.trim():'';
+    const recommendation=j.recommendation?.trim()||suggestion;
+    const proposed=suggestedUpdate(j);
+    const editor=draft===undefined?'':`<form><label for="needs-update">${proposed?'Suggested update · Edit if needed':'What changed?'}</label>
+        <textarea id="needs-update" rows="${proposed?Math.min(10,Math.ceil(proposed.length/40)+1):2}" required maxlength="480" placeholder="Tell the agent what’s available now…">${esc(draft)}</textarea>
+        <div><small>Posts to ${esc(j.key||'the issue')} and resumes work using your Codex allowance. Keep secrets out.</small>
+        <button class="btn primary" type="submit">Share &amp; resume</button></div></form>`;
+    return `<h2>${esc(j.title)}</h2>
+        <div class="needs-help">${portrait('concern')}
+            <div><p>${esc(step||explain)}</p>
+            ${reason&&reason!==step?`<p>${esc(reason)}</p>`:''}
+            ${tried?`<p class="needs-checked">${esc(tried)}</p>`:''}</div></div>
+        ${recommendation?`<div class="dg-recommendation"><strong>Dawn recommends</strong><p>${esc(recommendation)}</p></div>`:''}
+        ${proposed?editor:''}
+        <div class="needs-actions">
+            ${shortcut}
+            ${j.workspaceWait?`<a class="btn small" href="#dawn/run/${encodeURIComponent(j.id)}">Check or stop run</a>`:''}
+            ${kind==='review'?'<button class="btn primary" data-run-op="approve">Approve &amp; close</button>':
+                !proposed&&kind!=='connection'&&kind!=='offline'&&kind!=='files'?'<button class="btn small" data-run-op="retry">Retry run</button>':''}
+            <a class="btn small" href="#record/${encodeURIComponent(j.recordId)}" target="_blank" rel="noopener">Open issue ↗</a>
+        </div>
+        <details ${open||kind==='review'?'open':''}><summary><strong>${esc(runAgent(j,j.agentName))} · Full report</strong>${icon('down')}</summary>
+            <div class="needs-report">${esc(explain)}</div></details>
+        ${proposed?'':editor}`;
+}
+
+export function delegationNotice(g:Guild) {
+    const a=g.assistant;
+    if(a.delegated)return `<a href="#codex/defaults">${icon('dawn')}Delegated to Dawn · Settings ${icon('arrow')}</a>`;
+    return a.mode==='byos'&&a.paired?`<a href="#codex/defaults">${icon('dawn')}Let Dawn handle reviews and fixes ${icon('arrow')}</a>`:'';
 }
 
 // Scope edits to the exact visible versions. A filter, a new run reusing
@@ -151,9 +203,9 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
     const drafts=new Map<string,Draft>(),sent=new Set<string>();
     const expanded=new Set<string>(),unfolded=new Set<string>();
     const deepLink=initial.attention?.find(j=>j.id===route)||
-        groups((initial.attention||[]).filter(j=>j.projectId===route))[0]?.items[0];
+        groups((initial.attention||[]).filter(j=>j.projectId===route),'',initial.assistant.delegated)[0]?.items[0];
     if(deepLink){
-        current=groups([deepLink])[0].key;
+        current=groups([deepLink],'',initial.assistant.delegated)[0].key;
         if(deepLink.id===route){
             expanded.add(token(deepLink));
             unfolded.add(current);
@@ -161,7 +213,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
     }
     const items=()=> (g.attention||[]).filter(j=>!sent.has(token(j)));
     const visible=()=>groups(items().filter(j=>(filter==='all'||(filter==='review'?j.state==='review':j.state!=='review'))&&
-        [j.projectName,j.title,j.key,j.agentName,j.text].join(' ').toLowerCase().includes(query)),combined);
+        [j.projectName,j.title,j.key,j.agentName,j.text].join(' ').toLowerCase().includes(query)),combined,g.assistant.delegated);
     let all:Group[]=[],group:Group|undefined,eligible:Attention[]=[],draft:Draft|undefined;
     const checked=()=>eligible.filter(j=>draft?.selected.has(token(j)));
     const forDawn=()=>{
@@ -179,16 +231,22 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
     const list=el.querySelector<HTMLElement>('[data-needs-list]')!;
     const status=el.querySelector<HTMLElement>('[data-needs-status]')!;
     function render(){
-        const rows=items(),decisions=decisionCount(g);
+        const rows=items(),decisions=decisionCount(g),delegated=g.assistant.delegated;
         all=visible();
         status.innerHTML=`${receipt?`<p>${icon('checkCircle')}${esc(receipt)}</p>`:''}${problem?`<p role="alert">${esc(problem)}</p>`:''}
-            ${decisions?`<a href="#decisions">${icon('decisions')}${qty(decisions,'decision')} waiting · Answer now ${icon('arrow')}</a>`:''}`;
+            ${decisions?`<a href="#decisions">${icon('decisions')}${qty(decisions,'decision')} waiting · Answer now ${icon('arrow')}</a>`:''}
+            ${delegationNotice(g)}`;
         el.querySelector('[data-needs-filters]')!.innerHTML=[['all','All',rows.length],['blocked','Stopped',rows.filter(j=>j.state!=='review').length],
             ['review','Review',rows.filter(j=>j.state==='review').length]].map(([key,title,n])=>
                 `<button data-filter="${key}" aria-pressed="${filter===key}">${title} ${n}</button>`).join('');
         group=all.find(b=>b.key===current)||all[0];
         current=group?.key||'';
         list.innerHTML=all.map((b,i)=>{
+            if(individual(b.items[0],delegated)){
+                const j=b.items[0];
+                return `<button data-needs-group="${esc(b.key)}" aria-current="${current===b.key}">
+                    <span><em>${esc(b.project)} · ${esc(j.key)}</em><strong>${esc(j.title)}</strong></span></button>`;
+            }
             const note=b.items.some(pending)?'Preparing brief':b.items.some(j=>j.brief?.state==='done')?'Brief ready':
                 !i&&all.length>1&&reach(b)>1?'Suggested first':'';
             return `<button data-needs-group="${esc(b.key)}" aria-current="${current===b.key}">
@@ -204,29 +262,37 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         }
         const {kind,items:jobs,project,need,title}=group;
         const projectKey=jobs[0].projectId;
+        const singleTask=individual(jobs[0],delegated);
         const together=combined===projectKey;
-        const mix=kind==='evidence'&&(together||all.some(b=>b!==group&&b.kind===kind&&b.items[0].projectId===projectKey));
+        const mix=kind==='evidence'&&(together||all.some(b=>b!==group&&b.kind===kind&&!individual(b.items[0],delegated)&&b.items[0].projectId===projectKey));
         const merge=mix?`<button data-mix>${together?'Separate by request':'Show all project updates'}</button>`:'';
         const projectId=encodeURIComponent(projectKey);
         if(eligible.length){
-            const key=draftKey(eligible);
+            const key=(singleTask?'exception/':'')+draftKey(eligible);
             draft=drafts.get(key);
             if(!draft){
-                const single=jobs.length===1&&!query;
-                draft={body:replies[kind==='files'?'source':need].draft,selected:new Set(single?[token(eligible[0])]:[])};
+                const single=singleTask||jobs.length===1&&!query;
+                draft={body:singleTask?suggestedUpdate(jobs[0]):replies[kind==='files'?'source':need].draft,selected:new Set(single?[token(eligible[0])]:[])};
                 drafts.set(key,draft);
             }
         }
-        const shortcut=kind==='files'||kind==='offline'?`<a class="btn primary" href="#sources/${projectId}">${icon('folder')} Set up workspace</a>`:
+        const shortcut=kind==='offline'&&jobs[0].workspaceWait?.includes('autonomous execution')?
+            '<a class="btn primary" href="#codex">Open Codex settings</a>':kind==='files'||kind==='offline'?`<a class="btn primary" href="#sources/${projectId}">${icon('folder')} Set up workspace</a>`:
             kind==='connection'?'<a class="btn primary" href="#codex">Open Codex settings</a>':'';
+        const nav=`<div class="needs-nav"><button class="needs-back" data-list>${icon('back')} ${delegated?'All tasks':'All groups'}</button>
+            <div class="needs-meta">${esc(project)} · ${singleTask?esc(jobs[0].key):qty(jobs.length,'task')}</div>
+            ${all.length>1?`<button data-next>${delegated?'Next task':'Next group'} ${icon('arrow')}</button>`:''}</div>`;
+        if(singleTask){
+            const j=jobs[0];
+            main.innerHTML=nav+`<section data-job="${esc(j.id)}">${exceptionDetail(j,shortcut,expanded.has(token(j)),draft?.body)}</section>`;
+            sync();
+            return;
+        }
         const canAsk=g.assistant.paired&&g.assistant.connected&&kind!=='connection';
         const limit=3,more=jobs.length>limit&&!unfolded.has(current);
         const prepared=jobs.every(j=>j.brief?.state==='done'&&j.brief.id===jobs[0].brief?.id);
         const first=kind==='review'&&!jobs.some(j=>expanded.has(token(j)))?jobs[0]:undefined;
-        main.innerHTML=`<div class="needs-nav"><button class="needs-back" data-list>${icon('back')} All groups</button>
-            <div class="needs-meta">${esc(project)} · ${qty(jobs.length,'task')}</div>
-            ${all.length>1?`<button data-next>Next group ${icon('arrow')}</button>`:''}</div>
-            <h2>${title}</h2>
+        main.innerHTML=nav+`<h2>${esc(title)}</h2>
             <div class="needs-help">${portrait(kind==='review'?'review':'working')}
                 <div>${prepared?advice(jobs,rows):`<p>${esc(guidance(group))}</p>`}
                 <div class="needs-actions">${shortcut}${canAsk&&!prepared?'<button class="btn small" data-prepare></button>':''}${merge}</div></div></div>
@@ -247,6 +313,10 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
             prepare.textContent='Ask Dawn about '+qty(batch.length,'task');
         }
         if(!draft)return;
+        if(group&&individual(group.items[0],g.assistant.delegated)){
+            main.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled=!n||!readyReply(draft.body)||busy;
+            return;
+        }
         main.querySelector<HTMLButtonElement>('[data-write]')!.hidden=!Object.values(replies).some(r=>r.draft===draft?.body);
         const btn=main.querySelector<HTMLButtonElement>('[data-select-all]')!;
         btn.textContent=n===eligible.length?'Clear selection':eligible.length===1?'Select task':eligible.length===2?'Select both':'Select all '+eligible.length;
@@ -282,7 +352,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         lock(true);
         const ok=await confirmDialog('Ask Dawn for a private brief?',
             'Dawn will compare the reports and available task evidence for '+names(batch)+
-            '. This uses your Codex allowance for one request. It won’t post, retry or approve anything.','Prepare brief');
+            '. Dawn can investigate with permitted read-only tools and your enabled integrations, hooks, plugins and skills. This uses your Codex allowance for one request. A brief cannot change or approve an assignment.','Prepare brief');
         if(!ok||signal.aborted){lock(false);render();return;}
         receipt=problem='';
         try{
@@ -325,7 +395,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
             }catch(e){errors.push((j.key||j.title)+' · '+errorMessage(e));break;}
         }
         if(count){
-            drafts.delete(draftKey(eligible));
+            drafts.delete((individual(batch[0],g.assistant.delegated)?'exception/':'')+draftKey(eligible));
             receipt=qty(count,'update')+' shared. Follow-up work queued.';
             const remaining=eligible.filter(j=>!sent.has(token(j)));
             if(errors.length&&remaining.length)drafts.set(draftKey(remaining),{body,selected:new Set()});
@@ -356,6 +426,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         }
     }
     let entering=false;
+    let lastSubmit:{group:string;time:number;x:number;y:number}|undefined;
     el.addEventListener('pointerdown',e=>{entering=e.target instanceof HTMLTextAreaElement&&e.target!==document.activeElement;});
     el.addEventListener('focusin',e=>{if(e.target instanceof HTMLTextAreaElement)selectGap(e.target);});
     el.addEventListener('click',e=>{
@@ -363,6 +434,12 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         entering=false;
         const b=(e.target as Element).closest('button');
         if(!b||busy)return;
+        // A fast second tap must not publish the next task’s proposed update.
+        if(b.type==='submit'&&b.closest('form')&&e.detail>0){
+            if(e.detail>1||lastSubmit&&lastSubmit.group!==current&&e.timeStamp-lastSubmit.time<300&&
+                Math.hypot(e.clientX-lastSubmit.x,e.clientY-lastSubmit.y)<10){e.preventDefault();return;}
+            lastSubmit={group:current,time:e.timeStamp,x:e.clientX,y:e.clientY};
+        }
         const d=b.dataset;
         if(d.needsGroup)change(d.needsGroup);
         if(d.list!==undefined){el.classList.remove('show-detail');list.querySelector<HTMLElement>('[aria-current=true]')?.focus();}
@@ -403,7 +480,8 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
     return (next:Guild)=>{
         if(signal.aborted)return;
         const same=JSON.stringify(next.attention)===JSON.stringify(g.attention)&&decisionCount(next)===decisionCount(g)&&
-            next.assistant.connected===g.assistant.connected&&next.assistant.paired===g.assistant.paired;
+            next.assistant.connected===g.assistant.connected&&next.assistant.paired===g.assistant.paired&&
+            next.assistant.delegated===g.assistant.delegated&&next.assistant.mode===g.assistant.mode;
         g=next;
         if(same||busy)return;
         const active=document.activeElement,writing=active instanceof HTMLTextAreaElement&&main.contains(active);

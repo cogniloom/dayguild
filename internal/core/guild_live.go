@@ -371,6 +371,11 @@ func (j *GuildJob) updateLive(t *Tx, v codex.Event) error {
 			q.Questions = []codex.PromptQuestion{q.Approval.Prompt()}
 		} else if j.Kind == "task" && j.RequireReason {
 			v.Question = memberQuestions(q)
+			if j.delegateQuestion(t) {
+				// Stop the waiting turn before consulting Dawn. Never choose an
+				// option, answer a native command or invent a member reply.
+				v.Question = nil
+			}
 			if v.Question == nil {
 				if v.Type != "progress" || !v.Interactive || j.TurnID == "" || j.Pending != nil {
 					return Conflict()
@@ -462,6 +467,10 @@ func (s *Service) GuildLive(p Principal, c codex.Control) error {
 			}
 			if !fixed {
 				c.Kind = "answer"
+			} else if j.delegatedLimit() || j.AutonomyRole == "release" {
+				// Changing a closed set of choices requires interrupting the
+				// current run. Never stop it for a reply we cannot deliver.
+				return Bad("Choose one of the available options to continue this turn.")
 			} else if t.personal(j.Owner).MemoryGeneration != j.MemoryGeneration {
 				return Conflict()
 			}

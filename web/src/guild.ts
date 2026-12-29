@@ -12,7 +12,8 @@ import { nativeAvailable, nativeEnabled, nativeRequest } from './guild-native.js
 import { request } from './api.js';
 import { $, esc, option, icon, dialog, confirmDialog, toast, errorMessage } from './ui.js';
 import type { UIContext } from './types.js';
-import { resolveModel, trustedUrl, visibleGuildWork, type Guild, type MemoryNote, type MemoryPreview, type Preference } from './guild-state.js';
+import { correctionForm, delegationConfig, delegationFields, feedbackPayload, lessonHistory, syncDelegation } from './guild-delegation.js';
+import { resolveModel, runAgent, trustedUrl, visibleGuildWork, type Guild, type MemoryNote, type MemoryPreview, type Preference } from './guild-state.js';
 
 // Keep the one-time exchange code and the staged note out of URLs, storage
 // and HTML attributes. Mounting the same page again reuses the pending request.
@@ -64,7 +65,7 @@ function stagedNote(g:Guild) {
 }
 
 export const guildPages = {
-    attention:{name:'Needs you',icon:'flag',description:'Unblock agents and approve finished work.'},
+    attention:{name:'Needs you',icon:'flag',description:'See where your help is still needed.'},
     sources:{name:'Project workspaces',icon:'folder',description:'Choose the files your agents can work on.'},
     decisions:{name:'Decisions',icon:'decisions',description:'Answer agent questions and keep work moving.'},
     dawn:{name:'Dawn',icon:'dawn',description:'Live activity and assignments'},
@@ -204,7 +205,7 @@ function jobCard(g:Guild, ctx:UIContext, job:Guild['jobs'][number]) {
     const thread=g.threads?.find(t=>t.id===job.conversationId);
     const reason=queueReason(g,job);
     return `<article class="g-card" data-run="${esc(job.id)}" tabindex="-1">
-        <div class="g-line">${job.autonomyRole==='dawn'||!job.autonomyRole&&(job.agentId==='dawn'||job.kind==='chat')?portrait(jobExpression(job)):''}<strong>${esc(job.autonomyRole==='qa'?'Independent QA':job.autonomyRole==='dawn'||job.kind==='chat'?'Dawn':agent?.name||job.kind)}</strong>
+        <div class="g-line">${job.autonomyRole==='dawn'||!job.autonomyRole&&(job.agentId==='dawn'||job.kind==='chat')?portrait(jobExpression(job)):''}<strong>${esc(runAgent(job,agent?.name||job.kind))}</strong>
         ${thread?`<span class="g-tag">${esc(thread.name||'Untitled chat')}${thread.active?' · Current':''}</span>`:''}
         <span class="g-tag g-state-${esc(job.state)}">${esc(runLabel(job))}</span><small>Updated ${when(job.updatedAt||job.at)}</small></div>
         ${job.model?`<small>${esc(job.model)}${job.effort?' · '+esc(job.effort)+' reasoning':''}</small>`:''}
@@ -222,6 +223,7 @@ function jobCard(g:Guild, ctx:UIContext, job:Guild['jobs'][number]) {
         ${projectLink(job)}
         ${active?action(job.interactive&&job.state==='running'?'Interrupt run':'Cancel','cancel',job.id):''}
         ${job.state==='review'&&!job.superseded?action('Approve','approve',job.id):''}</div>
+        ${correctionForm(job)}
         ${retry&&job.kind==='task'?`<details><summary>Run settings & retry</summary>
           <form data-op="retry" data-id="${esc(job.id)}">${modelFields(g,empty,job.agentId)}${submit('Retry')}</form></details>`:''}
     </article>`;
@@ -244,7 +246,7 @@ function runs(g:Guild,ctx:UIContext,page:string,expanded?:Set<string>){
     function group(name:string,heading:string,items:Guild['jobs']) {
         if(!items.length)return '';
         const rows=items.length<=2?items.map(card):items.map(job=>{
-            const agent=job.kind==='chat'?'Dawn':ctx.boot.resources.find(r=>r.id===job.agentId)?.name||'Agent';
+            const agent=runAgent(job,ctx.boot.resources.find(r=>r.id===job.agentId)?.name||'Agent');
             return `<details class="g-run-row" data-panel="job-${esc(job.id)}" data-expand-run="${esc(job.id)}">
               <summary><strong>${esc(job.input)}</strong>
               <small>${esc(agent)} · ${esc(runLabel(job))} · ${when(job.updatedAt||job.at)}</small></summary>
@@ -270,6 +272,7 @@ function runs(g:Guild,ctx:UIContext,page:string,expanded?:Set<string>){
         ${group('attention','Blocked',current.filter(j=>j.state==='blocked'&&!recovering.includes(j)))}
         ${group('issues','Failed or uncertain',current.filter(j=>['failed','uncertain'].includes(j.state)&&!recovering.includes(j)))}
         ${group('history','Past assignments',past.filter(j=>j.superseded&&!runDecision(g,j.id)||!['review','blocked','failed','uncertain'].includes(j.state)))}
+        ${lessonHistory(g)}
         </section>`;
 }
 function dawn(g:Guild,ctx:UIContext) {
@@ -519,7 +522,7 @@ function codex(g:Guild,ctx:UIContext) {
         ${modelFields(g,a,'defaults')}
         <p>Codex automatically picks up new and existing open issues assigned to agents, including assignments waiting for a connection. This sends task details to your runner and uses your connected account. Turn this off to stop automatic starts.</p>
         ${check('background','Allow background work on assignments',a.background)}
-        ${check('autoClose','Allow eligible tasks to close without my review',a.autoClose)}
+        ${delegationFields(g)}
         ${submit('Save defaults')}</form></article>
         </div><aside class="g-stack"><article class="g-card"><h3>Run preferences</h3>
         <p>A one-time setting overrides the agent profile. Unset fields inherit your Codex defaults. If reasoning is unset everywhere, Dayguild uses the selected model’s default.</p>
@@ -531,8 +534,8 @@ function profiles(g:Guild,ctx:UIContext) {
     const resources=[agents.find(r=>r.id==='dawn')||{id:'dawn',name:'Dawn',role:''},...agents.filter(r=>r.id!=='dawn')];
     const hiring=g.owner?`<article class="g-card"><h2>Virtual hiring</h2>
         <form data-op="hiring">
-        ${check('enabled','Allow Dawn to propose virtual agents',g.hiringEnabled===true)}
-        <p>When a task needs a role your guild lacks, Dawn can propose a specialist in <a href="#decisions">Decisions</a>. Each hire needs your approval before Dayguild creates a shared agent and assigns the task.</p>
+        ${check('enabled',g.assistant.delegated?'Allow Dawn to hire virtual agents automatically':'Allow Dawn to propose virtual agents',g.hiringEnabled===true)}
+        <p>${g.assistant.delegated?'You delegated reviews to Dawn. When a role is missing, Dawn can create one shared specialist per eligible assignment, including current proposals, without asking you. Agents get no extra access.':'Dawn can propose a missing specialist in <a href="#decisions">Decisions</a>. Each hire needs your approval unless you also <a href="#codex/defaults">delegate reviews to Dawn</a>.'}</p>
         ${submit('Save hiring settings')}</form></article>`:'';
     return `<div class="g-stack">${hiring}${resources.map(r=>{
         const profile = g.profiles.find(p=>p.resourceId===r.id);
@@ -755,6 +758,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
         }
     }
     draw(current);
+    if(page==='codex'&&globalThis.location?.hash==='#codex/defaults')root.querySelector('[data-op=config]')?.closest('article')?.scrollIntoView({block:'start'});
     if(page==='guild'&&globalThis.location?.hash?.startsWith('#guild/'))root.querySelector<HTMLInputElement>('form[data-op=invite] [name=email]')?.focus();
     refreshCurrent = ()=>{
         if(guild && !signal.aborted){
@@ -810,6 +814,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
     root.addEventListener('change',event=>{
         const target = event.target as HTMLInputElement;
         if(target.name==='projectId'&&target.form?.dataset.op==='invite')syncInvitation(target.form);
+        if(target.form?.dataset.op==='config'&&['background','delegated'].includes(target.name))syncDelegation(target.form,target.name);
         const el = target.closest<HTMLElement>('.g-model');
         if(el) updateModel(shown,el);
     },{signal});
@@ -858,6 +863,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
             }
             if (op==='native') {nativeRequest(!nativeEnabled());return;}
             const warnings:Record<string,string> = {
+                forget:'Forget this project lesson for future work? Past runs will remain.',
                 'memory-clear':'Stop sending this note with future chats and tasks? Previous responses and task history will remain.',
                 remove:'Remove this member’s access to the guild?',disconnect:'Disconnect Codex on all runners and stop new work?',
                 unpair:'Unpair all runners? Each computer will need to be paired again.',approve:'Approve this result after reviewing the work?',
@@ -865,7 +871,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                 switch:'Switch guilds and leave this workspace?',cancel:g.jobs.some(j=>j.id===id&&j.recovery)?'Stop automatic recovery for this assignment?':'Cancel this run?'
             };
             const drafts = Array.from(root.querySelectorAll('form[data-dirty=true]')).filter(item=>item!==form);
-            const incremental=['steer','answer','discover','cancel','approve','retry','chat'].includes(op)||op.startsWith('thread-');
+            const incremental=['correct','forget','steer','answer','discover','cancel','approve','retry','chat'].includes(op)||op.startsWith('thread-');
             if(!incremental&&drafts.length && !await confirmDialog('Discard other unsaved changes?', 'This action refreshes the page. Other unsaved entries on this page will be lost.', 'Discard'))return;
             if(op==='thread-archive')warnings[op]='Archive this conversation? You can restore it later.';
             if(op==='thread-compact')warnings[op]='Summarize earlier context? This uses your connected account’s allowance and may omit details.';
@@ -929,7 +935,8 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                     await post(op,{enabled:data.has('enabled'),version:g.hiringVersion||0});
                     break;
                 case 'profile':await post(op,{resourceId:id,instructions:get('instructions'),...preference});break;
-                case 'config':await post(op,{...preference,background:data.has('background'),autoClose:data.has('autoClose')});break;
+                case 'config':await post(op,{...preference,...delegationConfig(g.assistant,data)});break;
+                case 'correct':case 'forget':await post('job',feedbackPayload(guild,op,id,data));break;
                 case 'invite':{
                     const projectId=get('projectId');
                     if(!projectId)throw new Error('Choose a project or a Guild editor invitation.');
@@ -960,7 +967,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                 const unchanged=!Array.from(new FormData(form)).some(([name,value])=>value!==(name==='answer0'?draftAnswer:data.get(name)));
                 if(!incremental||unchanged){
                     form.removeAttribute('data-dirty');
-                    if(op==='chat'||op==='steer'||op==='answer')form.reset();
+                    if(op==='chat'||op==='steer'||op==='answer'||op==='correct')form.reset();
                     if(op==='chat'){
                         delete form.dataset.draftThread;
                         form.querySelectorAll<HTMLElement>('.g-model').forEach(el=>{
@@ -980,6 +987,8 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                 const posted=sentId;
                 if(incremental)refreshCurrent?.();
                 else draw(next);
+                if(op==='correct')toast('Fix queued. Lesson saved under My project lessons.');
+                if(op==='forget')toast('Lesson removed from future work.');
                 if(page==='dawn/chat'&&(op==='chat'||op==='thread-new'||op==='thread-resume')){
                     const editor=root.querySelector<HTMLTextAreaElement>('[data-op=chat] textarea[name=text]');
                     // A follow-up already being typed belongs to the chat just created.
@@ -1065,8 +1074,18 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
         if(target)void execute(target.dataset.guildAction!,target.dataset.id||'');
     },{signal});
     if(page==='dawn' && typeof location!=='undefined'){
-        const run=/^#dawn\/run\/([a-z0-9_-]+)$/i.exec(location.hash)?.[1];
-        if(run)showRun(run);
+        const run=/^#dawn\/run\/([a-z0-9_-]+)(\/correct)?$/i.exec(location.hash);
+        if(run){
+            showRun(run[1]);
+            if(run[2]){
+                const field=root.querySelector<HTMLTextAreaElement>(`[data-run="${CSS.escape(run[1])}"] [data-op=correct] textarea`);
+                if(field){
+                    field.closest('details')!.open=true;
+                    field.focus({preventScroll:true});
+                    field.form?.scrollIntoView({block:'center'});
+                }
+            }
+        }
         if(location.hash==='#dawn/activity')root.querySelector<HTMLElement>('[data-work-activity]')?.scrollIntoView({block:'start'});
     }
 }

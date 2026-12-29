@@ -6,9 +6,32 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestHookDiscoveryProjection(t *testing.T) {
+	var f Features
+	for _, h := range []hookEntry{
+		{EventName: "sessionStart", TrustStatus: "trusted", Enabled: true},
+		{EventName: "preToolUse", TrustStatus: "managed", Enabled: true},
+		{EventName: "postToolUse", TrustStatus: "untrusted", Enabled: true},
+		{EventName: "interrupt", TrustStatus: "modified", Enabled: true},
+		{EventName: "stop", TrustStatus: "trusted"},
+		{EventName: "/private/location", TrustStatus: "trusted", Enabled: true},
+	} {
+		f.addHook(h)
+	}
+	if f.EnabledHooks != 2 || !slices.Equal(f.Hooks, []string{"sessionStart", "preToolUse", "postToolUse (untrusted)", "interrupt (modified)", "stop (off)"}) {
+		t.Fatal("unexpected hook projection", f.Hooks)
+	}
+	data, _ := json.Marshal(f)
+	if strings.Contains(string(data), "EnabledHooks") || strings.Contains(string(data), "private") {
+		t.Fatal("private hook data in member response")
+	}
+}
 
 func TestSignedOutDiscovery(t *testing.T) {
 	if os.Getenv("DAYGUILD_TEST_CLI") != "1" {

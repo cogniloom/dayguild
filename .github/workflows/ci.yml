@@ -135,3 +135,11 @@ jobs:
           check-latest: true
       - run: go test -mod=vendor -count=1 ./cmd/dayguild-worker ./internal/codex ./internal/studio
       - run: go build -mod=vendor -trimpath ./cmd/dayguild-worker
+      - name: Verify the bundled Codex app server with isolated profiles
+        if: runner.os == 'Linux'
+        run: |
+          bundle="$RUNNER_TEMP/connect"
+          python3 cmd/dayguild-worker/package.py --fetch "$RUNNER_TEMP/codex" "$bundle" linux-amd64
+          tar -xzf "$bundle/linux-amd64.tar.gz" -C "$bundle"
+          export PATH="$bundle/Dayguild Connect:$PATH"
+          DAYGUILD_TEST_NATIVE=1 go test -mod=vendor -race -count=1 -run '^TestNative(Chat|Agent)MCP$' ./internal/codex

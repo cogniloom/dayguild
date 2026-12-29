@@ -27,3 +27,13 @@ func TestDefaultProfileAndLocalChoice(t *testing.T) {
 		t.Fatal("caller supplied home")
 	}
 }
+
+func TestToolSummaryUsesLocalCounts(t *testing.T) {
+	f := &codex.Features{
+		MCP: []string{"private-server"}, CallableApps: 2, EnabledPlugins: 3,
+		EnabledSkills: 4, EnabledHooks: 5,
+	}
+	if got := toolSummary(f); got != "Reported by Codex · MCP servers 1 · callable apps 2 · enabled plugins 3 · enabled skills 4 · enabled trusted or managed hooks 5" {
+		t.Fatal(got)
+	}
+}

@@ -1,4 +1,4 @@
-import { assignmentSummary, usageWait, type Guild, type Run } from './guild-state.js';
+import { assignmentSummary, recommendedChoice, usageWait, type Guild, type Run } from './guild-state.js';
 import { esc, icon } from './ui.js';
 
 const status=(name:string)=>esc(name.replace(/([a-z])([A-Z])/g,'$1 $2').replaceAll('_',' ').toLowerCase());
@@ -31,7 +31,7 @@ export function liveControls(job:Run){
     const one=q?.questions.length===1?q.questions[0]:undefined;
     if(q&&one?.options?.length)return `<form class="g-question" data-op="answer" data-id="${esc(job.id)}" data-turn="${esc(job.turnRef)}" data-request="${esc(q.requestId)}">
         <fieldset><legend>${esc(one.header)}</legend><h2>${esc(one.question)}</h2>
-        <div class="dg-options">${one.options.map(opt=>`<button type="submit" class="dg-choice" name="choice0" value="${esc(opt.label)}">
+        <div class="dg-options">${one.options.map((opt,n)=>`<button type="submit" class="dg-choice" ${recommendedChoice(opt.label,n)?'data-recommended':''} name="choice0" value="${esc(opt.label)}">
             <span><strong>${esc(opt.label)}</strong>${opt.description?`<small>${esc(opt.description)}</small>`:''}</span>${icon('arrow')}</button>`).join('')}</div>
         <small>Choose once to send your answer to the runner and model.</small>
         <details><summary>Write a different answer or add a note</summary><label class="field">Your answer<textarea rows="2" name="answer0"></textarea></label>
@@ -117,11 +117,11 @@ export function runnerTools(g:Guild){
     const a=g.assistant;
     if(!a.paired)return '';
     const f=a.features;
-    const categories=['skills','plugins','apps','mcp','profiles','providers','features','warnings'] as const;
-    const labels=['Skills','Plugins','Apps','Model Context Protocol servers','Profiles','Model providers','Features','Warnings'];
+    const categories=['skills','hooks','plugins','apps','mcp','profiles','providers','features','warnings'] as const;
+    const labels=['Skills','Hooks','Plugins','Apps','Model Context Protocol servers','Profiles','Model providers','Features','Warnings'];
     return `<article class="g-card"><h2>Runner tools</h2>
       <p>Discover what your ${a.mode==='byok'?'hosted':'personal'} runner reports. Listed tools may still need setup or authorization.</p>
-      <p>Updated runners give Dawn, specialists and QA on-demand Dayguild access. ${a.mode==='byos'?'Connect also uses your enabled Codex apps, MCP servers, plugins and skills when the user and workspace match, including for background tasks.':'Hosted runners use the tools available to your API connection.'}</p>
+      <p>Updated runners give Dawn, specialists and QA on-demand Dayguild access. ${a.mode==='byos'?'Every session can use the enabled tools, hooks, plugins and skills in your matching Codex profile, including background tasks and private briefs. Access depends on the session’s permissions.':'Hosted runners use the tools available to your API connection.'}</p>
       ${a.mode==='byos'?`<details data-panel="profile"><summary>Choose a Codex profile</summary>
        <p>Run <code>dayguild tools status</code> on this computer to check which profile is active. To use only your separate Connect profile, run <code>dayguild tools paired</code>. Restore the default with <code>dayguild tools profile</code>. Changing profiles restarts Connect. Wait until it is idle.</p></details>`:''}
       ${a.online&&a.connected?button('Discover runner tools','discover'):'<small>Connect your runner to discover tools.</small>'}
@@ -265,7 +265,8 @@ function idleHint(g:Guild) {
     if(recovery)return recoveryHint(recovery);
     const counts=g.assignmentCounts;
     if(!counts)return '';
-    if(g.attention?.length)return 'Open Needs you to unblock agents or review results.';
+    if(g.attention?.length)return 'Open Needs you to see what’s still missing.';
+    if(a.delegated)return a.autonomy?'Dawn handles eligible blockers and independent reviews.':'Delegated reviews require autonomy on a connected runner.';
     if(counts.blocked)return 'If an agent needs evidence, add the missing details in a task comment.';
     if(counts.uncertain||counts.failed)return 'Check the last result before retrying a task.';
     if(counts.review)return 'Review the results under Agent assignments.';

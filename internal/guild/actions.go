@@ -177,7 +177,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 		if e = decodeBody(w, r, &x); e != nil {
 			return e
 		}
-		if (op == "pair" || op == "control" || op == "chat" || op == "job" && x.Action == "prepare") && !s.exempt[p.ID] && !s.limit("work/"+p.ID, 18) {
+		if (op == "pair" || op == "control" || op == "chat" || op == "job" && (x.Action == "prepare" || x.Action == "correct")) && !s.exempt[p.ID] && !s.limit("work/"+p.ID, 18) {
 			return busy()
 		}
 		if op == "pair" && x.Mode == "byok" && s.c.HostToken == "" {

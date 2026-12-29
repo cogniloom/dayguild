@@ -5,6 +5,7 @@ import "time"
 // The inbox is a projection of current private work. Never publish raw
 // GuildJobs (worker credentials, private replies and recovery receipts).
 type guildAttentionDetail struct {
+	guildRecommendation
 	Brief         *guildBrief `json:"brief,omitempty"`
 	WorkspaceWait string      `json:"workspaceWait,omitempty"`
 	NeedsSource   bool        `json:"needsSource,omitempty"`
@@ -36,16 +37,31 @@ func (t *Tx) attentionDetail(p Principal, a *GuildPrivate, j *GuildJob, recovery
 	var wait string
 	switch j.State {
 	case "queued":
+		if j.AutonomyRole != "" && !a.hasAutonomousRunner(now) {
+			wait = "Start Dayguild Connect with autonomous execution enabled so the team can continue."
+		}
+		if j.Workspace != nil {
+			wait = "The original checkout is no longer linked. Check the last run before moving this task to another checkout."
+		}
 		for _, h := range a.Workspaces {
 			for _, link := range h.Links {
 				if link.ProjectID != j.projectID(t) {
 					continue
+				}
+				if j.Workspace != nil {
+					route := workspaceAffinity{h.InstallationID, link.ProjectID, link.SourceID, h.Runner, link.Isolated}
+					if *j.Workspace != route {
+						continue
+					}
+					wait = ""
 				}
 				switch {
 				case !a.workspaceConnected(h.Runner) || now-h.Seen > workspaceFresh:
 					wait = "Start Dayguild Connect on the computer linked to this project."
 				case h.Isolation != link.Isolated:
 					wait = "Restore the checkout mode used for this project in Dayguild Connect."
+				case j.AutonomyRole != "" && (!a.hasAutonomousRunner(now) || !a.runnerAutonomy(h.Runner) || a.runnerRecovery(h.Runner) == "unavailable"):
+					wait = "Enable autonomous execution in Dayguild Connect on the computer linked to this project."
 				case !h.has(link.SourceID):
 					wait = "The linked folder is unavailable. Reconnect it or choose another folder."
 				}
@@ -78,7 +94,7 @@ func (t *Tx) attentionDetail(p Principal, a *GuildPrivate, j *GuildJob, recovery
 	if j.waitingForConnection() && a.Config.Connected && a.Config.Background && a.Config.Paired && a.Config.Online {
 		return nil
 	}
-	if a.hasAutonomousRunner(now) && (j.State == "review" && j.AutonomyRole != "qa" || j.State == "blocked" && j.coordinatorCandidate(r)) {
+	if a.hasAutonomousRunner(now) && (j.nextReview(a) || j.needsCoordinator(a, r)) {
 		if task, actor := t.autonomyEligible(j, a); task != nil && (j.State == "review" || t.canCoordinate(actor)) {
 			return nil
 		}
@@ -87,9 +103,18 @@ func (t *Tx) attentionDetail(p Principal, a *GuildPrivate, j *GuildJob, recovery
 	if err != nil || !t.canEntity(p, "resource", mustJSON(agent), false) {
 		return nil
 	}
+	var advice guildRecommendation
+	if j.State == "blocked" && j.RequireReason && j.AwaitEvidence {
+		advice, _ = recommendation(j.Text)
+	}
+	canUpdate := p.TokenID == "" && p.TokenScope == "" && t.canResumeOnComment(j, p.ID)
+	if !canUpdate {
+		advice.SuggestedReply = ""
+	}
 	return &guildAttentionDetail{
-		WorkspaceWait: wait, NeedsSource: j.needsSource(), Version: j.Version, RecordVersion: r.Version, Key: r.Key, Title: r.Title, AgentName: agent.Name,
-		AwaitEvidence: p.TokenID == "" && p.TokenScope == "" && t.canResumeOnComment(j, p.ID),
+		guildRecommendation: advice,
+		WorkspaceWait:       wait, NeedsSource: j.needsSource(), Version: j.Version, RecordVersion: r.Version, Key: r.Key, Title: r.Title, AgentName: agent.Name,
+		AwaitEvidence: canUpdate,
 	}
 }
 

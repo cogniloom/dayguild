@@ -28,10 +28,7 @@ var (
 	errRPC     = errors.New("Codex rejected the request")
 )
 
-const (
-	chatMCPEnv  = "DAYGUILD_CHAT_MCP_TOKEN"
-	chatMCPPath = "/guild/worker/mcp"
-)
+const chatMCPPath = "/guild/worker/mcp"
 
 // Codex merges CLI overrides with saved server entries. Check the effective
 // configuration before opening or resuming a thread and starting its tools.
@@ -39,11 +36,13 @@ func (s *server) checkChatMCP(ctx context.Context, origin string) error {
 	var settings struct {
 		Config struct {
 			Servers map[string]struct {
-				URL     string
-				Enabled bool
-				Bearer  string          `json:"bearer_token_env_var"`
-				Tools   []string        `json:"enabled_tools"`
-				Helper  json.RawMessage `json:"http_headers_helper"`
+				URL        string
+				Enabled    bool
+				Bearer     string            `json:"bearer_token_env_var"`
+				Tools      []string          `json:"enabled_tools"`
+				Helper     json.RawMessage   `json:"http_headers_helper"`
+				Headers    map[string]string `json:"http_headers"`
+				EnvHeaders map[string]string `json:"env_http_headers"`
 			} `json:"mcp_servers"`
 		}
 	}
@@ -55,10 +54,29 @@ func (s *server) checkChatMCP(ctx context.Context, origin string) error {
 		name, tools = "dayguild_run", []string{"project_status", "dayguild_tools", "dayguild_call"}
 	}
 	lookup := settings.Config.Servers[name]
-	if !s.agentMCP && len(settings.Config.Servers) != 1 || !lookup.Enabled || lookup.URL != origin+chatMCPPath ||
-		lookup.Bearer != chatMCPEnv || !slices.Equal(lookup.Tools, tools) || len(lookup.Helper) != 0 {
+	if !lookup.Enabled || lookup.URL != origin+chatMCPPath ||
+		lookup.Bearer != "" || !slices.Equal(lookup.Tools, tools) || len(lookup.Helper) != 0 ||
+		len(lookup.Headers) != 0 || len(lookup.EnvHeaders) != 0 {
 		return errors.New("Codex did not confirm the Dayguild tools. Check the Connect profile")
 	}
+	return nil
+}
+
+// Thread overrides travel only over the private app-server stdio channel.
+// Neither the worker credential nor the lease belongs in process arguments,
+// inherited hook/shell environments, prompts or saved user configuration.
+func (s *server) bindChatMCP(ctx context.Context, p object, origin, token string) error {
+	if err := s.checkChatMCP(ctx, origin); err != nil {
+		return err
+	}
+	name, tools, startup, timeout := "dayguild", []string{"project_status"}, 5, 15
+	if s.agentMCP {
+		name, tools, startup, timeout = "dayguild_run", []string{"project_status", "dayguild_tools", "dayguild_call"}, 10, 20
+	}
+	p["config"] = object{"mcp_servers": object{name: object{
+		"url": origin + chatMCPPath, "http_headers": object{"Authorization": "Bearer " + token},
+		"enabled": true, "enabled_tools": tools, "startup_timeout_sec": startup, "tool_timeout_sec": timeout,
+	}}}
 	return nil
 }
 
@@ -83,7 +101,6 @@ func (w *Worker) startWithInput(input bool) (*server, error) {
 }
 func (w *Worker) startSession(input bool, workspace string, job Job) (*server, error) {
 	reviewOnly, chatMCPToken := job.ReviewOnly, job.ChatMCPToken
-	tools := job.AgentMCP || job.Kind == "discover" || job.Kind == "thread" && job.PersonalTools
 	store := "file"
 	if w.Mode == "byok" {
 		store = "ephemeral"
@@ -92,32 +109,20 @@ func (w *Worker) startSession(input bool, workspace string, job Job) (*server, e
 	if w.profileHome == "" {
 		args = append(args, "-c", "cli_auth_credentials_store=\""+store+"\"")
 	}
-	disabled := []string{"multi_agent", "apps", "plugins", "hooks", "in_app_browser"}
-	if tools {
-		// Use Codex's own plugin, skill, app, MCP, browser and agent
-		// configuration. Interactive desktop lifecycle hooks do not apply
-		// to unattended work. Never pass the run credential into a shell.
-		disabled = []string{"hooks"}
-		args = append(args, "-c", `shell_environment_policy.exclude=["DAYGUILD_*"]`)
-	}
+	// All turns inherit Codex's configured tools and hook trust decisions.
+	// The separate local execution grant still controls shell access.
 	if job.AgentMCP {
 		endpoint, _ := json.Marshal(w.URL + chatMCPPath)
-		args = append(args, "-c", `mcp_servers={dayguild_run={enabled=true,url=`+string(endpoint)+`,bearer_token_env_var="`+chatMCPEnv+`",enabled_tools=["project_status","dayguild_tools","dayguild_call"],startup_timeout_sec=10,tool_timeout_sec=20}}`)
+		args = append(args, "-c", `mcp_servers={dayguild_run={enabled=true,url=`+string(endpoint)+`,enabled_tools=["project_status","dayguild_tools","dayguild_call"],startup_timeout_sec=10,tool_timeout_sec=20}}`)
 	} else if chatMCPToken != "" {
 		// The origin comes exclusively from the validated pairing. The lease
 		// secret belongs to this process, never the command line or TOML.
 		endpoint, _ := json.Marshal(w.URL + chatMCPPath)
-		args = append(args, "-c", `mcp_servers={dayguild={url=`+string(endpoint)+`,bearer_token_env_var="`+chatMCPEnv+`",enabled_tools=["project_status"],startup_timeout_sec=5,tool_timeout_sec=15}}`,
+		args = append(args, "-c", `mcp_servers={dayguild={url=`+string(endpoint)+`,enabled_tools=["project_status"],startup_timeout_sec=5,tool_timeout_sec=15}}`,
 			"-c", "mcp_optional_startup_grace_ms=0", "-c", `shell_environment_policy.inherit="none"`)
-		disabled = append(disabled, "view_image", "image_generation", "browser_use", "shell_snapshot", "multi_agent_v2", "goals")
 	}
 	if workspace == "" {
-		disabled = append(disabled, "shell_tool", "unified_exec")
-		if tools {
-			args = append(args, "-c", `web_search="live"`)
-		} else {
-			args = append(args, "-c", `web_search="disabled"`)
-		}
+		args = append(args, "--disable", "shell_tool", "--disable", "unified_exec")
 	} else {
 		// Select a named workspace-write profile so account state and other
 		// projects are outside the ordinary file read scope as well as writes.
@@ -128,9 +133,7 @@ func (w *Worker) startSession(input bool, workspace string, job Job) (*server, e
 			profile, access = "dayguild-review", "read"
 		}
 		grants := `":minimal"="read", ":workspace_roots"="` + access + `", ":tmpdir"="write"`
-		if tools {
-			grants += w.skillGrants()
-		}
+		grants += w.skillGrants()
 		if runtime.GOOS == "linux" {
 			// Codex re-executes itself in the Linux sandbox. A bundled copy
 			// outside the system paths must remain readable, unlike the rest
@@ -149,16 +152,10 @@ func (w *Worker) startSession(input bool, workspace string, job Job) (*server, e
 		args = append(args, "-c", `web_search="live"`, "-c", `default_permissions="`+profile+`"`,
 			"-c", "permissions."+profile+".filesystem={ "+grants+" }")
 	}
-	for _, feature := range disabled {
-		args = append(args, "--disable", feature)
-	}
 	if input {
 		args = append(args, "--enable", "default_mode_request_user_input")
 	}
 	c := exec.Command(w.Executable, args...)
-	if chatMCPToken != "" {
-		c.Env = []string{chatMCPEnv + "=" + chatMCPToken}
-	}
 	c.Dir = filepath.Join(w.State, "work")
 	in, err := c.StdinPipe()
 	if err != nil {

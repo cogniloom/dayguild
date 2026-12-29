@@ -43,23 +43,25 @@ type GuildDevice struct {
 	Code string `json:"code"`
 }
 type GuildConfig struct {
-	PendingSignIn bool            `json:"pendingSignIn,omitempty"`
-	Recovery      string          `json:"recovery,omitempty"`
-	Parallelism   int             `json:"parallelism,omitempty"`
-	Autonomy      bool            `json:"autonomy,omitempty"`
-	LiveSupported bool            `json:"liveSupported,omitempty"`
-	Features      *codex.Features `json:"features,omitempty"`
-	Mode          string          `json:"mode"`
-	Background    bool            `json:"background"`
-	AutoClose     bool            `json:"autoClose"`
-	Connected     bool            `json:"connected"`
-	Model         string          `json:"model"`
-	Effort        string          `json:"effort"`
-	Online        bool            `json:"online"`
-	Paired        bool            `json:"paired"`
-	Device        *GuildDevice    `json:"device,omitempty"`
-	Models        []GuildModel    `json:"models"`
-	RateLimits    json.RawMessage `json:"rateLimits,omitempty"`
+	PendingSignIn     bool            `json:"pendingSignIn,omitempty"`
+	Recovery          string          `json:"recovery,omitempty"`
+	Parallelism       int             `json:"parallelism,omitempty"`
+	Autonomy          bool            `json:"autonomy,omitempty"`
+	LiveSupported     bool            `json:"liveSupported,omitempty"`
+	Features          *codex.Features `json:"features,omitempty"`
+	Mode              string          `json:"mode"`
+	Background        bool            `json:"background"`
+	AutoClose         bool            `json:"autoClose"`
+	Delegated         bool            `json:"delegated"`
+	DelegationVersion int64           `json:"delegationVersion"`
+	Connected         bool            `json:"connected"`
+	Model             string          `json:"model"`
+	Effort            string          `json:"effort"`
+	Online            bool            `json:"online"`
+	Paired            bool            `json:"paired"`
+	Device            *GuildDevice    `json:"device,omitempty"`
+	Models            []GuildModel    `json:"models"`
+	RateLimits        json.RawMessage `json:"rateLimits,omitempty"`
 }
 type GuildPush struct {
 	Platform string `json:"platform,omitempty"`
@@ -104,6 +106,7 @@ type personalRunner struct {
 // Runners is populated on the second pairing. Index zero is the original
 // worker, including for conversations and leases stored before this upgrade.
 type GuildPrivate struct {
+	Lessons    []guildLesson      `json:",omitempty"`
 	Workspaces []workspaceCatalog `json:",omitempty"`
 	Runners    []personalRunner   `json:",omitempty"`
 	runner     int                // selected by authentication, never persisted
@@ -384,13 +387,13 @@ func (t *Tx) guildCommit() error {
 				oldIDs[a] = true
 			}
 		}
-		var handoff *GuildJob
+		handoffs := map[string]*GuildJob{}
 		for _, j := range all[GuildJob](tx, guildRun) {
 			if j.RecordID != id {
 				continue
 			}
 			if j.State == "handed_off" && j.SourceVersion == r.Version-1 && j.Owner == t.actor.ID && j.HandoffID != "" {
-				handoff = j
+				handoffs[j.HandoffID] = j
 			}
 			// An unstarted assignment may follow edits by the original member.
 			// Never replace a live turn's snapshot or approve a stale result.
@@ -468,12 +471,21 @@ func (t *Tx) guildCommit() error {
 			}
 			person := tx.personal(u.ID)
 			job := assignmentJob(u.ID, r, id)
+			if old != nil && tx.closedTask(old) && len(person.Lessons) > 0 && person.Lessons[0].RecordID == r.ID {
+				lesson := person.Lessons[0]
+				if prior, err := get[GuildJob](tx, guildRun, lesson.ID); err == nil && prior.SourceVersion+2 == r.Version && prior.Version == lesson.Version {
+					job.CorrectionFrom = prior.ID
+				}
+			}
 			var trail []string
-			if handoff != nil && handoff.HandoffID == id {
+			if handoff := handoffs[id]; handoff != nil {
 				job.Workspace = handoff.Workspace
 				job.HandoffFrom = handoff.ID
 				job.RequireReview = handoff.RequireReview
 				job.Coordinated = handoff.Coordinated
+				if handoff.DelegationVersion > 0 {
+					job.PriorTurns = handoff.PriorTurns + handoff.Turns
+				}
 				trail = handoff.Trail
 				job.Trail = append(append([]string{}, trail...), id)
 			}
@@ -668,6 +680,7 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 		}
 		type publicJob struct {
 			*guildAttentionDetail
+			CanCorrect           bool            `json:"canCorrect,omitempty"`
 			Recovery             string          `json:"recovery,omitempty"`
 			RecoveryCount        int             `json:"recoveryCount,omitempty"`
 			RecoverAt            int64           `json:"recoverAt,omitempty"`
@@ -795,6 +808,10 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 				Model: j.Model, Effort: j.Effort, ProjectID: projectID, ProjectName: projectName, ProjectCreated: j.ProjectCreated, HandoffName: handoff, WaitingForBackground: j.waitingForConnection(), UpdatedAt: j.UpdatedAt, QueuePosition: positions[j.ID],
 				Followup: j.Question != nil && t.isDecisionFollowup(j), TurnRef: j.TurnRef, Activity: j.Activity, Question: j.Question, Interactive: j.Interactive, Pending: pending, ConversationID: j.ConversationID, ID: j.ID, Kind: j.Kind, State: j.State, AgentID: j.AgentID, RecordID: j.RecordID, Input: j.Input, Text: j.Text, At: j.At}
 			if inHistory {
+				if r, _ := t.correctionTarget(p, j, latest); r != nil {
+					job.CanCorrect = true
+					job.guildAttentionDetail = &guildAttentionDetail{Version: j.Version, RecordVersion: r.Version, Key: r.Key, Title: r.Title}
+				}
 				remaining[bucket]--
 				jobs = append(jobs, job)
 			}
@@ -848,6 +865,7 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 		notices = visibleNotices
 		out = map[string]any{"decisions": pending, "decisionFollowups": followups, "answeredDecisions": answered, "assignmentCounts": assignments, "jobCounts": counts, "threads": a.publicThreads(), "memoryNote": a.MemoryNote, "id": s.TenantID, "userId": p.ID, "owner": p.IsAdmin(), "name": d.Name, "members": members, "limits": s.Store.guild, "setup": d, "assistant": a.Config, "pairBackground": a.BackgroundPreference == nil || *a.BackgroundPreference, "profiles": a.Profiles, "jobs": jobs, "notifications": notices, "emailEnabled": a.EmailEnabled, "pushEnabled": len(a.Push) > 0}
 		out["attention"] = attention
+		out["lessons"] = t.visibleLessons(p, a, "")
 		out["hiringEnabled"], out["hiringVersion"] = a.HiringEnabled, a.HiringVersion
 		return nil
 	})

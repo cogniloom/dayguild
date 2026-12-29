@@ -1,6 +1,7 @@
 import { openDecision } from './decisions.js';
 import { guild } from './guild.js';
 import { runLabel, queueReason } from './guild-runs.js';
+import { runAgent } from './guild-state.js';
 import { command } from './api.js';
 import { applyFieldControls, protectedEdit } from './field-access.js';
 import type { UIContext, WorkRecord, ComputedRecord, Detail, Base, Field, SavedView, Filter, Resource, QueryResult, Schedule, Baseline, TimeEntry, Status } from './types.js';
@@ -172,8 +173,9 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
             const waiting=current?.attention?.find(j=>j.recordId===r.id);
             if(waiting&&!waiting.waitingForBackground){
                 panel.hidden=false;
-                const body=`<strong>${waiting.state==='review'?'Ready for approval':waiting.needsSource?'Project files needed':'Agent stopped'} · ${esc(waiting.agentName)}</strong>
-                    <p>${esc(waiting.text.slice(0,240))}${waiting.text.length>240?'…':''}</p>
+                const message=waiting.recommendation||waiting.text;
+                const body=`<strong>${waiting.state==='review'?'Ready for approval':waiting.needsSource?'Project files needed':'Agent stopped'} · ${esc(runAgent(waiting,waiting.agentName))}</strong>
+                    <p>${esc(message.slice(0,240))}${message.length>240?'…':''}</p>
                     <a class="btn small" href="#attention/${encodeURIComponent(waiting.id)}" target="_blank" rel="noopener">See next steps ↗</a>`;
                 if(panel.innerHTML!==body)panel.innerHTML=body;
                 return;
@@ -181,13 +183,14 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
             if(!current||!jobs.length){panel.hidden=true;panel.replaceChildren();return;}
             panel.hidden=false;
             const latest=jobs.find(j=>j.state==='running')||jobs[0];
-            const name=ctx.boot.resources.find(a=>a.id===latest.agentId)?.name||'Agent';
+            const name=runAgent(latest,ctx.boot.resources.find(a=>a.id===latest.agentId)?.name||'Agent');
             const clue=queueReason(current,latest)||latest.question?.questions[0]?.question||
                 (latest.state==='running'&&latest.activity?.message)||latest.text;
             const body=`<strong>${esc(name)} · ${esc(runLabel(latest))}</strong>
                 ${clue?`<p>${esc(clue.slice(0,240))}${clue.length>240?'…':''}</p>`:''}
                 <small>Updated ${esc(new Date(latest.updatedAt||latest.at).toLocaleString())}</small>
-                <a class="btn small" href="#dawn/run/${encodeURIComponent(latest.id)}" target="_blank" rel="noopener">View run in Dawn ↗</a>`;
+                <a class="btn small" href="#dawn/run/${encodeURIComponent(latest.id)}" target="_blank" rel="noopener">View run in Dawn ↗</a>
+                ${latest.canCorrect&&latest.recordVersion===r.version?`<a class="btn small" href="#dawn/run/${encodeURIComponent(latest.id)}/correct" target="_blank" rel="noopener">Report a mistake ↗</a>`:''}`;
             if(panel.innerHTML!==body)panel.innerHTML=body;
         };
         update();

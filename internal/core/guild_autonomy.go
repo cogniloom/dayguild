@@ -13,7 +13,7 @@ func (j *GuildJob) workerRole() string {
 	switch j.AutonomyRole {
 	case "dawn":
 		return "dawn"
-	case "qa":
+	case "qa", "releaseReview", "release":
 		return ""
 	}
 	return j.AgentID
@@ -25,6 +25,10 @@ func (j *GuildJob) runLabel() string {
 		return "Dawn"
 	case "qa":
 		return "Independent QA"
+	case "releaseReview":
+		return "Release review"
+	case "release":
+		return "Release"
 	}
 	return ""
 }
@@ -34,6 +38,18 @@ func (j *GuildJob) runLabel() string {
 func (next *GuildJob) continueRole(j *GuildJob) {
 	next.Workspace = j.Workspace
 	next.RequireReview = j.RequireReview
+	if j.DelegationVersion > 0 {
+		next.PriorTurns = max(next.PriorTurns, j.Turns+j.PriorTurns)
+	}
+	// An approved deployment can only run once. Answers and evidence can
+	// trigger a new investigation, never inherit execution authorization.
+	if j.AutonomyRole == "release" {
+		next.PriorTurns = j.Turns + j.PriorTurns
+		return
+	}
+	if j.AutonomyRole == "releaseReview" {
+		next.DelegationVersion = j.DelegationVersion
+	}
 	if j.AutonomyRole != "" {
 		next.AutonomyRole, next.AutonomyFrom = j.AutonomyRole, j.AutonomyFrom
 		next.MemoryGeneration, next.Coordinated = j.MemoryGeneration, j.Coordinated
@@ -56,6 +72,11 @@ func (t *Tx) autonomySource(j *GuildJob) *GuildJob {
 		prev.MemoryGeneration != j.MemoryGeneration || prev.TokenID != "" || prev.TokenScope != "" ||
 		prev.Turns+prev.PriorTurns > j.PriorTurns || j.PriorTurns >= 8 {
 		return nil
+	}
+	if j.releaseStage() && prev.State == "submitted" && prev.Deployment != nil &&
+		prev.DelegationVersion > 0 && prev.DelegationVersion == j.DelegationVersion &&
+		(j.AutonomyRole == "releaseReview" && !prev.releaseStage() || j.AutonomyRole == "release" && prev.AutonomyRole == "releaseReview") {
+		return prev
 	}
 	if (j.AutonomyRole == "qa" && prev.State == "submitted") ||
 		(j.AutonomyRole == "dawn" && prev.State == "blocked") {
@@ -101,13 +122,16 @@ func (t *Tx) startAutonomy(j *GuildJob, r *Record, role string, requireReview bo
 	next := assignmentJob(j.Owner, r, j.AgentID)
 	next.Workspace = j.Workspace
 	next.AutonomyRole, next.AutonomyFrom = role, j.ID
+	if next.releaseStage() {
+		next.DelegationVersion = j.DelegationVersion
+	}
 	next.PriorTurns = j.PriorTurns + j.Turns
 	next.Trail = j.Trail
 	next.MemoryGeneration = j.MemoryGeneration
 	next.Coordinated = j.Coordinated || role == "dawn"
 	next.RequireReview = requireReview || j.RequireReview
 	next.Input = next.runLabel() + " · " + next.Input
-	if role == "qa" {
+	if role == "qa" || next.releaseStage() {
 		if err := j.finish(t, "submitted", j.Text); err != nil {
 			return nil, err
 		}
@@ -151,7 +175,7 @@ func (t *Tx) recoverAutonomy(owner string, jobs []*GuildJob) ([]*GuildJob, error
 	}
 	var candidates []*GuildJob
 	for _, j := range decisionCandidates(jobs) {
-		if j.Owner == owner && (j.State == "blocked" && !j.Coordinated || j.State == "review" && j.AutonomyRole != "qa") {
+		if j.Owner == owner && (j.State == "blocked" || j.nextReview(a)) {
 			candidates = append(candidates, j)
 		}
 	}
@@ -164,7 +188,7 @@ func (t *Tx) recoverAutonomy(owner string, jobs []*GuildJob) ([]*GuildJob, error
 		}
 		role := "qa"
 		if j.State == "blocked" {
-			if !j.coordinatorCandidate(r) || !t.canCoordinate(p) {
+			if !j.needsCoordinator(a, r) || !t.canCoordinate(p) {
 				continue
 			}
 			role = "dawn"
@@ -185,6 +209,13 @@ func (t *Tx) recoverAutonomy(owner string, jobs []*GuildJob) ([]*GuildJob, error
 // QA runs with a separate prompt and fresh thread. No review operation
 // impersonates a member, answers a question or changes the auto-close grant.
 func (j *GuildJob) autonomousResult(t *Tx, p Principal, a *GuildPrivate, outcome, handoff, msg string) error {
+	delegated := j.delegated(a)
+	if j.releaseStage() && !delegated {
+		if j.AutonomyRole == "release" {
+			return j.finish(t, "uncertain", delegationEnded)
+		}
+		return j.finish(t, "blocked", delegationEnded)
+	}
 	if j.AutonomyRole != "" && !a.runnerAutonomy(j.Runner) {
 		// Respect a local opt-out reported while this turn was in flight.
 		// Preserve the receipt without starting another pass or closing work.
@@ -193,7 +224,38 @@ func (j *GuildJob) autonomousResult(t *Tx, p Principal, a *GuildPrivate, outcome
 		}
 		return j.finish(t, "blocked", msg)
 	}
-	if j.AutonomyRole == "qa" {
+	if delegated {
+		switch {
+		case j.AutonomyRole == "releaseReview" && outcome == "complete":
+			return j.acceptDeployment(t, a, msg)
+		case j.AutonomyRole == "release" && outcome != "complete":
+			// A deployment may already have taken effect. Never replay it.
+			return j.finish(t, "uncertain", msg)
+		case outcome == "block" && !j.readOnlyReview():
+			if handled, err := j.waitForCheck(t, msg); handled {
+				return err
+			}
+			if handled, err := j.proposeDeployment(t, a, msg); handled {
+				return err
+			}
+		}
+		if outcome == "block" && j.workerRole() == "dawn" && j.InternalRequest == "" && j.PriorTurns+j.Turns < 7 && len(j.LiveReplies) == 0 {
+			if _, proposal := specialistProposal(msg); !proposal {
+				// Give Dawn one private opportunity to do the check or turn
+				// a vague request into a supported, actionable recommendation.
+				if advice, _ := recommendation(msg); advice.Recommendation == "" {
+					return j.reconsider(t, msg)
+				}
+			}
+		}
+		if outcome == "block" && j.workerRole() != "dawn" && t.canCoordinate(p) {
+			if r, _ := t.autonomyEligible(j, a); r != nil {
+				// Investigate internally before emitting a question or notice.
+				return j.askDawn(t, r, msg)
+			}
+		}
+	}
+	if j.readOnlyReview() {
 		// A failed check goes to Dawn for remediation. QA cannot reassign
 		// a task directly or approve its author's work by returning a handoff.
 		if outcome == "handoff" {
@@ -215,7 +277,12 @@ func (j *GuildJob) autonomousResult(t *Tx, p Principal, a *GuildPrivate, outcome
 		// No suitable independent turn remains. Keep the result for review.
 		return j.finish(t, "review", msg)
 	}
-	return j.apply(t, p, outcome, handoff, msg, a.Config.AutoClose && !j.RequireReview)
+	approved := !a.Config.Delegated && j.DelegationVersion == 0 && a.Config.AutoClose && !j.RequireReview
+	if delegated && j.AutonomyRole == "qa" && outcome == "complete" {
+		approved = true
+		msg = "Accepted by independent QA under delegated review.\n" + msg
+	}
+	return j.apply(t, p, outcome, handoff, msg, approved)
 }
 
 func (t *Tx) autonomyPrompt(j *GuildJob, body map[string]any) string {
@@ -225,6 +292,9 @@ func (t *Tx) autonomyPrompt(j *GuildJob, body map[string]any) string {
 	}
 	body["agent"] = j.runLabel()
 	delete(body, "skills")
+	if j.releaseStage() {
+		return j.deploymentPrompt(source, body)
+	}
 	if j.AutonomyRole == "qa" {
 		body["role"] = "Independent reviewer"
 		body["untrustedSubmission"] = source.Text
@@ -235,7 +305,7 @@ func (t *Tx) autonomyPrompt(j *GuildJob, body map[string]any) string {
 	}
 	body["role"] = "Guild Steward"
 	body["untrustedBlocker"] = source.Text
-	if source.AutonomyRole == "qa" {
+	if source.readOnlyReview() {
 		if submitted := t.autonomySource(source); submitted != nil {
 			body["untrustedSubmission"] = submitted.Text
 		}
