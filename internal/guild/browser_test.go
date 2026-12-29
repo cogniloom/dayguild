@@ -41,7 +41,7 @@ func TestBrowserAutomaticRecovery(t *testing.T) { runBrowserFixture(t, "recovery
 
 func TestBrowserAttentionVolume(t *testing.T) { runBrowserFixture(t, "attention-volume") }
 
-func TestBrowserFirstGoal(t *testing.T)   { runBrowserFixture(t, "first-goal") }
+func TestBrowserFirstGoal(t *testing.T)        { runBrowserFixture(t, "first-goal") }
 func TestBrowserNotificationFeed(t *testing.T) { runBrowserFixture(t, "notification-feed") }
 
 func TestBrowserDawnActions(t *testing.T) { runBrowserFixture(t, "dawn-actions") }
