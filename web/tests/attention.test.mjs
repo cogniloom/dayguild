@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {groups,attentionCall,nextStep,attentionSummary} from '../public/assets/attention.js';
+import {groups,attentionCall,nextStep,attentionSummary,exceptionDetail} from '../public/assets/attention.js';
+import {nextDecisionKey} from '../public/assets/decision-inbox.js';
 
 const row={state:'blocked',projectId:'one',projectName:'<b>Atlas</b>',awaitEvidence:true};
 test('group by action and project ID, prioritizing shared fixes',()=>{
@@ -23,6 +24,34 @@ test('held, uncertain and review results have separate actions',()=>{
     assert.equal(nextStep({...row,workspaceWait:'Missing folder'}),'offline');
     assert.equal(nextStep({...row,state:'review'}),'review');
     assert.equal(nextStep(row),'evidence');
+});
+
+test('delegated requests prioritize concrete, sendable replies and keep every action individual',()=>{
+    const task={...row,version:1,recordVersion:2,suggestedReply:'Use the backup lab.'};
+    const rows=[{...task,id:'files',needsSource:true,suggestedReply:undefined},
+        {...task,id:'disabled',workspaceWait:'Connect offline',awaitEvidence:false},
+        {...task,id:'placeholder',suggestedReply:'Use [preview link]'},
+        {...task,id:'first'},{...task,id:'second'}];
+    const delegated=groups(rows,'',true);
+    assert.deepEqual(delegated.map(b=>b.items[0].id),['first','second','disabled','files','placeholder']);
+    assert.ok(delegated.every(b=>b.items.length===1));
+    assert.equal(groups(rows)[0].kind,'offline');
+    const html=exceptionDetail({...task,suggestedReply:undefined},'',false,'');
+    assert.match(html,/id="needs-update"[\s\S]*Full report/);
+    assert.doesNotMatch(html,/data-select-all|data-prepare/);
+});
+
+test('delegated navigation skips new arrivals, filtered items and changed job or issue versions',()=>{
+    const task={...row,version:2,recordVersion:3,suggestedReply:'Use the test device.'};
+    const [a,b,c,d,other]=['a','b','c','d','other'].map(id=>({...task,id}));
+    const keys=rows=>groups(rows,'',true).map(b=>b.key);
+    const order=keys([a,b,c,d]);
+    const remaining=new Set(keys([other,{...b,version:3},{...c,recordVersion:4},d,a]));
+    assert.equal(nextDecisionKey(order,order[0],remaining),order[3]);
+    assert.equal(nextDecisionKey(order,order[3],remaining),order[0]);
+    remaining.delete(order[0]);
+    assert.equal(nextDecisionKey(order,order[3],remaining),'');
+    assert.equal(nextDecisionKey(order,keys([other])[0],remaining),'');
 });
 
 import {draftKey} from '../public/assets/attention.js';

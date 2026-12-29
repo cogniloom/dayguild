@@ -101,6 +101,12 @@ Question: Which date can you attend?
 
 Use the native options array for a live request. A blocked result may append labeled choices. The service keeps routine routing requests internal and allows at most one correction per assignment within the existing turn budget. A live correction needs an acknowledged interrupt and a confirmed stop. An uncertain stop never starts another turn. No correction records an answer or expands permissions. Direct member chats and required completion reviews have independent controls.
 
+## Giving Dawn a goal
+
+A signed-in owner with a fresh, empty Guild can send `{"quick":{"guildId":"…","version":1,"goal":"…","projectName":"…"}}` to `POST /guild/setup`. Use the current `setup.version`. The project name is optional and defaults to the first line. The goal can contain up to 1,800 UTF-8 bytes. The first project and a shared task assigned to Dawn are created together. A stale or repeated submission cannot duplicate the task. This does not enable background work, delegation, hiring or memory sharing. The step-by-step setup remains available, including for saved drafts.
+
+On Dawn, **Assign to Dawn** uses the normal `records.save` operation. It requires a writable, active project with a task type, a to-do status and no additional required fields. When several projects qualify the member chooses one. A longer goal is retained in the task description.
+
 ## Delegating reviews and fixes
 
 **Codex → My Codex defaults → Let Dawn handle reviews and fixes** is off by default for each member in each Guild. Send `delegated` with the current `assistant.delegationVersion` to `POST /guild/config`. Existing clients cannot opt in implicitly. Consent requires a paired personal connection and background work. Enabling delegation clears legacy automatic closure. A disconnected account or withdrawn background grant revokes delegation. A stale release or QA result cannot use a later grant.
@@ -112,6 +118,10 @@ For a deployment explicitly requested in the task, an agent can return `block` w
 If the owner also enables **Virtual hiring**, eligible current proposals and new Dawn proposals can be approved under that delegation. Existing specialist matching, hiring version, current grants, task version and handoff limits still apply. The private decision records the delegated hire and the trail permits at most one new virtual specialist per assignment.
 
 For an unavoidable member request, include `Recommendation: …` with a concrete reason and optionally `Suggested reply: …` as single lines after the question or dependency next step. These project to `recommendation` and `suggestedReply`. The user can submit or edit the reply. A suggestion never records an answer or approval on its own. A live single choice can be labelled `(recommended)` and keeps its exact native option.
+
+The delegated home screen can offer one editable private reply or shared task comment. Its audience and job, task and consent versions are pinned while the member edits. A successful send can reveal another unchanged request. It cannot answer that request. Ctrl or Command with Enter sends a prepared reply. Command approvals and hiring decisions keep their own controls. `GET /guild/me` reports `autonomousRunner` across connected computers so the last worker to poll cannot incorrectly signal that delegation is paused.
+
+Older single questions asking for routine build evidence or review of completed work can return to Dawn for investigation when delegation is on and an eligible runner is available. The member has given no answer to the old question. Explicit access requests, unresolved external approvals, ambiguous questions and exhausted attempts stay with the member. The inbox and queued deliveries check that a review is still actionable for the same job version.
 
 **Report a mistake** sends `POST /guild/job` with `action: "correct"`, completed job `id`, `version`, current `recordVersion` and up to 1,000 characters in `text`. The member must have a current completed single-agent receipt, unchanged task, allowed reopen transition and active background connection. The transaction reopens the task and saves private feedback. A new assignment checks the defect and adds a regression check. The private row retains 64 recent reports. Each task receives up to six applicable, visible project reports, prioritizing the current issue. They are untrusted context, never authorization. `action: "forget"` with lesson `id` and `version` removes it from future prompts. These lessons stay in Dayguild, independent of the member's Rembero snapshot.
 

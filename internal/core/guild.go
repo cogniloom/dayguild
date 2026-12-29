@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // GuildLimits is supplied by the subscription service. Enforcement is inside
@@ -557,6 +558,106 @@ func question(d *GuildDraft) string {
 	}
 	return q[d.Step]
 }
+
+// GuildFirstGoal is an explicit request to create and assign one task.
+// Neither the detailed setup answers nor a chat message imply this request.
+type GuildFirstGoal struct {
+	GuildID     string `json:"guildId"`
+	Version     int64  `json:"version"`
+	Goal        string `json:"goal"`
+	ProjectName string `json:"projectName"`
+}
+
+func firstGoalLabel(line string, limit int) string {
+	if len(line) <= limit {
+		return line
+	}
+	end := limit - len("…")
+	for !utf8.RuneStart(line[end]) {
+		end--
+	}
+	return strings.TrimSpace(line[:end]) + "…"
+}
+
+func (s *Service) GuildQuickSetup(p Principal, x GuildFirstGoal) error {
+	if !p.IsAdmin() || p.UserVersion == 0 || p.SessionID == "" || p.TokenID != "" || p.TokenScope != "" || p.guildMCP != nil ||
+		x.GuildID == "" || x.GuildID != p.TenantID || x.GuildID != s.TenantID || s.Store.guild == nil {
+		return Forbidden()
+	}
+	goal, name := strings.TrimSpace(x.Goal), strings.TrimSpace(x.ProjectName)
+	if !text(goal, 1800) || !utf8.ValidString(goal) {
+		return Bad("Describe your first task in up to 1,800 bytes.")
+	}
+	line, _, _ := strings.Cut(goal, "\n")
+	line = strings.Join(strings.Fields(line), " ")
+	if name == "" {
+		name = firstGoalLabel(line, 120)
+	}
+	if !text(name, 120) || !utf8.ValidString(name) || strings.ContainsAny(name, "\r\n\t") {
+		return Bad("Use a single-line project name of up to 120 bytes.")
+	}
+	return s.Store.Write(p, func(t *Tx) error {
+		d, err := get[GuildDraft](t, guildDraft, "first")
+		if err != nil {
+			return err
+		}
+		if d.Done || d.Step != 0 || len(d.Answers) != 0 || d.Version != x.Version {
+			return Conflict()
+		}
+		var project *Base
+		if err := t.writeAs(p, func(tx *Tx) error {
+			project, err = tx.firstGuildProject(name, "")
+			if err != nil {
+				return err
+			}
+			task := &Record{BaseID: project.ID, Title: firstGoalLabel(line, 240), Kind: "task",
+				Status: "backlog", Priority: "normal", Assignees: []string{"dawn"}}
+			if task.Title != goal {
+				task.Description = goal
+			}
+			// guildCommit queues this assignment under existing background consent.
+			_, err = saveRecord(tx, task)
+			return err
+		}); err != nil {
+			return err
+		}
+		return t.finishGuildSetup(d, project)
+	})
+}
+
+func (t *Tx) firstGuildProject(name, description string) (*Base, error) {
+	if len(all[Base](t, "base")) > 0 {
+		return nil, Bad("This Guild already has projects. To keep them intact, finish setup manually.")
+	}
+	b := DefaultBase("portfolio", "Project Portfolio", "PORT")
+	project := DefaultBase("project", name, "WORK")
+	project.Description = description
+	for _, base := range []*Base{b, project} {
+		if base == project {
+			base.ParentID = b.ID
+		}
+		if err := validateBase(t, base); err != nil {
+			return nil, err
+		}
+		if err := t.put("base", base); err != nil {
+			return nil, err
+		}
+		if err := defaultViews(t, base); err != nil {
+			return nil, err
+		}
+	}
+	return project, nil
+}
+
+func (t *Tx) finishGuildSetup(d *GuildDraft, project *Base) error {
+	d.Done = true
+	t.event("guild.initialized", d.ID, d.Name, nil)
+	if err := t.notice(t.actor.ID, project.ID, "Your Guild is ready", "Dawn created your first project."); err != nil {
+		return err
+	}
+	return t.put(guildDraft, d)
+}
+
 func (s *Service) GuildSetup(p Principal, step int, answer string, back bool) error {
 	if !p.IsAdmin() {
 		return Forbidden()
@@ -596,25 +697,9 @@ func (s *Service) GuildSetup(p Principal, step int, answer string, back bool) er
 		if answer != "confirm" {
 			return Bad("Review your setup first.")
 		}
-		if len(all[Base](t, "base")) > 0 {
-			return Bad("This Guild already has projects. To keep them intact, finish setup manually.")
-		}
-		b := DefaultBase("portfolio", "Project Portfolio", "PORT")
-		project := DefaultBase("project", d.Answers[3], "WORK")
-		project.Description = strings.Join([]string{d.Answers[1], d.Answers[2], "Done when " + d.Answers[5]}, "\n")
-		for _, base := range []*Base{b, project} {
-			if base == project {
-				base.ParentID = b.ID
-			}
-			if e = validateBase(t, base); e != nil {
-				return e
-			}
-			if e = t.put("base", base); e != nil {
-				return e
-			}
-			if e = defaultViews(t, base); e != nil {
-				return e
-			}
+		project, e := t.firstGuildProject(d.Answers[3], strings.Join([]string{d.Answers[1], d.Answers[2], "Done when " + d.Answers[5]}, "\n"))
+		if e != nil {
+			return e
 		}
 		seen := map[string]bool{"dawn": true, "dawn only": true}
 		for _, role := range strings.Split(d.Answers[4], ",") {
@@ -629,12 +714,7 @@ func (s *Service) GuildSetup(p Principal, step int, answer string, back bool) er
 			}
 		}
 		d.Name = d.Answers[0]
-		d.Done = true
-		t.event("guild.initialized", d.ID, d.Name, nil)
-		if e = t.notice(p.ID, project.ID, "Your Guild is ready", "Dawn created your first project."); e != nil {
-			return e
-		}
-		return t.put(guildDraft, d)
+		return t.finishGuildSetup(d, project)
 	})
 }
 func (s *Service) GuildView(p Principal) (map[string]any, error) {
@@ -834,6 +914,11 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 		}
 		notices := []GuildNotice{}
 		for _, n := range all[guildInbox](t, guildNotification) {
+			if n.Title == reviewNotice {
+				if d := details[n.JobID]; d == nil || d.Version != n.JobVersion {
+					continue
+				}
+			}
 			if n.Recipient == p.ID && !n.routineActivity() && n.visible(t, p) {
 				notices = append(notices, n.GuildNotice)
 			}
@@ -865,6 +950,7 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 		notices = visibleNotices
 		out = map[string]any{"decisions": pending, "decisionFollowups": followups, "answeredDecisions": answered, "assignmentCounts": assignments, "jobCounts": counts, "threads": a.publicThreads(), "memoryNote": a.MemoryNote, "id": s.TenantID, "userId": p.ID, "owner": p.IsAdmin(), "name": d.Name, "members": members, "limits": s.Store.guild, "setup": d, "assistant": a.Config, "pairBackground": a.BackgroundPreference == nil || *a.BackgroundPreference, "profiles": a.Profiles, "jobs": jobs, "notifications": notices, "emailEnabled": a.EmailEnabled, "pushEnabled": len(a.Push) > 0}
 		out["attention"] = attention
+		out["autonomousRunner"] = a.hasAutonomousRunner(now)
 		out["lessons"] = t.visibleLessons(p, a, "")
 		out["hiringEnabled"], out["hiringVersion"] = a.HiringEnabled, a.HiringVersion
 		return nil

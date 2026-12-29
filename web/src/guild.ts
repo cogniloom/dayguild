@@ -9,7 +9,9 @@ import { activeChat, bindChat, dawnChat, updateChat } from './dawn-chat.js';
 import { jobExpression, portrait } from './dawn.js';
 import { approveConnect, clearConnect, connectPending, connectReview, connectSetup, platformSetup, standaloneDownloads, tokenSetup } from './guild-connect.js';
 import { nativeAvailable, nativeEnabled, nativeRequest } from './guild-native.js';
-import { request } from './api.js';
+import { command, request } from './api.js';
+import { assignForm, homeQueue, newAssignment, replyTarget, sendSuggestion } from './dawn-actions.js';
+import { quickSetup, quickSetupPayload } from './guild-quick-setup.js';
 import { $, esc, option, icon, dialog, confirmDialog, toast, errorMessage } from './ui.js';
 import type { UIContext } from './types.js';
 import { correctionForm, delegationConfig, delegationFields, feedbackPayload, lessonHistory, syncDelegation } from './guild-delegation.js';
@@ -275,17 +277,18 @@ function runs(g:Guild,ctx:UIContext,page:string,expanded?:Set<string>){
         ${lessonHistory(g)}
         </section>`;
 }
-function dawn(g:Guild,ctx:UIContext) {
+function dawn(g:Guild,ctx:UIContext,next:string) {
     const ready = g.assistant.connected && g.assistant.online;
     const showWork=g.setup.done||g.jobs.some(j=>j.kind==='task'||j.kind==='chat')||globalThis.location?.hash==='#dawn/activity';
     const onboarding=g.owner&&!g.setup.done&&!ctx.boot.bases.length;
-    return `${onboarding?setup(g):''}
+    return `${onboarding?quickSetup(g,setup(g)):''}
         <p data-stale-runs role="alert" hidden>Live updates are interrupted. Reconnecting…</p>
-        ${attentionCall(g)}
+        <div data-dawn-next>${next}</div>
+        ${showWork?assignForm(g,ctx):''}
         ${showWork?activityPanel:''}
         <div class="g-stack g-dawn-main">
-        <a class="decision-call" href="#decisions" data-decision-call ${decisionCount(g)?'':'hidden'}>
-            ${icon('decisions')}<strong>Decisions</strong><span data-decision-total>${decisionCount(g)}</span><span>Review questions</span>${icon('arrow')}</a>
+        ${g.assistant.delegated?'':`<a class="decision-call" href="#decisions" data-decision-call ${decisionCount(g)?'':'hidden'}>
+            ${icon('decisions')}<strong>Decisions</strong><span data-decision-total>${decisionCount(g)}</span><span>Review questions</span>${icon('arrow')}</a>`}
         <div class="g-stack" data-questions>${questions(g,ctx)}</div>
         ${g.setup.done&&g.memoryChoice===''?memoryPanel(g,true):''}
         <div class="g-stack g-feed" data-runs>${runs(g,ctx,'dawn')}</div>
@@ -719,6 +722,8 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
         return;
     }
     let shown = current;
+    const queue=homeQueue();
+    const nextAction=(g:Guild)=>g.assistant.delegated?queue.render(g):attentionCall(g);
     const expanded=new Set<string>();
     let sentId='';
     function clearSentNotice(g:Guild){
@@ -734,7 +739,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
         shown = g;
         updateBadge(g);
         const body = review || (page==='account'?accountSecurity(g):page==='guild'?members(g,ctx):page==='notifications'?notifications(g):
-            page==='dawn'?dawn(g,ctx):
+            page==='dawn'?dawn(g,ctx,nextAction(g)):
             page==='dawn/chat'?`${dawnChat(g,modelFields(g,empty,'dawn'))}<div class="g-stack g-feed" data-runs>${runs(g,ctx,page)}</div>`:
             page==='codex'?codex(g,ctx):profiles(g,ctx));
         const activity=root.querySelector<HTMLElement>('[data-work-activity]');
@@ -765,6 +770,15 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
             updateDecisionBadges(guild);
             const list=root.querySelector<HTMLElement>('[data-runs]');
             if(list&&guild.userId===shown.userId&&guild.id===shown.id){
+                const next=root.querySelector<HTMLElement>('[data-dawn-next]');
+                if(next){
+                    const current=next.querySelector<HTMLFormElement>('form[data-op=suggestion]');
+                    const key=current?.dataset.id;
+                    const html=nextAction(guild);
+                    // A paused or inaccessible project must disappear immediately.
+                    if(key&&!replyTarget(guild,key))next.innerHTML=html;
+                    else patchLive(next,html);
+                }
                 const prompts=root.querySelector<HTMLElement>('[data-questions]');
                 if(prompts)patchLive(prompts,questions(guild,ctx));
                 patchLive(list,runs(guild,ctx,page,expanded));
@@ -871,7 +885,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                 switch:'Switch guilds and leave this workspace?',cancel:g.jobs.some(j=>j.id===id&&j.recovery)?'Stop automatic recovery for this assignment?':'Cancel this run?'
             };
             const drafts = Array.from(root.querySelectorAll('form[data-dirty=true]')).filter(item=>item!==form);
-            const incremental=['correct','forget','steer','answer','discover','cancel','approve','retry','chat'].includes(op)||op.startsWith('thread-');
+            const incremental=['assign','suggestion','correct','forget','steer','answer','discover','cancel','approve','retry','chat'].includes(op)||op.startsWith('thread-');
             if(!incremental&&drafts.length && !await confirmDialog('Discard other unsaved changes?', 'This action refreshes the page. Other unsaved entries on this page will be lost.', 'Discard'))return;
             if(op==='thread-archive')warnings[op]='Archive this conversation? You can restore it later.';
             if(op==='thread-compact')warnings[op]='Summarize earlier context? This uses your connected account’s allowance and may omit details.';
@@ -909,6 +923,15 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                     if(!review || !form)return;
                     await approveConnect(data);
                     review='';
+                    break;
+                case 'quick-setup':await post('setup',quickSetupPayload(g,data));break;
+                case 'suggestion':
+                    if(!guild||!form)throw new Error('Refresh to see the current request.');
+                    await sendSuggestion(guild,id,get('reply'));
+                    break;
+                case 'assign':
+                    if(!guild||!form||guild.id!==g.id||guild.userId!==g.userId||pausedProjects.has(get('project')))throw new Error('This project is unavailable.');
+                    await command('records.save',newAssignment(guild,ctx,get('project'),get('goal')));
                     break;
                 case 'setup':case 'back':
                     await post('setup',{step,answer:op==='back'?'':step===6?'confirm':get('answer'),back:op==='back'});
@@ -967,6 +990,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                 const unchanged=!Array.from(new FormData(form)).some(([name,value])=>value!==(name==='answer0'?draftAnswer:data.get(name)));
                 if(!incremental||unchanged){
                     form.removeAttribute('data-dirty');
+                    if(op==='assign')form.querySelector<HTMLTextAreaElement>('[name=goal]')!.value='';
                     if(op==='chat'||op==='steer'||op==='answer'||op==='correct')form.reset();
                     if(op==='chat'){
                         delete form.dataset.draftThread;
@@ -978,7 +1002,11 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                 }
             }
             if(signal.aborted)return;
-            if(op==='create'||op==='switch'||(op==='setup'&&step===6)) {discardNoteReview();history.replaceState(null,'','/');location.reload();return;}
+            if(op==='create'||op==='switch'||op==='quick-setup'||(op==='setup'&&step===6)) {discardNoteReview();history.replaceState(null,'','/');location.reload();return;}
+            if(op==='suggestion'){
+                queue.sent(id);
+                form?.closest('[data-dawn-next]')?.replaceChildren();
+            }
             const next=await readGuild();
             if(!next)return;
             guild=next;
@@ -987,6 +1015,8 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                 const posted=sentId;
                 if(incremental)refreshCurrent?.();
                 else draw(next);
+                if(op==='assign')toast('Task created and assigned to Dawn.');
+                if(op==='suggestion')toast('Reply sent. You can follow the work in Dawn.');
                 if(op==='correct')toast('Fix queued. Lesson saved under My project lessons.');
                 if(op==='forget')toast('Lesson removed from future work.');
                 if(page==='dawn/chat'&&(op==='chat'||op==='thread-new'||op==='thread-resume')){
@@ -1049,6 +1079,19 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
         const row=event.target;
         if(row instanceof HTMLDetailsElement&&row.open&&row.dataset.expandRun)expandRow(row);
     },{signal,capture:true});
+    let lastAction=0;
+    root.addEventListener('click',e=>{
+        if(!((e.target as Element).closest('[data-dawn-next] button[type=submit]')))return;
+        if(e.detail>1||lastAction>0&&e.timeStamp-lastAction<400)e.preventDefault();
+        lastAction=e.timeStamp;
+    },{signal,capture:true});
+    root.addEventListener('keydown',e=>{
+        if(e.isComposing||e.repeat||e.shiftKey||e.altKey||e.key!=='Enter'||!(e.ctrlKey||e.metaKey))return;
+        const field=e.target;
+        if(!(field instanceof HTMLTextAreaElement)||!field.form||!['suggestion','assign','quick-setup','correct'].includes(field.form.dataset.op||''))return;
+        e.preventDefault();
+        field.form.requestSubmit();
+    },{signal});
     root.addEventListener('submit',event=>{
         const form=event.target as HTMLFormElement;
         if(!form.dataset.op)return;

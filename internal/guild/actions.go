@@ -107,9 +107,13 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 			ID, Email, Name, Answer string
 			Step                    int
 			Back, EmailEnabled      bool
+			Quick                   *core.GuildFirstGoal
 		}
 		if e = decodeBody(w, r, &x); e != nil {
 			return e
+		}
+		if x.Quick != nil && (op != "setup" || x.Back || x.Step != 0 || x.Answer != "") {
+			return core.Bad("Choose one setup method.")
 		}
 		switch op {
 		case "create":
@@ -132,6 +136,10 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 				e = i.svc.RevokeBrowserSession(p, p.SessionID)
 			}
 		case "setup":
+			if x.Quick != nil {
+				e = i.svc.GuildQuickSetup(p, *x.Quick)
+				break
+			}
 			e = i.svc.GuildSetup(p, x.Step, x.Answer, x.Back)
 			if e == nil && x.Step == 6 && !x.Back {
 				var v map[string]any

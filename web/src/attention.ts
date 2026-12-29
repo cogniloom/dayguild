@@ -2,7 +2,7 @@ import {command,request} from './api.js';
 import {confirmDialog,errorMessage,esc,icon} from './ui.js';
 import {portrait} from './dawn.js';
 import {readyReply,replies,replyType,reportStep,type Need} from './attention-guide.js';
-import {decisionCount} from './decision-inbox.js';
+import {decisionCount,nextDecisionKey} from './decision-inbox.js';
 import {runAgent,type Attention,type Guild} from './guild-state.js';
 
 const qty=(n:number,s:string)=>n+' '+s+(n===1?'':'s');
@@ -38,7 +38,7 @@ export function groups(rows:Attention[],combined='',delegated=false){
     for(const j of rows){
         const kind=nextStep(j);
         if(individual(j,delegated)){
-            const key='exception/'+j.id;
+            const key='exception/'+(delegated?token(j):j.id);
             groups.set(key,{key,kind,need:'other',title:j.title,project:j.projectName||'Project',items:[j]});
             continue;
         }
@@ -48,7 +48,8 @@ export function groups(rows:Attention[],combined='',delegated=false){
         if(!groups.has(key))groups.set(key,{key,kind,need,title,project:j.projectName||'Project',items:[]});
         groups.get(key)!.items.push(j);
     }
-    return [...groups.values()].sort((a,b)=>reach(b)-reach(a)||b.items.length-a.items.length||
+    const ready=(group:Group)=>Number(delegated&&group.kind==='evidence'&&!!suggestedUpdate(group.items[0]));
+    return [...groups.values()].sort((a,b)=>ready(b)-ready(a)||reach(b)-reach(a)||b.items.length-a.items.length||
         Object.keys(labels).indexOf(a.kind)-Object.keys(labels).indexOf(b.kind)||a.project.localeCompare(b.project));
 }
 
@@ -161,8 +162,9 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
     const tried=j.state==='blocked'?explain.match(/^Tried:[ \t]*(.+)$/mi)?.[1]?.trim():'';
     const recommendation=j.recommendation?.trim()||suggestion;
     const proposed=suggestedUpdate(j);
+    const replyFirst=!!proposed||kind==='evidence';
     const editor=draft===undefined?'':`<form><label for="needs-update">${proposed?'Suggested update · Edit if needed':'What changed?'}</label>
-        <textarea id="needs-update" rows="${proposed?Math.min(10,Math.ceil(proposed.length/40)+1):2}" required maxlength="480" placeholder="Tell the agent what’s available now…">${esc(draft)}</textarea>
+        <textarea id="needs-update" rows="${Math.min(10,Math.max(2,Math.ceil(draft.length/34)))}" required maxlength="480" placeholder="Tell the agent what’s available now…">${esc(draft)}</textarea>
         <div><small>Posts to ${esc(j.key||'the issue')} and resumes work using your Codex allowance. Keep secrets out.</small>
         <button class="btn primary" type="submit">Share &amp; resume</button></div></form>`;
     return `<h2>${esc(j.title)}</h2>
@@ -171,7 +173,7 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
             ${reason&&reason!==step?`<p>${esc(reason)}</p>`:''}
             ${tried?`<p class="needs-checked">${esc(tried)}</p>`:''}</div></div>
         ${recommendation?`<div class="dg-recommendation"><strong>Dawn recommends</strong><p>${esc(recommendation)}</p></div>`:''}
-        ${proposed?editor:''}
+        ${replyFirst?editor:''}
         <div class="needs-actions">
             ${shortcut}
             ${j.workspaceWait?`<a class="btn small" href="#dawn/run/${encodeURIComponent(j.id)}">Check or stop run</a>`:''}
@@ -181,7 +183,7 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
         </div>
         <details ${open||kind==='review'?'open':''}><summary><strong>${esc(runAgent(j,j.agentName))} · Full report</strong>${icon('down')}</summary>
             <div class="needs-report">${esc(explain)}</div></details>
-        ${proposed?'':editor}`;
+        ${replyFirst?'':editor}`;
 }
 
 export function delegationNotice(g:Guild) {
@@ -206,7 +208,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         groups((initial.attention||[]).filter(j=>j.projectId===route),'',initial.assistant.delegated)[0]?.items[0];
     if(deepLink){
         current=groups([deepLink],'',initial.assistant.delegated)[0].key;
-        if(deepLink.id===route){
+        if(deepLink.id===route&&!initial.assistant.delegated){
             expanded.add(token(deepLink));
             unfolded.add(current);
         }
@@ -230,22 +232,29 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
     const main=el.querySelector<HTMLElement>('.needs-main')!;
     const list=el.querySelector<HTMLElement>('[data-needs-list]')!;
     const status=el.querySelector<HTMLElement>('[data-needs-status]')!;
-    function render(){
+    // Keep an explicit list of the versions the member opened. Polling can
+    // reorder this list or add new work while a reply is being written.
+    let order:string[]=[];
+    function render(step:'open'|'advance'|'refresh'='refresh'){
         const rows=items(),decisions=decisionCount(g),delegated=g.assistant.delegated;
         all=visible();
+        el.classList.toggle('delegated',!!delegated);
+        if(delegated&&step==='open')order=all.map(b=>b.key);
+        if(delegated&&step==='advance')current=nextDecisionKey(order,current,new Set(all.map(b=>b.key)));
+        const settingsInList=delegated&&all.length>0;
         status.innerHTML=`${receipt?`<p>${icon('checkCircle')}${esc(receipt)}</p>`:''}${problem?`<p role="alert">${esc(problem)}</p>`:''}
             ${decisions?`<a href="#decisions">${icon('decisions')}${qty(decisions,'decision')} waiting · Answer now ${icon('arrow')}</a>`:''}
-            ${delegationNotice(g)}`;
+            ${settingsInList?'':delegationNotice(g)}`;
         el.querySelector('[data-needs-filters]')!.innerHTML=[['all','All',rows.length],['blocked','Stopped',rows.filter(j=>j.state!=='review').length],
             ['review','Review',rows.filter(j=>j.state==='review').length]].map(([key,title,n])=>
-                `<button data-filter="${key}" aria-pressed="${filter===key}">${title} ${n}</button>`).join('');
-        group=all.find(b=>b.key===current)||all[0];
+                `<button data-filter="${key}" aria-pressed="${filter===key}">${title} ${n}</button>`).join('')+(settingsInList?delegationNotice(g):'');
+        group=all.find(b=>b.key===current)||(!delegated||step==='open'?all[0]:undefined);
         current=group?.key||'';
         list.innerHTML=all.map((b,i)=>{
             if(individual(b.items[0],delegated)){
                 const j=b.items[0];
                 return `<button data-needs-group="${esc(b.key)}" aria-current="${current===b.key}">
-                    <span><em>${esc(b.project)} · ${esc(j.key)}</em><strong>${esc(j.title)}</strong></span></button>`;
+                    <span><em>${esc(b.project)} · ${esc(j.key)}</em><strong>${esc(j.title)}</strong>${delegated&&suggestedUpdate(j)?'<small>Suggested reply</small>':''}</span></button>`;
             }
             const note=b.items.some(pending)?'Preparing brief':b.items.some(j=>j.brief?.state==='done')?'Brief ready':
                 !i&&all.length>1&&reach(b)>1?'Suggested first':'';
@@ -256,7 +265,8 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         draft=undefined;
         if(!group){
             el.classList.remove('show-detail');
-            main.innerHTML=rows.length?'<h2>No matches</h2><button class="btn" data-clear>Show all assignments</button>':
+            main.innerHTML=all.length?'<h2>Choose a task</h2><p>The list changed. Select a current task to continue.</p>':
+                rows.length?'<h2>No matches</h2><button class="btn" data-clear>Show all assignments</button>':
                 '<h2>No assignments waiting on you</h2><a href="#dawn">See what agents are doing</a>';
             return;
         }
@@ -314,7 +324,12 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         }
         if(!draft)return;
         if(group&&individual(group.items[0],g.assistant.delegated)){
-            main.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled=!n||!readyReply(draft.body)||busy;
+            const submit=main.querySelector<HTMLButtonElement>('button[type=submit]')!;
+            submit.disabled=!n||!readyReply(draft.body)||busy;
+            if(g.assistant.delegated){
+                submit.setAttribute('aria-keyshortcuts','Control+Enter Meta+Enter');
+                submit.title='Share & resume (Ctrl or ⌘ + Enter)';
+            }
             return;
         }
         main.querySelector<HTMLButtonElement>('[data-write]')!.hidden=!Object.values(replies).some(r=>r.draft===draft?.body);
@@ -332,18 +347,19 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
     function change(next:string){
         main.scrollTop=0;
         current=next;
-        render();
+        render('open');
         if(next){el.classList.add('show-detail');main.focus();}else el.classList.remove('show-detail');
     }
     function lock(value:boolean){
         busy=value;el.inert=value;el.setAttribute('aria-busy',String(value));
     }
-    function done(){
+    function done(advance=false){
         if(signal.aborted)return;
         lock(false);
-        if(visible().length===0){filter='all';query='';el.querySelector('input')!.value='';}
-        render();
+        if(!g.assistant.delegated&&visible().length===0){filter='all';query='';el.querySelector('input')!.value='';}
+        render(advance?'advance':'refresh');
         main.scrollTop=0;
+        if(advance&&g.assistant.delegated&&group)main.focus({preventScroll:true});
         window.dispatchEvent(new Event('guild-refresh-activity'));
     }
     async function prepare(){
@@ -376,7 +392,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
             await request('/guild/job','POST',{...target(j),action:op});
             sent.add(token(j));receipt=(j.key||j.title)+(approve?' approved.':' queued.');
         }catch(e){problem=errorMessage(e);}
-        done();
+        done(sent.has(token(j)));
     }
     async function send(){
         const batch=checked(),body=draft?.body.trim();
@@ -396,14 +412,26 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         }
         if(count){
             drafts.delete((individual(batch[0],g.assistant.delegated)?'exception/':'')+draftKey(eligible));
-            receipt=qty(count,'update')+' shared. Follow-up work queued.';
+            const source=g.assistant.delegated&&batch.length===1&&batch[0].key?batch[0].key+' · ':'';
+            receipt=source+qty(count,'update')+' shared. Follow-up work queued.';
             const remaining=eligible.filter(j=>!sent.has(token(j)));
             if(errors.length&&remaining.length)drafts.set(draftKey(remaining),{body,selected:new Set()});
         }
-        if(errors.length)problem=errors.join(' ')+' Stopped sending. Check remaining tasks before trying again.';
-        done();
+        if(errors.length)problem=errors.join(' ')+(batch.length>1?' Stopped sending. Check remaining tasks before trying again.':'');
+        done(count>0&&!errors.length);
     }
     el.addEventListener('submit',e=>{e.preventDefault();void send();});
+    el.addEventListener('keydown',e=>{
+        if(!g.assistant.delegated||e.key!=='Enter'||e.isComposing||e.repeat||busy||e.shiftKey||e.altKey)return;
+        if(e.target instanceof HTMLInputElement&&e.target.type==='search'&&group){
+            e.preventDefault();
+            change(group.key);
+            return;
+        }
+        if(!(e.target instanceof HTMLTextAreaElement)||!(e.ctrlKey||e.metaKey))return;
+        e.preventDefault();
+        e.target.form?.requestSubmit();
+    });
     el.addEventListener('toggle',e=>{
         if(!(e.target instanceof HTMLDetailsElement)||!el.contains(e.target))return;
         const j=find(e.target);
@@ -411,7 +439,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
     },true);
     el.addEventListener('input',e=>{
         const node=e.target as HTMLInputElement;
-        if(node.type==='search'){query=node.value.trim().toLowerCase();render();}
+        if(node.type==='search'){query=node.value.trim().toLowerCase();render('open');}
         if(node.type==='checkbox'&&draft){
             const j=find(node);
             if(j){if(node.checked)draft.selected.add(token(j));else draft.selected.delete(token(j));sync();}
@@ -435,9 +463,9 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         const b=(e.target as Element).closest('button');
         if(!b||busy)return;
         // A fast second tap must not publish the next task’s proposed update.
-        if(b.type==='submit'&&b.closest('form')&&e.detail>0){
-            if(e.detail>1||lastSubmit&&lastSubmit.group!==current&&e.timeStamp-lastSubmit.time<300&&
-                Math.hypot(e.clientX-lastSubmit.x,e.clientY-lastSubmit.y)<10){e.preventDefault();return;}
+        if((b.type==='submit'&&b.closest('form')||g.assistant.delegated&&b.hasAttribute('data-run-op'))&&e.detail>0){
+            if(e.detail>1||lastSubmit&&lastSubmit.group!==current&&e.timeStamp-lastSubmit.time<400&&
+                Math.hypot(e.clientX-lastSubmit.x,e.clientY-lastSubmit.y)<24){e.preventDefault();return;}
             lastSubmit={group:current,time:e.timeStamp,x:e.clientX,y:e.clientY};
         }
         const d=b.dataset;
@@ -474,9 +502,12 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         const j=find(b);
         if(d.runOp&&j)void run(j,d.runOp);
     });
-    if(deepLink)el.classList.add('show-detail');
-    render();
-    if(deepLink)main.querySelector('details[open]')?.scrollIntoView({block:'nearest'});
+    if(deepLink||initial.assistant.delegated)el.classList.add('show-detail');
+    render(initial.assistant.delegated&&route&&!deepLink?'refresh':'open');
+    if(initial.assistant.delegated&&route&&deepLink?.projectId===route){
+        order=all.filter(b=>b.items[0].projectId===route).map(b=>b.key);
+    }
+    if(deepLink&&!initial.assistant.delegated)main.querySelector('details[open]')?.scrollIntoView({block:'nearest'});
     return (next:Guild)=>{
         if(signal.aborted)return;
         const same=JSON.stringify(next.attention)===JSON.stringify(g.attention)&&decisionCount(next)===decisionCount(g)&&

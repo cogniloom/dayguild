@@ -1,6 +1,7 @@
 package core
 
 import (
+	"regexp"
 	"strings"
 	"time"
 )
@@ -111,6 +112,42 @@ func (j *GuildJob) needsCoordinator(a *GuildPrivate, r *Record) bool {
 	candidate.Coordinated = false
 	candidate.AutonomyRole = ""
 	return candidate.coordinatorCandidate(r)
+}
+
+// Older agents sometimes turned a routine lookup into a member question.
+// Recognize only a single, narrow request to inspect evidence or completed
+// work. An ambiguous request stays in Decisions. This never selects an
+// answer, signs off a result, or authorizes a deployment.
+const verificationObject = `(?:(?:the|a|an|this|latest|current|matching|integrated|tested|source|build|ci|image|test|workflow|` +
+	`[a-z][a-z0-9]*-\d+(?:/[a-z][a-z0-9]*-\d+)?) ){0,6}` +
+	`(?:ci|checkout|manifest|receipts?|digest|logs?|checks?|status|results?|artifacts?|pipeline|tests?|build|run)`
+
+var routineVerification = regexp.MustCompile(`(?i)^(?:(?:can|could|would|will|do) you )?(?:please )?(?:` +
+	`(?:check|verify|inspect|review|find|locate|confirm|provide) ` + verificationObject + `(?: (?:and|or) ` + verificationObject + `)?|` +
+	`(?:review|approve|accept|review and approve) (?:the |this )?(?:prior|previous|completed|submitted|finished) (?:work|changes|task|result|submission))[?？]$`)
+var memberOnlyVerification = regexp.MustCompile(`(?i)\b(?:permissions?|credentials?|tokens?|secret|password|login|sign[ -]?in|private|physical|human|manual|` +
+	`production|payment|refund|billing|legal|consent|authorization|publishing|deployment|spending|destructive|irreversible|unconfirmed|uncertain)\b`)
+
+func routineReviewRequest(msg string, prompt *GuildDecisionPrompt) bool {
+	return prompt != nil && len(prompt.Choices) == 0 &&
+		strings.Count(msg, "?")+strings.Count(msg, "？") == 1 &&
+		routineVerification.MatchString(strings.Join(strings.Fields(prompt.Question), " ")) &&
+		!separateApproval.MatchString(msg) && !memberOnlyVerification.MatchString(msg)
+}
+
+// Both callers check autonomyEligible and canCoordinate. Require an
+// available worker before displacing a pending question, and leave room
+// for Dawn and a separate QA pass within the existing assignment budget.
+func (t *Tx) investigateDecision(j *GuildJob, a *GuildPrivate, prompt *GuildDecisionPrompt) bool {
+	if !a.Config.Delegated || a.Config.DelegationVersion <= 0 || j.DelegationVersion != 0 ||
+		j.Turns+j.PriorTurns >= 7 || j.InternalRequest != "" || j.Recovery != "" || j.releaseStage() || j.Lease != "" ||
+		!routineReviewRequest(j.Text, prompt) || t.isDecisionFollowup(j) {
+		return false
+	}
+	now := time.Now().Unix()
+	runner := *a
+	runner.Config.Online = runner.Seen > now-45
+	return runner.hasAutonomousRunner(now)
 }
 
 func (j *GuildJob) askDawn(t *Tx, r *Record, msg string) error {

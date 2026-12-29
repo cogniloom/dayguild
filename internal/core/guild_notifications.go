@@ -12,6 +12,8 @@ type NoticeDelivery struct {
 	Devices   []GuildPush
 }
 
+const reviewNotice = "Dayguild · review"
+
 func (j *GuildJob) notice(t *Tx, title, body, request string) error {
 	if u, _ := get[User](t.unrestricted(), "user", j.Owner); !activeUser(u) {
 		return nil
@@ -49,29 +51,43 @@ func (n *guildInbox) visible(t *Tx, p Principal) bool {
 // Keep old activity receipts in storage without treating routine work as a
 // new interruption. Explicit assignments to people still use New assignment.
 func (n *guildInbox) routineActivity() bool {
-	return n.Title == "Agent assignment" || n.Title == "Dayguild · handed_off" || n.Title == "Dayguild · blocked"
+	return n.Title == "Your Guild is ready" || n.Title == "Agent assignment" || n.Title == "Dayguild · handed_off" || n.Title == "Dayguild · blocked"
 }
 
 // Delivery can run well after the member has answered or the task changed.
-// Only send for the same actionable question. Old generic notices have no
-// binding, so leave those in the app rather than send a speculative alert.
+// Only send for the same actionable question or review.
 func (n *guildInbox) deliverable(t *Tx, now int64) bool {
-	if n.Title != "Decision needed" && n.Title != "Codex has a question" {
+	review := n.Title == reviewNotice
+	if !review && n.Title != "Decision needed" && n.Title != "Codex has a question" {
 		return !n.routineActivity()
 	}
 	j, err := get[GuildJob](t, guildRun, n.JobID)
-	if err != nil || j.Owner != n.Recipient || t.isDecisionFollowup(j) {
+	if err != nil || j.Owner != n.Recipient {
+		return false
+	}
+	if review {
+		if j.State != "review" || j.Version != n.JobVersion {
+			return false
+		}
+	} else if t.isDecisionFollowup(j) {
 		return false
 	}
 	p, err := j.actor(t)
 	if err != nil {
 		return false
 	}
-	if n.RequestID != "" {
+	if review {
+		// A review can become the team's responsibility before the next
+		// worker poll changes its state. Match Needs you at delivery time.
+		a := t.personal(p.ID)
+		a.Config.Online = a.Seen > now-45
+		if t.attentionDetail(p, a, j, t.recoveryStatus(j, a, now), now) == nil {
+			return false
+		}
+	} else if n.RequestID != "" {
 		return j.State == "running" && j.Until > now && j.Deadline > now && j.Interactive &&
 			j.TurnRef == n.TurnRef && j.Pending == nil && j.Question != nil && j.Question.RequestID == n.RequestID
-	}
-	if j.Version != n.JobVersion || t.pendingDecision(p, j) == nil {
+	} else if j.Version != n.JobVersion || t.pendingDecision(p, j) == nil {
 		return false
 	}
 	last := decisionCandidates(all[GuildJob](t, guildRun))[decisionAssignment{j.RecordID, j.AgentID}]

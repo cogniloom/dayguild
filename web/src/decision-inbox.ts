@@ -447,6 +447,12 @@ export function mountDecisionInbox(root:HTMLElement,ctx:UIContext,initial:Guild,
             }
         }
     },{signal});
+    box.addEventListener('keydown',e=>{
+        if(e.key!=='Enter'||!(e.ctrlKey||e.metaKey)||e.isComposing||e.repeat||e.altKey||e.shiftKey||sending)return;
+        if(!active||active.hire||active.live||!(e.target instanceof HTMLTextAreaElement))return;
+        e.preventDefault();
+        e.target.form?.requestSubmit();
+    },{signal});
     box.addEventListener('submit',e=>{e.preventDefault();void send();},{signal});
     window.addEventListener('decision-records-changed',async()=>{
         const ticket=++generation;

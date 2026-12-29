@@ -41,6 +41,9 @@ func TestBrowserAutomaticRecovery(t *testing.T) { runBrowserFixture(t, "recovery
 
 func TestBrowserAttentionVolume(t *testing.T) { runBrowserFixture(t, "attention-volume") }
 
+func TestBrowserFirstGoal(t *testing.T)   { runBrowserFixture(t, "first-goal") }
+func TestBrowserDawnActions(t *testing.T) { runBrowserFixture(t, "dawn-actions") }
+
 func TestBrowserDelegation(t *testing.T) { runBrowserFixture(t, "delegation") }
 
 func TestBrowserAttention(t *testing.T) { runBrowserFixture(t, "attention") }
@@ -690,6 +693,100 @@ const mobile=viewport==='mobile'
    assert.equal(writes,0)
    assert.deepEqual(errors,[])
  }
+ const firstGoal=async()=>{
+   const form=page.locator('form[data-op=quick-setup]')
+   await form.waitFor()
+   const goal='Fix CSV exports and verify that commas survive a round trip.'
+   await form.locator('[name=goal]').fill(goal)
+   await snapshot('first-goal')
+   const saved=page.waitForResponse(r=>r.url()===base+'/guild/setup')
+   await form.getByRole('button',{name:'Create and assign to Dawn'}).click()
+   assert.equal((await saved).status(),200)
+   await form.waitFor({state:'detached'})
+   await page.locator('[data-panel=assignments]').waitFor()
+   const result=await page.evaluate(()=>fetch('/guild/me').then(r=>r.json()))
+   const tasks=result.jobs.filter(j=>j.kind==='task')
+   assert.equal(result.setup.done,true)
+   assert.equal(tasks.length,1)
+   assert.equal(tasks[0].agentId,'dawn')
+   assert.ok(tasks[0].input.includes(goal))
+   assert.equal(tasks[0].waitingForBackground,true)
+   assert.equal(!!result.assistant.delegated,false)
+   assert.deepEqual(errors,[])
+ }
+ const dawnActions=async()=>{
+   const {token,state,finish}=await connectStudio()
+   await page.evaluate(async()=>{
+     const {request}=await import('/assets/api.js')
+     await request('/guild/config','POST',{model:'',effort:'',background:true,autoClose:false,delegated:true,delegationVersion:0})
+   })
+   const headers={Authorization:'Bearer '+token,'X-Dayguild-Parallelism':'2','X-Dayguild-Autonomy':'1','X-Dayguild-Agent-MCP':'1'}
+   const claim=async()=>{
+     const r=await api.post('/guild/worker/claim',{data:{mode:'byos'},headers})
+     assert.equal(r.status(),200)
+     return r.json()
+   }
+   assert.equal((await api.post('/guild/worker/claim',{data:{mode:'byos'},headers})).status(),204)
+   await page.goto(base+'/#dawn')
+   await page.reload()
+   const form=page.locator('form[data-op=assign]')
+   const next=page.locator('[data-dawn-next]')
+   const reply=next.locator('form[data-op=suggestion]')
+   const assign=async title=>{
+     await form.locator('[name=goal]').fill(title)
+     const posted=page.waitForResponse(r=>r.url().endsWith('/commands/requests.execute')&&r.request().postDataJSON().operation==='records.save')
+     await form.getByRole('button',{name:'Assign to Dawn'}).click()
+     assert.equal((await posted).status(),200)
+     await page.locator('.toast.success').waitFor()
+     const task=await claim()
+     assert.equal(task.kind,'task')
+     assert.ok(task.prompt.includes(title))
+     return task
+   }
+   const first=await assign('Test rich task descriptions on mobile')
+   const suggested='Use my test iPhone. I can confirm the pairing request.'
+   await finish(first,'block','Next step: Choose a phone for the final test.\nRecommendation: Use the test iPhone. It matches the iOS version that lost the image.\nSuggested reply: '+suggested+'\nTried: The simulated reload passed.\nOnly you: Pairing requires a tap on the unlocked phone.')
+   const second=await assign('Verify inline images in the device lab')
+   const answer='Book the early afternoon slot.'
+   await finish(second,'block','Tried: The lab offered two slots.\nOnly you: Your availability is private.\nQuestion: Which lab slot works for you?\nRecommendation: The early afternoon slot leaves time for another test.\nSuggested reply: '+answer)
+   await page.reload()
+   const original=await state()
+   assert.equal(original.decisions.length,1)
+   assert.equal(original.attention.length,1)
+   assert.equal(original.notifications.length,1)
+   await reply.getByText('Private answer').waitFor()
+   assert.equal(await reply.locator('textarea').inputValue(),answer)
+   await snapshot('home-private')
+   const posts=[]
+   page.on('request',r=>{if(r.method()==='POST'&&(/guild\/decision|commands\/requests.execute/).test(r.url()))posts.push(r.postDataJSON())})
+   await reply.getByRole('button',{name:'Send reply'}).click()
+   await reply.getByText('Shared issue comment').waitFor()
+   assert.equal(posts.length,1)
+   assert.equal(posts[0].answer,answer)
+   assert.equal(posts[0].id,second.id)
+   assert.equal(await reply.locator('textarea').inputValue(),suggested)
+   const edit=suggested+' Use the afternoon shift.'
+   await reply.locator('textarea').fill(edit)
+   await page.evaluate(()=>window.dispatchEvent(new Event('guild-refresh-activity')))
+   await page.waitForResponse(r=>r.url()===base+'/guild/me')
+   assert.equal(await reply.locator('textarea').inputValue(),edit)
+   await snapshot('home-shared')
+   await reply.locator('textarea').press('Control+Enter')
+   await next.getByText('Nothing needs your attention').waitFor()
+   assert.equal(posts.length,2)
+   assert.equal(posts[1].operation,'comments.create')
+   assert.equal(posts[1].arguments.attention.id,first.id)
+   assert.equal(posts[1].arguments.body,edit)
+   assert.equal((await state()).attention.length,0)
+   assert.equal((await state()).decisions.length,0)
+   assert.equal((await state()).notifications.length,0)
+   await page.locator('[data-unread]').first().waitFor({state:'hidden'})
+   assert.equal(new URL(page.url()).hash,'#dawn')
+   await snapshot('home-clear')
+   const resumed=await claim()
+   assert.ok(resumed.prompt.includes(answer)||resumed.prompt.includes(edit))
+   assert.deepEqual(errors,[])
+ }
  const delegation=async()=>{
    const {token,state,claim,finish}=await connectStudio()
    const boot=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
@@ -764,7 +861,6 @@ const mobile=viewport==='mobile'
    const suggestion='Use my test iPhone. I can confirm the pairing request.'
    await finish(dawn,'block','Next step: Choose a phone you can pair for the final test.\nRecommendation: Use the test iPhone. It runs the same iOS version as the device that lost the image.\nSuggested reply: '+suggestion+'\nTried: The simulated reload passed. The two test phones are waiting for confirmation.\nOnly you: Pairing requires a tap on the unlocked phone.')
    await page.goto(base+'/#attention')
-   if(mobile)await page.locator('[data-needs-group]').filter({hasText:title}).click()
    const main=page.locator('.needs-main')
    await main.getByText('Choose a phone you can pair for the final test.',{exact:true}).waitFor()
    await main.getByText('Dawn recommends').waitFor()
@@ -787,7 +883,8 @@ const mobile=viewport==='mobile'
    assert.equal((await state()).decisions.length,1)
    await snapshot('delegated-decision')
    const accepted=page.waitForResponse(r=>r.url()===base+'/guild/decision')
-   await proposal.getByRole('button',{name:'Send reply'}).click()
+   if(mobile)await proposal.getByRole('button',{name:'Send reply'}).click()
+   else await proposal.locator('textarea').press('Control+Enter')
    assert.equal((await accepted).status(),200)
    assert.equal((await accepted).request().postDataJSON().answer,answer)
    await page.locator('.di-reply p').waitFor()
@@ -1466,6 +1563,8 @@ const mobile=viewport==='mobile'
    if(flow==='specialist-hiring')return await specialistHiring()
    if(flow==='recovery')return await automaticRecovery()
    if(flow==='attention-volume')return await attentionVolume()
+   if(flow==='first-goal')return await firstGoal()
+   if(flow==='dawn-actions')return await dawnActions()
    if(flow==='delegation')return await delegation()
    if(flow==='attention')return await attention()
    if(flow==='work-activity')return await workActivity()
@@ -1545,6 +1644,7 @@ const mobile=viewport==='mobile'
      await figure('defaults',page.locator('article').filter({has:config}))
    }
    await page.getByRole('link',{name:'Return to Dawn'}).click()
+   await page.locator('[data-detailed-setup] > summary').click()
    const setup=page.locator('[data-op=setup]')
    await setup.waitFor()
    await page.locator('.dawn-intro [data-expression=welcome]').waitFor()

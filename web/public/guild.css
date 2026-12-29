@@ -661,3 +661,41 @@
 .dg-recommendation small {color:var(--muted);line-height:1.5}
 .dg-recommendation .btn {justify-self:start}
 .di .di-option[data-recommended],.dg-choice[data-recommended] {border-color:var(--orange-ink);background:var(--tint)}
+
+/* A single member action before the activity feed. */
+[data-dawn-next],.guild-ui>.dawn-assign {grid-column:1/-1;order:-5}
+[data-dawn-next]:empty,[data-dawn-next]:has(>.needs-call[hidden]) {display:none}
+.dawn-next,.dawn-summary {padding:clamp(16px,2vw,24px)}
+.dawn-line,.dawn-links,.dawn-prompt {display:flex;align-items:center;gap:12px}
+.dawn-links,.dawn-line {flex-wrap:wrap;justify-content:space-between}
+.dawn-line>div:first-of-type:not(.dawn-links),.dawn-line>small {flex:1;min-width:155px}
+.dawn-line>strong,.dawn-response strong,[data-dawn-next] a:not(.btn) {color:var(--orange-ink);font-size:14px}
+[data-dawn-next] a:not(.btn) {display:inline-flex;align-items:center;gap:5px;text-decoration:none}
+[data-dawn-next] a:hover {text-decoration:underline}
+[data-dawn-next] .dawn-portrait {flex:none;width:54px;height:54px}
+.dawn-prompt p,.dawn-summary p,.dawn-response p {margin-top:5px;color:var(--text)}
+.dawn-prompt small,.dawn-response small {display:block;margin-top:3px}
+.dawn-response {display:grid;grid-template-columns:1fr 1.15fr;gap:22px;border-radius:12px;background:var(--tint);padding:17px}
+.dawn-response>div>a {margin-top:10px}
+.dawn-response form,.guild-ui .dawn-assign {gap:10px}
+.dawn-response label,.dawn-assign label {display:grid;gap:6px;font-size:14px;font-weight:600}
+.dawn-response textarea,.dawn-assign textarea {width:100%;font-size:16px;line-height:1.45;resize:vertical;font-weight:400;min-height:68px}
+.guild-ui .dawn-assign {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);column-gap:22px;align-items:end;padding:18px 22px}
+.dawn-assign .dawn-line {align-self:center}
+.dawn-assign select {flex:1;min-width:130px;max-width:100%}
+.dawn-assign>small {grid-column:1/-1}
+@media(max-width:820px) {
+  .dawn-response,.guild-ui .dawn-assign {grid-template-columns:minmax(0,1fr);gap:10px;padding:14px}
+  .dawn-prompt {align-items:start}
+  [data-dawn-next] .dawn-portrait {width:40px;height:40px}
+  .dawn-line,.dawn-links {gap:8px}
+  .dawn-response .btn,.dawn-assign .btn {min-height:44px}
+  .dawn-response .dawn-line .btn {width:100%}
+}
+.dawn-next,.dawn-summary,.dawn-prompt>div,.dawn-assign,.dawn-response>* {min-width:0;overflow-wrap:anywhere}
+.dawn-next textarea,.dawn-assign textarea {field-sizing:content;max-height:14rem}
+@media(max-width:1020px) {
+  /* Let members finish existing questions before offering more work. */
+  .dawn-status [data-decisions],.dawn-status [data-questions] {order:-6}
+  .dawn-status [data-dawn-next]:has(.dawn-next) {order:-7}
+}

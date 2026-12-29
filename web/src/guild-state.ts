@@ -43,6 +43,7 @@ export interface Guild {
     reviewerPaused?:boolean;
     sourceAccess?:boolean;
     attention?:Attention[];
+    autonomousRunner?:boolean;
     lessons?:{id:string;version:number;key:string;projectId:string;projectName:string;text:string}[];
     hiringEnabled?:boolean;
     hiringVersion?:number;
@@ -58,7 +59,7 @@ export interface Guild {
     members:{id:string; name:string; email:string; role:string; reviewerProjectId?:string; sourceAccess?:boolean}[];
     pairBackground?:boolean;
     canCreateGuild?:boolean; limits:{unlimited?:boolean; portfolios:number; projects:number; guests:number};
-    setup:{step:number; answers:string[]; question:string; done:boolean};
+    setup:{version:number; step:number; answers:string[]; question:string; done:boolean};
     assistant: Preference & {
         pendingSignIn?:boolean; connected:boolean; online:boolean; paired:boolean; mode:string;
         background:boolean; autoClose:boolean; delegated?:boolean; delegationVersion?:number;

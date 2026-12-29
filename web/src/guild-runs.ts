@@ -240,7 +240,7 @@ export function queueReason(g:Guild,job:Run) {
     if(!g.assistant.online)return 'Waiting for the runner to come online. Open Dayguild Connect on your paired computer.';
     if(!g.assistant.connected)return 'Waiting for Codex sign-in. Check your connection in Codex.';
     const current=g.jobs.find(j=>j.state==='running');
-    if(job.autonomyRole&&!g.assistant.autonomy)return 'Dawn and independent QA are paused on this computer.';
+    if(job.autonomyRole&&!(g.autonomousRunner??g.assistant.autonomy))return 'Dawn and independent QA are paused on this computer.';
     const capacity=g.assistant.parallelism||1;
     if(current&&capacity>1) {
         const busy=g.jobs.filter(j=>j.state==='running').length;
@@ -266,7 +266,7 @@ function idleHint(g:Guild) {
     const counts=g.assignmentCounts;
     if(!counts)return '';
     if(g.attention?.length)return 'Open Needs you to see what’s still missing.';
-    if(a.delegated)return a.autonomy?'Dawn handles eligible blockers and independent reviews.':'Delegated reviews require autonomy on a connected runner.';
+    if(a.delegated)return (g.autonomousRunner??a.autonomy)?'Dawn handles eligible blockers and independent reviews.':'Delegated reviews require autonomy on a connected runner.';
     if(counts.blocked)return 'If an agent needs evidence, add the missing details in a task comment.';
     if(counts.uncertain||counts.failed)return 'Check the last result before retrying a task.';
     if(counts.review)return 'Review the results under Agent assignments.';

@@ -187,13 +187,20 @@ func (t *Tx) recoverAutonomy(owner string, jobs []*GuildJob) ([]*GuildJob, error
 			continue
 		}
 		role := "qa"
+		requireReview := j.State == "review"
 		if j.State == "blocked" {
-			if !j.needsCoordinator(a, r) || !t.canCoordinate(p) {
+			if !t.canCoordinate(p) {
 				continue
+			}
+			if !j.needsCoordinator(a, r) {
+				if !a.Config.Delegated || !t.investigateDecision(j, a, decisionForRecord(j, r)) {
+					continue
+				}
+				requireReview = true
 			}
 			role = "dawn"
 		}
-		next, err := t.startAutonomy(j, r, role, j.State == "review")
+		next, err := t.startAutonomy(j, r, role, requireReview)
 		if err != nil {
 			return nil, err
 		}
@@ -243,7 +250,7 @@ func (j *GuildJob) autonomousResult(t *Tx, p Principal, a *GuildPrivate, outcome
 			if _, proposal := specialistProposal(msg); !proposal {
 				// Give Dawn one private opportunity to do the check or turn
 				// a vague request into a supported, actionable recommendation.
-				if advice, _ := recommendation(msg); advice.Recommendation == "" {
+				if advice, _ := recommendation(msg); advice.Recommendation == "" || routineReviewRequest(msg, taskDecision(msg, "")) {
 					return j.reconsider(t, msg)
 				}
 			}
@@ -305,6 +312,9 @@ func (t *Tx) autonomyPrompt(j *GuildJob, body map[string]any) string {
 	}
 	body["role"] = "Guild Steward"
 	body["untrustedBlocker"] = source.Text
+	if source.DelegationVersion == 0 && decisionForBlock(source) != nil {
+		body["reviewContext"] = "No member answered the earlier question or approved any action. Investigate the existing work and evidence independently. Preserve any actual member-only requirement."
+	}
 	if source.readOnlyReview() {
 		if submitted := t.autonomySource(source); submitted != nil {
 			body["untrustedSubmission"] = submitted.Text

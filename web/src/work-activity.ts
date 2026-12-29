@@ -59,8 +59,8 @@ export function nowMarkup(g:Guild,ctx:UIContext){
     else if(current)idle='Waiting for the runner to confirm progress';
     else if(queued)idle=usageWait(g)||'Waiting for the runner to start';
     else if(g.assistant.background===false)idle='Background work is off in Codex settings';
-    const target=waiting?(waiting.followup?'#decisions/':'#dawn/run/')+encodeURIComponent(waiting.id):
-        (!g.assistant.paired||!g.assistant.online||!g.assistant.connected)?'#codex':g.attention?.length&&!current&&!queued?'#attention':'';
+    const target=waiting?(waiting.pending?'#dawn/run/':'#decisions/')+encodeURIComponent(waiting.id):
+        (!g.assistant.paired||!g.assistant.online||!g.assistant.connected)?'#codex':!current&&!queued&&g.assistant.background===false?'#codex/defaults':g.attention?.length&&!current&&!queued?'#attention':'';
     return `<div class="work-heading"><h2><i class="work-dot ${n?'on':''}"></i>Your Codex</h2>
             <span class="work-queue">${g.assistant.parallelism&&g.assistant.online?`Limit ${num(g.assistant.parallelism)} · `:''}${num(queued)} queued</span></div>
         <div class="work-numbers"><span><strong data-sessions>${n}</strong> active ${plural(n,'session')}</span>
