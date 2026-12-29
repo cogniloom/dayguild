@@ -137,17 +137,27 @@ jobs:
       - name: Build and test Linux Connect and the packaged Codex app server
         if: runner.os == 'Linux'
         run: |
+          # Build in Docker, then run the native fixture as the runner user.
+          # The Codex filesystem sandbox itself needs user namespaces.
+          bundle="$RUNNER_TEMP/connect"
+          mkdir -m 700 "$bundle"
           docker run --rm -i --user "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/src" -w /src \
-            -e HOME=/tmp/ci -e GOPATH=/tmp/ci/go -e GOMAXPROCS=4 golang:1.26-trixie bash -eu -o pipefail <<'TESTS'
+            -v "$bundle:/out" -e HOME=/tmp/ci -e GOPATH=/tmp/ci/go -e GOMAXPROCS=4 \
+            golang:1.26-trixie bash -eu -o pipefail <<'TESTS'
           mkdir -m 700 "$HOME"
           go test -mod=vendor -count=1 ./cmd/dayguild-worker ./internal/codex ./internal/studio
           go build -mod=vendor -trimpath ./cmd/dayguild-worker
-          bundle=/tmp/connect
-          python3 cmd/dayguild-worker/package.py --fetch /tmp/codex "$bundle" linux-amd64
-          tar -xzf "$bundle/linux-amd64.tar.gz" -C "$bundle"
-          export PATH="$bundle/Dayguild Connect:$PATH"
-          DAYGUILD_TEST_NATIVE=1 go test -mod=vendor -race -count=1 -run '^TestNative(Chat|Agent)MCP$' ./internal/codex
+          python3 cmd/dayguild-worker/package.py --fetch /tmp/codex /out linux-amd64
+          tar -xzf /out/linux-amd64.tar.gz -C /out
+          # Use the sandbox helper from the same integrity-checked upstream
+          # archive on minimal test machines without a system bubblewrap.
+          tar -xzf /tmp/codex/codex-*-linux-x64.tgz -C /out --strip-components=4 \
+            package/vendor/x86_64-unknown-linux-musl/codex-resources/bwrap
+          go test -mod=vendor -race -c -o /out/native.test ./internal/codex
           TESTS
+          install -Dm755 "$bundle/bwrap" "$bundle/Dayguild Connect/codex-resources/bwrap"
+          export PATH="$bundle/Dayguild Connect:$PATH"
+          DAYGUILD_TEST_NATIVE=1 "$bundle/native.test" -test.v -test.run '^TestNative(Chat|Agent)MCP$'
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         if: runner.os != 'Linux'
         with:
