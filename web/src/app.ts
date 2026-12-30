@@ -1,5 +1,6 @@
 import { attentionCount, attentionCall, markAssignments, updateAttention } from './attention.js';
 import { activityPanel, mountWorkActivity, sessionLink } from './work-activity.js';
+import { activityFeed, mountOverviewActivity } from './overview-activity.js';
 import { productOptions, showImport } from './transfer-ui.js';
 import { products } from './product-formats.js';
 import { exportFor } from './transfers.js';
@@ -347,8 +348,9 @@ async function renderData(): Promise<void> {
         content.innerHTML = (pageName === 'my-work' && !myResources().length ? `<div class="hint-box">${icon('users')}<span>No resource is linked to your user account. An administrator can link your resource under Resources. Nothing is being hidden by a default assignment.</span></div>` : '') + `<div class="view-surface ${view.density === 'compact' ? 'compact' : ''}">${renderView(ctx, q, view, { month, selected: new Set(selected.keys()), collapsed })}</div>${q.total > q.limit && !['table', 'list'].includes(view.type) ? `<p class="view-note">${q.total} records match. Headline totals cover all matches; detailed panels show the first ${q.limit}. Narrow the filters to inspect a smaller set.</p>` : ''}${['table', 'list'].includes(view.type) ? `<footer class="page-footer"><span>${q.total ? `${q.offset + 1}–${Math.min(q.offset + q.records.length, q.total)} of ${num(q.total)}` : '0'} items</span><div class="button-group"><label class="sr-only" for="page-size">Items per page</label><select id="page-size" data-page-size>${[50, 100, 200].map(n => option(String(n), n + ' / page', String(pageSize))).join('')}</select>${button('Previous', 'page-prev', 'back', 'small', offset === 0 ? 'disabled' : '')}${button('Next', 'page-next', 'arrow', 'small', offset + q.records.length >= q.total ? 'disabled' : '')}</div></footer>` : ''}${renderQueryProfile(q.diagnostics,q.total)}`;
         if (guild) { mountDecisions(content,ctx,ctx.records); markAssignments(content,guild); }
         if (guild && pageName==='portfolio' && view.type==='dashboard') {
-            content.insertAdjacentHTML('afterbegin',activityPanel);
+            content.insertAdjacentHTML('afterbegin',activityPanel+activityFeed);
             mountWorkActivity(content,guild,ctx,signal);
+            mountOverviewActivity(content,signal);
         }
         if(guild&&(base||pageName==='portfolio'))content.insertAdjacentHTML('afterbegin',attentionCall(guild,base?.id));
         refreshNeeded = latestRevision > q.revision;

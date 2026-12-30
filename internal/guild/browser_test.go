@@ -33,6 +33,8 @@ func TestBrowserSite(t *testing.T) { runBrowserFixture(t, "site") }
 
 func TestBrowserDecisions(t *testing.T) { runBrowserFixture(t, "decisions") }
 
+func TestBrowserLinkedReview(t *testing.T) { runBrowserFixture(t, "linked-review") }
+
 func TestBrowserDecisionInbox(t *testing.T) { runBrowserFixture(t, "decision-inbox") }
 
 func TestBrowserSpecialistHiring(t *testing.T) { runBrowserFixture(t, "specialist-hiring") }
@@ -42,6 +44,7 @@ func TestBrowserAutomaticRecovery(t *testing.T) { runBrowserFixture(t, "recovery
 func TestBrowserAttentionVolume(t *testing.T) { runBrowserFixture(t, "attention-volume") }
 
 func TestBrowserFirstGoal(t *testing.T)        { runBrowserFixture(t, "first-goal") }
+func TestBrowserOverviewActivity(t *testing.T) { runBrowserFixture(t, "overview-activity") }
 func TestBrowserNotificationFeed(t *testing.T) { runBrowserFixture(t, "notification-feed") }
 
 func TestBrowserDawnActions(t *testing.T) { runBrowserFixture(t, "dawn-actions") }
@@ -130,7 +133,11 @@ func runBrowserFixture(t *testing.T, flow string) {
 			})
 			listener.Start()
 			defer listener.Close()
-			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+			deadline := 50 * time.Second
+			if flow == "overview-activity" {
+				deadline = 90 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), deadline)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "node", "-e", browserScript, module, origin, viewport, screenshots, flow)
 			out, e := cmd.CombinedOutput()
@@ -812,6 +819,59 @@ const mobile=viewport==='mobile'
    assert.equal(!!result.assistant.delegated,false)
    assert.deepEqual(errors,[])
  }
+ const overviewActivity=async()=>{
+   await connectStudio()
+   const second=await browser.newContext({serviceWorkers:'block'})
+   try{
+   const writer=await second.newPage()
+   await writer.goto(base+'/guild/login')
+   await writer.locator('[data-nav=dawn]').first().waitFor({state:'attached'})
+   const {atlas,harbor}=await writer.evaluate(async()=>{
+     const {command}=await import('/assets/api.js')
+     const boot=await fetch('/api/v1/bootstrap').then(r=>r.json())
+     const {fieldAccess,canPause,...atlas}=boot.bases.find(b=>b.name==='Atlas')
+     const harbor=await command('bases.save',{...atlas,id:'',version:0,name:'Harbor',prefix:'HBR'})
+     return {atlas:atlas.id,harbor:harbor.id}
+   })
+   const save=(baseId,title)=>writer.evaluate(async data=>(await import('/assets/api.js')).command('records.save',data),{baseId,title,kind:'task',status:'backlog',priority:'normal'})
+   await save(atlas,'Check activity from Atlas')
+   await page.goto(base+'/#portfolio')
+   await page.reload()
+   const panel=page.locator('[data-activity-feed]')
+   await panel.locator('[data-activity-event]').filter({hasText:'Check activity from Atlas'}).waitFor()
+   const first=await panel.locator('[data-activity-refreshed] time').getAttribute('datetime')
+   const loaded=await page.evaluate(()=>performance.timeOrigin)
+   const start=Date.now()
+   const item=await save(harbor,'Check the harbor delivery')
+   const row=panel.locator('[data-activity-event]').filter({hasText:'Check the harbor delivery'})
+   await row.waitFor({timeout:38000})
+   console.log('Second session update in ms',Date.now()-start)
+   assert.notEqual(await panel.locator('[data-activity-refreshed] time').getAttribute('datetime'),first)
+   assert.equal(await page.evaluate(()=>performance.timeOrigin),loaded)
+   assert.equal(await row.locator('a[href="#base/'+harbor+'"]').count(),1)
+   assert.equal(await row.locator('a[href="#record/'+item.id+'"]').count(),1)
+   await row.locator('summary').click()
+   await row.locator('[data-exact]').waitFor()
+   await snapshot('overview-activity')
+   // Observe a real idle refresh with no record writes or stream invalidation.
+   const beforeIdle=await panel.locator('[data-activity-refreshed] time').getAttribute('datetime')
+   await page.waitForFunction(value=>document.querySelector('[data-activity-refreshed] time')?.dateTime!==value,beforeIdle,{timeout:37000})
+   assert.equal(await row.count(),1)
+   await row.locator('[data-exact]').waitFor()
+   console.log('Idle refresh kept one row and the expanded timestamp')
+   await page.evaluate(()=>window.dispatchEvent(new Event('offline')))
+   await page.locator('[data-activity-feed][data-state=stale]').waitFor()
+   assert.equal(await panel.locator('[data-activity-event]').count(),0)
+   await page.evaluate(()=>window.dispatchEvent(new Event('online')))
+   await row.waitFor()
+   await panel.locator('[data-activity-refresh]').click()
+   await panel.locator('[data-activity-refresh][aria-busy]').waitFor({state:'detached'})
+   const ids=await panel.locator('[data-activity-event]').evaluateAll(nodes=>nodes.map(el=>el.dataset.activityEvent))
+   assert.equal(new Set(ids).size,ids.length)
+   assert.equal(await row.count(),1)
+   assert.deepEqual(errors,[])
+   }finally{await second.close()}
+ }
  const notificationFeed=async()=>{
    const {token,claim,state,finish}=await connectStudio()
    const boot=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
@@ -1335,6 +1395,195 @@ const mobile=viewport==='mobile'
    await snapshot('resumed-decisions')
    assert.deepEqual(errors,[])
  }
+ const linkedReview=async()=>{
+   const {claim,state,finish}=await connectStudio()
+   const boot=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
+   const baseId=boot.bases.find(b=>b.name==='Atlas').id
+   const command=(name,args)=>page.evaluate(async ([name,args])=>
+     (await import('/assets/api.js')).command(name,args),[name,args])
+   const get=id=>command('records.get',{id})
+   const parent=await command('records.save',{baseId,kind:'task',title:'Review the label design',status:'backlog',priority:'normal'})
+   const review=(title,description)=>command('records.save',{
+     baseId,parentId:parent.id,kind:'decision',priority:'high',status:'review',title,description})
+   const scope='Neither option publishes the site.'
+   const label=await page.evaluate(()=>{
+     const canvas=document.createElement('canvas')
+     canvas.width=300
+     canvas.height=70
+     const draw=canvas.getContext('2d')
+     draw.fillStyle='#153735'
+     draw.fillRect(0,0,300,70)
+     draw.fillStyle='#fff'
+     draw.font='bold 20px sans-serif'
+     draw.fillText('Width  28 mm',15,30)
+     draw.font='14px sans-serif'
+     draw.fillText('Height  12 mm',15,52)
+     return canvas.toDataURL('image/png')
+   })
+   const context=['Check phone readability.','![Label with units]('+label+')',
+     '[Reference](https://example.invalid/spec)','![Remote proof](https://example.invalid/proof.png)'].join('\n')
+   const choose='Request changes — Enlarge the units before review.'
+   const card=await review('Can you read the units?',
+     context+'\nA. Accept — Keep the current label.\nB. '+choose+'\nReply '+parent.key+' A or B. '+scope)
+   const remote=[],writes=[]
+   page.on('request',req=>{
+     if(new URL(req.url()).hostname==='example.invalid')remote.push(req.url())
+     if(req.url().endsWith('/commands/requests.execute')&&req.postDataJSON().operation==='records.save')
+       writes.push(req.postDataJSON().arguments)
+   })
+   const evidence=async root=>{
+     const image=root.locator('img.dg-evidence[alt="Label with units"]')
+     await image.scrollIntoViewIfNeeded()
+     const size=await image.evaluate(async el=>{await el.decode();return [el.naturalWidth,el.clientWidth,el.parentElement.clientWidth]})
+     assert.ok(size[0]>0&&size[1]>0&&size[1]<=size[2]+1)
+     const reference=root.getByRole('link',{name:/Reference/})
+     assert.equal(await reference.getAttribute('href'),'https://example.invalid/spec')
+     assert.equal(await reference.getAttribute('target'),'_blank')
+     assert.ok((await reference.getAttribute('rel')).includes('noreferrer'))
+     assert.equal(await root.locator('a[href="https://example.invalid/proof.png"]').count(),1)
+     assert.equal(await root.locator('script,img[src^="https:"]').count(),0)
+     assert.ok((await root.innerText()).includes(scope))
+     assert.deepEqual(remote,[])
+   }
+   await page.reload()
+   const question=page.getByRole('region',{name:'Questions for you'}).locator('.dg-question')
+   await evidence(question)
+   await snapshot('linked-review-card')
+   await page.goto(base+'/#record/'+card.id)
+   const dialog=page.locator('dialog[open]')
+   await evidence(dialog)
+   await page.keyboard.press('Escape')
+   await dialog.waitFor({state:'detached'})
+   assert.equal((await get(card.id)).record.version,card.version)
+   assert.equal((await state()).jobs.filter(j=>j.recordId===card.id).length,0)
+   const inbox=page.locator('.di'),panel=inbox.locator('.di-content')
+   const open=async item=>{
+     await page.goto(base+'/#decisions/record-'+item.id)
+     await panel.getByRole('heading',{name:item.title,exact:true}).waitFor()
+     assert.equal(await panel.locator('h2').count(),1)
+   }
+   const saved=item=>page.waitForResponse(r=>r.url().endsWith('/commands/requests.execute')&&
+     r.request().postDataJSON().operation==='records.save'&&r.request().postDataJSON().arguments.id===item.id)
+   await open(card)
+   await evidence(panel)
+   await panel.getByText(/saved on the shared task/).waitFor()
+   const choices=panel.locator('[data-choice]')
+   assert.deepEqual(await choices.locator('strong').allTextContents(),['Accept','Request changes'])
+   assert.deepEqual(await choices.locator('small').allTextContents(),['Keep the current label.','Enlarge the units before review.'])
+   const note=panel.getByRole('textbox',{name:'Note or custom reply'})
+   const extra='Keep each unit beside its value.'
+   await note.fill(extra)
+   await choices.first().focus()
+   await page.keyboard.press('Tab')
+   assert.ok(await choices.last().evaluate(el=>el===document.activeElement))
+   await snapshot('linked-review-options')
+   assert.equal(writes.length,0)
+   const committed=saved(card)
+   await page.keyboard.press('Enter')
+   const response=await committed
+   assert.equal(response.status(),200)
+   assert.equal((await response.json()).replayed,false)
+   const answer=choose+'\n'+extra
+   const reply=panel.locator('.di-reply p')
+   await reply.waitFor()
+   assert.equal(await reply.textContent(),answer)
+   assert.equal(writes.length,1)
+   assert.equal(writes[0].version,card.version)
+   const result=await get(card.id)
+   assert.equal(result.record.version,card.version+1)
+   assert.equal(result.record.parentId,parent.id)
+   assert.deepEqual(result.record.assignees,['dawn'])
+   assert.equal(result.record.description,'Decision recorded\n'+answer+'\n\n'+context+'\n'+scope)
+   const edits=result.activity.filter(a=>a.action==='record.updated')
+   assert.equal(edits.length,1)
+   assert.equal(edits[0].actorId,boot.user.id)
+   const original=(await get(parent.id)).record
+   assert.equal(original.version,parent.version)
+   assert.equal(original.childCount,1)
+   const run=await claim()
+   assert.equal((await state()).jobs.find(j=>j.id===run.id).recordId,card.id)
+   const prompt=JSON.parse(run.prompt)
+   assert.equal(prompt.agent,'Dawn')
+   assert.ok(prompt.task.description.includes(answer)&&prompt.task.description.includes(scope))
+   await finish(run,'complete','Recorded design feedback.')
+   await page.reload()
+   await reply.waitFor()
+   if(mobile)await panel.locator('[data-list]').click()
+   await inbox.locator('[data-tab=answered]').click()
+   await inbox.locator('[data-item]').filter({hasText:card.title}).click()
+   await reply.waitFor()
+   assert.equal(await reply.textContent(),answer)
+   await evidence(panel)
+   assert.equal(await panel.locator('form,[data-choice]').count(),0)
+   await panel.locator('a[href="#dawn/run/'+run.id+'"]').waitFor()
+   assert.match(await panel.locator('.di-after').innerText(),/Ready for review/)
+   await snapshot('linked-review-history')
+   await page.goto(base+'/#attention/'+run.id)
+   await page.getByRole('button',{name:'Approve & close'}).click()
+   const confirm=dialog.getByRole('button',{name:'Share & close'})
+   await confirm.waitFor()
+   assert.equal((await get(card.id)).record.status,'review')
+   await confirm.click()
+   await page.getByText(/approved\./).waitFor()
+   const closed=await get(card.id)
+   assert.equal(closed.record.status,'done')
+   assert.equal(closed.record.progress,100)
+   assert.equal(closed.record.parentId,parent.id)
+   assert.equal(closed.record.description,result.record.description)
+   assert.equal(closed.comments.length,1)
+   assert.equal((await get(parent.id)).record.version,parent.version)
+   await open(card)
+   await panel.locator('.di-after').filter({hasText:'Done'}).waitFor()
+   assert.equal(await reply.textContent(),answer)
+   await snapshot('linked-review-closed')
+   assert.equal(writes.length,1)
+   assert.deepEqual(errors,[])
+
+   // Hold the original submission until a second authenticated tab commits
+   // its own answer. Both writes use the gateway's real version checks.
+   const untrusted='<script>window.untrustedReview=true</script>'
+   const changed=await review('Include all projects in the review?',untrusted+'\nA. Add one project\nB. Keep the current scope')
+   await open(changed)
+   assert.equal(await panel.locator('script').count(),0)
+   assert.equal(await page.evaluate(()=>window.untrustedReview),undefined)
+   const peer=await ctx.newPage()
+   await peer.goto(base+'/#decisions/record-'+changed.id)
+   await peer.locator('.di-content [data-choice]').first().waitFor()
+   const custom='Keep the current scope until the next review.'
+   const before=writes.length
+   const hold=base+'/api/v1/commands/requests.execute'
+   let release,intercept
+   const paused=new Promise(resolve=>{intercept=resolve})
+   const resumed=new Promise(resolve=>{release=resolve})
+   await page.route(hold,async route=>{intercept();await resumed;await route.continue()},{times:1})
+   const conflict=saved(changed)
+   await note.fill('Stale draft')
+   await choices.first().click()
+   await paused
+   try{
+     const other=peer.locator('.di-content')
+     await other.getByRole('textbox',{name:'Note or custom reply'}).fill(custom)
+     const submit=other.getByRole('button',{name:'Send custom reply'})
+     if(mobile)await submit.tap()
+     else await submit.press('Enter')
+     await other.locator('.di-reply p').waitFor()
+     assert.equal(await other.locator('.di-reply p').textContent(),custom)
+   }finally{release()}
+   assert.equal((await conflict).status(),409)
+   await peer.close()
+   await page.reload()
+   await reply.waitFor()
+   assert.equal(await reply.textContent(),custom)
+   const latest=await get(changed.id)
+   assert.equal(latest.record.version,changed.version+1)
+   assert.equal(latest.record.description,'Decision recorded\n'+custom+'\n\n'+untrusted)
+   assert.equal(latest.record.parentId,parent.id)
+   assert.equal(latest.activity.filter(a=>a.action==='record.updated').length,1)
+   assert.equal(writes.length,before+1)
+   assert.equal((await state()).jobs.filter(j=>j.recordId===changed.id&&j.agentId==='dawn').length,1)
+   assert.deepEqual(remote,[])
+   assert.deepEqual(errors.filter(e=>e!=='409 /api/v1/commands/requests.execute'&&!/Failed to load resource: .*409/.test(e)),[])
+ }
  const decisionInbox=async()=>{
    const {token,state,claim,finish}=await connectStudio()
    const cards=[
@@ -1708,11 +1957,13 @@ const mobile=viewport==='mobile'
    if(flow==='recovery')return await automaticRecovery()
    if(flow==='attention-volume')return await attentionVolume()
    if(flow==='first-goal')return await firstGoal()
+   if(flow==='overview-activity')return await overviewActivity()
    if(flow==='notification-feed')return await notificationFeed()
    if(flow==='dawn-actions')return await dawnActions()
    if(flow==='delegation')return await delegation()
    if(flow==='attention')return await attention()
    if(flow==='work-activity')return await workActivity()
+   if(flow==='linked-review')return await linkedReview()
    if(flow==='decision-inbox')return await decisionInbox()
    if(flow==='dawn')return await dawnProject()
    if(flow==='dawn-chat')return await dawnChat()

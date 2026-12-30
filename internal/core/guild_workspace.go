@@ -278,7 +278,13 @@ func (s *Service) LinkWorkspace(p Principal, installation string, link Workspace
 		}
 		t.silent = true
 		for _, j := range all[GuildJob](t, guildRun) {
-			if j.Owner != p.ID || j.Kind != "task" || (j.State != "running" && j.State != "queued") || j.projectID(t) != link.ProjectID {
+			if j.Owner != p.ID || j.workerKind() != "task" || (j.State != "running" && j.State != "queued") || j.projectID(t) != link.ProjectID {
+				continue
+			}
+			if j.LocalEvidence != "" && j.State == "queued" && j.Lease == "" {
+				if err := j.finish(t, "cancelled", "The workspace changed before review."); err != nil {
+					return err
+				}
 				continue
 			}
 			if j.State == "running" || j.ThreadID != "" || j.Turns > 0 || j.Workspace != nil {
@@ -345,7 +351,7 @@ func (j *GuildJob) concurrencyJob(t *Tx, workspace *workspaceAffinity) codex.Job
 // Enforce the selected installation even for jobs discovered during a claim.
 // Never let an unavailable host or a legacy claim fall back to an empty folder.
 func (a *GuildPrivate) workspaceRoute(t *Tx, j *GuildJob, o GuildClaimOptions, now int64) (*workspaceAffinity, bool, *workspaceCatalog) {
-	if j.Kind != "task" || len(a.Workspaces) == 0 {
+	if j.workerKind() != "task" || len(a.Workspaces) == 0 {
 		return nil, j.Workspace == nil, nil
 	}
 	project := j.projectID(t)

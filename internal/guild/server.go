@@ -716,6 +716,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		i.handler.ServeHTTP(w, r)
 		return
 	}
+	if r.Method == "GET" && path == "/guild/activity" {
+		feed, err := i.svc.GuildActivity(p)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		output(w, 200, feed)
+		return
+	}
 	if r.Method == "GET" && path == "/guild/reviewer/issues" {
 		if e = s.reviewerIssues(w, r, i, p); e != nil {
 			fail(w, e)
@@ -883,6 +893,17 @@ func (s *Server) worker(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	switch r.URL.Path {
+	case "/guild/worker/evidence":
+		var v core.GuildLocalEvidence
+		if e = decodeBody(w, r, &v); e == nil {
+			var state string
+			state, e = i.svc.GuildLocalReview(parts[2], token, claimInstallation(r.Header).ID, v)
+			if e == nil {
+				s.wake.signal(parts[1] + "/" + parts[2])
+				output(w, 200, map[string]string{"state": state})
+				return
+			}
+		}
 	case "/guild/worker/results":
 		if e = s.workerResults(w, r, i, parts[2], token); e == nil {
 			return

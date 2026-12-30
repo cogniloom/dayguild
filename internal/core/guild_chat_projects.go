@@ -27,19 +27,22 @@ type dawnProject struct {
 }
 
 type dawnIssue struct {
-	ID               string `json:"id,omitempty"`
-	Key              string `json:"key"`
-	Title            string `json:"title,omitempty"`
-	Status           string `json:"status,omitempty"`
-	Priority         string `json:"priority,omitempty"`
-	Updated          string `json:"updated,omitempty"`
-	Due              string `json:"due,omitempty"`
-	Detail           string `json:"detail,omitempty"`
-	MemberRun        string `json:"memberRun,omitempty"`
-	MemberRunUpdated string `json:"memberRunUpdated,omitempty"`
-	MemberRunTurns   int    `json:"memberRunTurns,omitempty"`
-	MemberRunRole    string `json:"memberRunRole,omitempty"`
-	Blocker          string `json:"blocker,omitempty"`
+	MemberToolsCompleted int    `json:"memberToolsCompleted,omitempty"`
+	MemberQAReceipt      bool   `json:"memberQAReceipt,omitempty"`
+	MemberRunNeeds       string `json:"memberRunNeeds,omitempty"`
+	ID                   string `json:"id,omitempty"`
+	Key                  string `json:"key"`
+	Title                string `json:"title,omitempty"`
+	Status               string `json:"status,omitempty"`
+	Priority             string `json:"priority,omitempty"`
+	Updated              string `json:"updated,omitempty"`
+	Due                  string `json:"due,omitempty"`
+	Detail               string `json:"detail,omitempty"`
+	MemberRun            string `json:"memberRun,omitempty"`
+	MemberRunUpdated     string `json:"memberRunUpdated,omitempty"`
+	MemberRunTurns       int    `json:"memberRunTurns,omitempty"`
+	MemberRunRole        string `json:"memberRunRole,omitempty"`
+	Blocker              string `json:"blocker,omitempty"`
 }
 
 func dawnWords(text string) []string {
@@ -240,6 +243,17 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 				continue
 			}
 			row.MemberRun = run.State
+			row.MemberToolsCompleted = run.completedTools()
+			row.MemberQAReceipt = run.State == "done" && run.AutonomyRole == "qa" && len(run.Verifications) > 0
+			row.MemberRunNeeds = ""
+			switch {
+			case run.Question != nil || run.State == "blocked" && decisionForRecord(run, r) != nil:
+				row.MemberRunNeeds = "decision"
+			case run.State == "queued" && run.InstallationID != "" && run.pinnedOffline(view.unrestricted().personal(view.reader.ID)):
+				row.MemberRunNeeds = "offline"
+			case run.State == "failed" || run.State == "uncertain":
+				row.MemberRunNeeds = "check outcome"
+			}
 			row.MemberRunTurns = run.PriorTurns + run.Turns
 			row.MemberRunRole = run.runLabel()
 			row.MemberRunUpdated = run.UpdatedAt
@@ -273,4 +287,8 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 	for _, c := range best {
 		project.Sample = append(project.Sample, c.issue)
 	}
+}
+
+func (j *GuildJob) pinnedOffline(a *GuildPrivate) bool {
+	return (j.Workspace != nil || j.RepairCheck != "") && j.Runner >= 0 && j.Runner < max(1, len(a.Runners)) && !a.runnerOnline(j.Runner, time.Now().Unix())
 }

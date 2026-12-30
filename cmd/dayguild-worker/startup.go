@@ -106,6 +106,9 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		if args[0] == "execution" && args[1] == "verify" {
+			return verifyExecutionEvidence(ctx, w, args[2:])
+		}
 	case auto || background:
 		if _, err := os.Stat(filepath.Join(root, "current")); err == nil {
 			w, err = load(root, "")

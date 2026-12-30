@@ -12,6 +12,7 @@ import (
 )
 
 type GuildJob struct {
+	LocalEvidence string `json:",omitempty"`
 	// Preserve this charge with CreatedAt across an explicit retry of the same job ID.
 	RepairVersion                        int64               `json:",omitempty"`
 	RepairFrom                           string              `json:",omitempty"`
@@ -101,8 +102,8 @@ type GuildAction struct {
 
 // Show the same order in Dawn that the worker uses when leasing a job.
 func guildQueueLess(a, b *GuildJob) bool {
-	if (a.Kind == "task") != (b.Kind == "task") {
-		return a.Kind != "task"
+	if (a.workerKind() == "task") != (b.workerKind() == "task") {
+		return a.workerKind() != "task"
 	}
 	if a.At == b.At {
 		return a.ID < b.ID
@@ -311,7 +312,7 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 			// Private checks share the chat scratch space. Yield to a direct
 			// member message without cancelling a requested brief or any task.
 			// If chat validation fails the transaction rolls this back too.
-			if operation == "chat" && p.TokenID == "" && p.TokenScope == "" && p.guildMCP == nil && j.automaticBrief() {
+			if operation == "chat" && p.TokenID == "" && p.TokenScope == "" && p.guildMCP == nil && j.automaticBrief() && j.LocalEvidence == "" {
 				if e := j.finish(t, "cancelled", "Dawn stopped this check to answer your message."); e != nil {
 					return e
 				}
@@ -815,7 +816,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 					if localRunning >= limit {
 						return nil
 					}
-					if j.Kind != "task" && j.workerKind() != "chat" {
+					if j.workerKind() != "task" && j.workerKind() != "chat" {
 						if j.Runner == a.runner {
 							return nil
 						}
@@ -828,6 +829,9 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				if e = j.expireLease(t, "Heartbeat lost. Confirm existing work before retrying."); e != nil {
 					return e
 				}
+			}
+			if j.LocalEvidence != "" && (j.Runner != a.runner || j.InstallationID != options.Installation.ID || !options.Autonomy || options.Parallelism < 1 || options.Recovery != "ready" || !options.AgentMCP || a.usageWindowFull(now)) {
+				continue
 			}
 			if j.RepairCheck != "" && (j.Runner != a.runner || j.InstallationID != options.Installation.ID || !options.Autonomy || options.Recovery != "ready" || !options.AgentMCP) {
 				continue
@@ -883,7 +887,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			// another project. Account and thread operations still take
 			// priority and drain running work before any new task starts.
 			available := func(j *GuildJob) bool {
-				if j.Kind != "task" && j.workerKind() != "chat" {
+				if j.workerKind() != "task" && j.workerKind() != "chat" {
 					return true
 				}
 				workspace, ok, _ := a.workspaceRoute(t, j, options, now)
@@ -934,7 +938,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			if checked >= claimBatchLimit {
 				break
 			}
-			if draining && j.Kind == "task" {
+			if draining && j.workerKind() == "task" {
 				continue
 			}
 			workspace, ok, _ := a.workspaceRoute(t, j, options, now)
@@ -944,7 +948,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			// A different computer can sign in without waiting for a long
 			// turn. Control jobs remain serialized for the shared device code.
 			if len(running) > 0 && !((j.Kind == "login" || j.Discovery != nil) && localRunning == 0) {
-				if j.Kind != "task" && j.workerKind() != "chat" {
+				if j.workerKind() != "task" && j.workerKind() != "chat" {
 					// Drain running work before changing accounts or threads.
 					return nil
 				}
@@ -1006,6 +1010,9 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				instructions = briefInstructions
 				if j.VerificationOf != "" {
 					instructions = verificationInstructions
+					if j.LocalEvidence != "" {
+						instructions = localReviewInstructions
+					}
 				} else if j.automaticBrief() {
 					instructions += projectBriefInstructions
 				}
@@ -1077,7 +1084,10 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			if j.Kind == "discover" {
 				reply["reportCounts"] = true
 			}
-			if j.Kind == "task" && options.Workspaces {
+			if j.LocalEvidence != "" {
+				reply["executionAllowed"] = true
+			}
+			if j.workerKind() == "task" && options.Workspaces {
 				reply["recordId"] = j.RecordID
 			}
 			if workspace != nil {

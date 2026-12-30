@@ -1,5 +1,6 @@
 import {command} from './api.js';
-import {protectedEdit,writableField} from './field-access.js';
+import {decisionEvidence} from './decision-evidence.js';
+import {hiddenField,protectedEdit,writableField} from './field-access.js';
 import {recordCan,type ComputedRecord,type Detail,type QueryResult,type UIContext} from './types.js';
 import {dialog,errorMessage,esc,icon,plainRecord,toast} from './ui.js';
 
@@ -30,7 +31,7 @@ function internalHandoff(title:string,context:string[],choices:string[]){
 }
 
 export function readDecision(record:ComputedRecord) {
-    if(record.kind!=='decision'||!record.description)return;
+    if(record.kind!=='decision'||!record.description||hiddenField(record.fieldAccess,'description'))return;
     const text=record.description.trim().replaceAll('\r','');
     if(text.startsWith(prefix)){
         const [answer,...rest]=text.slice(prefix.length).split('\n\n');
@@ -88,10 +89,12 @@ function showQuestion(ctx:UIContext,r:ComputedRecord,detail?:Detail){
     const project=ctx.boot.bases.find(b=>b.id===r.baseId)?.name;
     const own=detail?.comments?.filter(c=>c.authorId===ctx.boot.user.id).sort((a,b)=>b.createdAt.localeCompare(a.createdAt))[0];
     const reply=q.answer||own?.body;
+    const evidence=decisionEvidence(ctx,r,q.context);
     card.innerHTML=`<div class="dg-source">${esc(project)} · ${esc(r.key)}</div>
         <h3>${esc(r.title)}</h3>
-        ${q.context?`<p>${esc(q.context)}</p>`:''}
+        ${q.context?`<p>${evidence.html}</p>`:''}
         <div class="dg-response" aria-live="polite"></div>`;
+    evidence.bind(card);
     const panel=card.querySelector<HTMLElement>('.dg-response')!;
     if(!pending){
         panel.innerHTML=`${reply?`<strong>${q.answer?'Answer':'Your reply'}</strong><p>${esc(reply)}</p>`:''}

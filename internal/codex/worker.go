@@ -40,6 +40,18 @@ var ErrRevoked = errors.New("Pairing rejected. Reconnect in Dayguild")
 var errLease = errors.New("Worker lease lost")
 var errGateway = errors.New("Dayguild gateway unavailable")
 
+// One-shot requests use the same paired origin and redirect policy as the
+// service without acquiring its lock or creating an installation.
+func (w *Worker) prepareGateway() error {
+	u, err := url.Parse(w.URL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Path != "" && u.Path != "/" || w.Token == "" || w.Mode != "byos" && w.Mode != "byok" || w.Mode == "byos" && w.Key != "" || !filepath.IsAbs(w.State) {
+		return errors.New("Invalid worker configuration")
+	}
+	w.URL = strings.TrimSuffix(w.URL, "/")
+	w.client = &http.Client{Timeout: 40 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return nil
+}
+
 func (w *Worker) prepare() (*os.File, error) {
 	if err := w.ValidateExecution(); err != nil {
 		return nil, err
@@ -47,11 +59,10 @@ func (w *Worker) prepare() (*os.File, error) {
 	if w.Project != (Project{}) && (w.Mode != "byos" || w.Project.validate() != nil) {
 		return nil, errProject
 	}
-	u, err := url.Parse(w.URL)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" || w.Token == "" || w.Mode != "byos" && w.Mode != "byok" || w.Mode == "byos" && w.Key != "" || !filepath.IsAbs(w.State) {
-		return nil, errors.New("Invalid worker configuration")
+	if err := w.prepareGateway(); err != nil {
+		return nil, err
 	}
-	w.URL = strings.TrimSuffix(w.URL, "/")
+	var err error
 	w.Executable, err = resolveExecutable(w.Executable)
 	if err != nil {
 		return nil, err
@@ -68,7 +79,6 @@ func (w *Worker) prepare() (*os.File, error) {
 			return nil, err
 		}
 	}
-	w.client = &http.Client{Timeout: 40 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return lock, nil
 }
 
@@ -98,13 +108,7 @@ func (w *Worker) workerRequest(ctx context.Context, path string, v any) (*http.R
 	if path == "claim" {
 		req.Header.Set("Prefer", "wait=25")
 	}
-	if path == "claim" || path == "workspaces" {
-		if path == "workspaces" || w.catalogReady {
-			req.Header.Set("X-Dayguild-Workspaces", "1")
-			if w.Execution.Isolated {
-				req.Header.Set("X-Dayguild-Isolation", "1")
-			}
-		}
+	if path == "claim" || path == "workspaces" || path == "evidence" {
 		if w.Mode == "byos" && w.installationID != "" {
 			req.Header.Set("X-Dayguild-Installation", w.installationID)
 			req.Header.Set("X-Dayguild-Connect-Version", ConnectVersion())
@@ -112,6 +116,14 @@ func (w *Worker) workerRequest(ctx context.Context, path string, v any) (*http.R
 				req.Header.Set("X-Dayguild-Codex-Version", w.BundledCodexVersion)
 			}
 			req.Header.Set("X-Dayguild-Platform", ConnectPlatform)
+		}
+	}
+	if path == "claim" || path == "workspaces" {
+		if path == "workspaces" || w.catalogReady {
+			req.Header.Set("X-Dayguild-Workspaces", "1")
+			if w.Execution.Isolated {
+				req.Header.Set("X-Dayguild-Isolation", "1")
+			}
 		}
 		if w.Mode == "byos" && w.Execution.Mode == "auto_review" {
 			// Older gateways reject unknown JSON fields. They can safely

@@ -273,7 +273,7 @@ func TestDawnProjectVerifiedClosureOnlyOnExactVersion(t *testing.T) {
 				return err
 			}
 			project := data.(dawnLookupResult).Projects[0]
-			if project.MemberAssignmentCounts == nil || ((*project.MemberAssignmentCounts)["done"] == 1) != want || (project.Sample[0].MemberRunRole == "Independent QA") != want {
+			if project.Sample[0].MemberQAReceipt != want || project.MemberAssignmentCounts == nil || ((*project.MemberAssignmentCounts)["done"] == 1) != want || (project.Sample[0].MemberRunRole == "Independent QA") != want {
 				t.Fatal("incorrect completion receipt", project)
 			}
 			if strings.Contains(string(mustJSON(data)), "private-receipt") {

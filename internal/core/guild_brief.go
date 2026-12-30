@@ -3,6 +3,7 @@ package core
 import (
 	"github.com/cogniloom/dayguild/internal/codex"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -140,6 +141,14 @@ func (t *Tx) currentBrief(p Principal, j *GuildJob, latest map[decisionAssignmen
 }
 
 func (t *Tx) attachBriefs(p Principal, jobs []*GuildJob, latest map[decisionAssignment]*GuildJob, current map[string]*guildAttentionDetail) {
+	// Render the newest still-valid verdict last, regardless of map iteration.
+	jobs = slices.Clone(jobs)
+	slices.SortFunc(jobs, func(a, b *GuildJob) int {
+		if a.At == b.At {
+			return strings.Compare(a.ID, b.ID)
+		}
+		return strings.Compare(a.At, b.At)
+	})
 	newest := map[string]*GuildJob{}
 	for _, j := range jobs {
 		if j.Kind != "brief" || j.Owner != p.ID {
@@ -194,6 +203,9 @@ func (t *Tx) briefEvent(p Principal, a *GuildPrivate, j *GuildJob, v codex.Event
 			return j.finish(t, "cancelled", "Assignments changed.")
 		}
 		if j.VerificationOf != "" {
+			if j.LocalEvidence != "" {
+				return t.finishLocalReview(p, j, v)
+			}
 			return t.finishVerification(p, j, v)
 		}
 		return j.finish(t, "done", decisionPreview(v.Text, 2400))
@@ -208,6 +220,9 @@ func (t *Tx) briefEvent(p Principal, a *GuildPrivate, j *GuildJob, v codex.Event
 // kind separate so chat history, controls and approvals cannot reach it.
 func (j *GuildJob) workerKind() string {
 	if j.Kind == "brief" {
+		if j.LocalEvidence != "" {
+			return "task"
+		}
 		return "chat"
 	}
 	return j.Kind

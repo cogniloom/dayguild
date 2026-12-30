@@ -1,6 +1,7 @@
 import {decisionExplanation} from './member-guidance.js';
 import {command,request} from './api.js';
 import {answerUpdate,eligible,pendingDecisions,readDecision} from './decisions.js';
+import {decisionEvidence} from './decision-evidence.js';
 import {portrait} from './dawn.js';
 import {esc,icon,initials,errorMessage} from './ui.js';
 import {recommendedChoice,runAgent,type Decision,type Guild,type Run} from './guild-state.js';
@@ -277,7 +278,9 @@ export function mountDecisionInbox(root:HTMLElement,ctx:UIContext,initial:Guild,
         const controls=completed?'':`<div class="di-paging"><span>${index+1} of ${items.length}</span>
           <button type="button" data-move="-1" aria-label="Previous decision" ${index?'':'disabled'}>${icon('chevron')}</button>
           <button type="button" data-move="1" aria-label="Next decision" ${index+1<items.length?'':'disabled'}>${icon('chevron')}</button></div>`;
-        const context=d.context&&d.context!==d.question?`<p class="di-context">${esc(decisionExplanation(d.context))}</p>`:'';
+        const explanation=decisionExplanation(d.context);
+        const evidence=d.record&&d.context!==d.question?decisionEvidence(ctx,d.record,explanation):undefined;
+        const context=d.context&&d.context!==d.question?`<p class="di-context">${evidence?.html??esc(explanation)}</p>`:'';
         const detail=d.detail&&d.detail!==d.context&&!d.live?`<details class="di-source"><summary>Original agent message</summary><p>${esc(d.detail)}</p></details>`:'';
         const delivery=d.followupState==='declined'?'No agent created':d.followupState?nextState[d.followupState]||d.followupState:d.record?'Saved on task':'Reply saved';
         const heading=`<div class="di-top">${back}<div class="di-by">${face(d)}<div><strong>${esc(d.agentName)}</strong><span>${source}</span></div></div>${controls}</div>`;
@@ -325,6 +328,7 @@ export function mountDecisionInbox(root:HTMLElement,ctx:UIContext,initial:Guild,
                 <p class="di-error" role="alert"></p>
                 <div class="di-foot">${icon('info')}<span>${esc(guidance)} ${!g.assistant.background&&!d.live?'Work will wait for background access. ':''}Keep secrets out of replies.</span></div>${detail}</form>`;
         }
+        evidence?.bind(pane,signal);
         details.scrollTop=0;
         pane.querySelectorAll('textarea').forEach(adjust);
         if(cursor){

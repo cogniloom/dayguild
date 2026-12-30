@@ -16,7 +16,7 @@ import (
 )
 
 var profileID = regexp.MustCompile(`^pair-[0-9]{1,20}$`)
-var usage = errors.New("Usage: " + workerCommand + " version | connect [https://origin] [--headless] | pair https://origin | resume [pair-ID] | autostart enable|disable | execution approve-for-me [1-4] | execution source LABEL FOLDER | execution sources OWNER/REPO ... | execution isolation on|off | execution publish PROJECT_ID HTTPS_ORIGIN [ABSOLUTE_PACKAGER] [--source] | execution unpublish PROJECT_ID | execution status|off | tools profile|paired|status")
+var usage = errors.New("Usage: " + workerCommand + " version | connect [https://origin] [--headless] | pair https://origin | resume [pair-ID] | autostart enable|disable | execution approve-for-me [1-4] | execution source LABEL FOLDER | execution sources OWNER/REPO ... | execution isolation on|off | execution verify KEY VERSION MANIFEST.json | execution publish PROJECT_ID HTTPS_ORIGIN [ABSOLUTE_PACKAGER] [--source] | execution unpublish PROJECT_ID | execution status|off | tools profile|paired|status")
 
 func readLine(ctx context.Context, in io.Reader) (string, error) {
 	result := make(chan string, 1)

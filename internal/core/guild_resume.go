@@ -56,7 +56,7 @@ func (t *Tx) canResumeOnComment(j *GuildJob, owner string) bool {
 
 func (t *Tx) evidenceTarget(j *GuildJob, owner string) (*Record, Principal) {
 	if j == nil || j.Recovery != "" && j.Recovery != codex.ReceiptOther || j.Owner != owner || j.Kind != "task" || j.State != "blocked" ||
-		j.Turns == 0 || j.PriorTurns+j.Turns >= 8 || j.WaitingForBackground || j.Question != nil ||
+		j.Turns == 0 || t.localReviewTurns(j) >= 8 || j.WaitingForBackground || j.Question != nil ||
 		j.Decision != nil || j.Hire != nil || j.Pending != nil || j.InternalRequest != "" ||
 		j.TokenID != "" || j.TokenScope != "" || len(j.LiveReplies) != 0 {
 		return nil, Principal{}
@@ -100,7 +100,7 @@ func (t *Tx) queueEvidenceFollowup(j *GuildJob, r *Record, workspaceChanged bool
 	// Count the previous turns toward the same eight-turn assignment budget.
 	next := assignmentJob(j.Owner, r, j.AgentID)
 	next.WorkspaceChanged = workspaceChanged
-	next.PriorTurns = j.PriorTurns + j.Turns
+	next.PriorTurns = t.localReviewTurns(j)
 	next.EvidenceFrom = j.ID
 	next.continueRole(j)
 	if workspaceChanged {

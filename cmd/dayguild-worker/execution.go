@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -13,7 +14,26 @@ import (
 	"github.com/cogniloom/dayguild/internal/codex"
 )
 
-var executionUsage = errors.New("Use execution approve-for-me [1-4], execution sources OWNER/REPO ..., execution source LABEL FOLDER, execution remove-source LABEL, execution bind PROJECT_ID FOLDER, execution unbind PROJECT_ID, execution autonomy on|off, execution isolation on|off, execution publish PROJECT_ID HTTPS_ORIGIN [ABSOLUTE_PACKAGER] [--source], execution unpublish PROJECT_ID, execution status, or execution off")
+var executionUsage = errors.New("Use execution approve-for-me [1-4], execution sources OWNER/REPO ..., execution source LABEL FOLDER, execution remove-source LABEL, execution bind PROJECT_ID FOLDER, execution unbind PROJECT_ID, execution autonomy on|off, execution isolation on|off, execution verify KEY VERSION MANIFEST.json, execution publish PROJECT_ID HTTPS_ORIGIN [ABSOLUTE_PACKAGER] [--source], execution unpublish PROJECT_ID, execution status, or execution off")
+
+func verifyExecutionEvidence(ctx context.Context, w codex.Worker, args []string) error {
+	if len(args) != 3 {
+		return errors.New("Use execution verify KEY VERSION MANIFEST.json")
+	}
+	version, err := strconv.ParseInt(args[1], 10, 64)
+	if err != nil || version < 1 {
+		return errors.New("Use a positive record version")
+	}
+	if err := loadExecution(&w); err != nil {
+		return err
+	}
+	state, err := w.VerifyEvidence(ctx, args[0], version, args[2])
+	if err != nil {
+		return err
+	}
+	fmt.Println("Verification", state)
+	return nil
+}
 
 // Local execution authority belongs to this pairing only. New pairings,
 // hosted claims and remote project text cannot enroll a computer.

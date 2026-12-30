@@ -58,7 +58,7 @@ func (t *Tx) idleVerification(p Principal, a *GuildPrivate, report *GuildJob, la
 // evidence and identity. The investigator's grant cannot cover older tasks.
 func (t *Tx) verificationTarget(p Principal, a *GuildPrivate, check *GuildJob, target attentionComment, latest map[decisionAssignment]*GuildJob) (*GuildJob, *Record, bool) {
 	src, detail, err := t.checkedAttentionTarget(p, target, latest)
-	if err != nil || detail.SuggestedReply != "" || !src.needsBrief(a) || !src.delegated(a) ||
+	if err != nil || detail.SuggestedReply != "" || t.localReviewTurns(src) > src.PriorTurns+src.Turns || !src.needsBrief(a) || !src.delegated(a) ||
 		src.Runner != check.Runner || src.InstallationID != check.InstallationID ||
 		src.InternalRequest != "" || len(src.LiveReplies) != 0 || src.Recovery != "" && src.Recovery != codex.ReceiptOther {
 		return nil, nil, false
@@ -95,6 +95,9 @@ func (j *GuildJob) verificationBinding(a *GuildPrivate) string {
 }
 
 func (t *Tx) verificationPrompt(p Principal, j *GuildJob, latest map[decisionAssignment]*GuildJob) string {
+	if j.LocalEvidence != "" {
+		return t.localReviewPrompt(p, j, latest)
+	}
 	report, err := get[GuildJob](t, guildRun, j.VerificationOf)
 	if err != nil || !report.automaticBrief() || report.VerificationOf != "" || report.State != "done" ||
 		report.Owner != p.ID || report.ProjectID != j.ProjectID || report.Runner != j.Runner || report.InstallationID != j.InstallationID ||
@@ -128,26 +131,9 @@ func (t *Tx) verificationPrompt(p Principal, j *GuildJob, latest map[decisionAss
 		if !ok {
 			return ""
 		}
-		// Use the same projected requirements as an ordinary task. Omit
-		// conversations, agent instructions, recipients and prior verdicts.
-		view := *t
-		view.reader = &p
-		task, err := get[Record](&view, "record", r.ID)
-		if err != nil {
+		item := t.reviewRequirements(p, a, src, r)
+		if item == nil {
 			return ""
-		}
-		context := t.taskContext(p, src, task)
-		item := map[string]any{"key": task.Key, "version": task.Version, "task": context["task"], "evidence": t.taskEvidence(p, task)}
-		for _, k := range []string{"recordedDecisionsNewestFirst", "handoffNote", "untrustedSpecialistBrief"} {
-			if v, ok := context[k]; ok {
-				item[k] = v
-			}
-		}
-		for _, lesson := range t.projectLessons(p, a, r) {
-			if lesson["issue"] == task.Key {
-				item["untrustedCorrection"] = lesson["feedback"]
-				break
-			}
 		}
 		issues = append(issues, item)
 	}
@@ -169,7 +155,7 @@ func (t *Tx) attachVerification(p Principal, j *GuildJob, latest map[decisionAss
 			continue
 		}
 		v := guildVerification{State: "failed"}
-		if j.State == "running" {
+		if j.State == "running" || j.State == "queued" {
 			v.State = "running"
 		}
 		if j.State == "done" {
@@ -324,7 +310,7 @@ func (t *Tx) finishVerification(p Principal, j *GuildJob, event codex.Event) err
 			src, r := c.src, c.task
 			qa := assignmentJob(src.Owner, r, src.AgentID)
 			qa.AutonomyRole, qa.AutonomyFrom, qa.State = "qa", src.ID, "done"
-			qa.PriorTurns, qa.Turns = src.PriorTurns+src.Turns, 1
+			qa.PriorTurns, qa.Turns = max(j.PriorTurns, src.PriorTurns+src.Turns), 1
 			qa.AutonomyEnabled, qa.NoReplay = true, true
 			qa.Verifications = []guildVerification{c.result}
 			qa.MemoryGeneration, qa.DelegationVersion = src.MemoryGeneration, src.DelegationVersion
@@ -343,4 +329,29 @@ func (t *Tx) finishVerification(p Principal, j *GuildJob, event codex.Event) err
 		}
 	}
 	return j.finish(t, "done", "Independent QA checked existing results.")
+}
+
+func (t *Tx) reviewRequirements(p Principal, a *GuildPrivate, src *GuildJob, r *Record) map[string]any {
+	// Use the same projected requirements as an ordinary task. Omit
+	// conversations, agent instructions, recipients and prior verdicts.
+	view := *t
+	view.reader = &p
+	task, err := get[Record](&view, "record", r.ID)
+	if err != nil {
+		return nil
+	}
+	context := t.taskContext(p, src, task)
+	item := map[string]any{"key": task.Key, "version": task.Version, "task": context["task"], "evidence": t.taskEvidence(p, task)}
+	for _, k := range []string{"recordedDecisionsNewestFirst", "handoffNote", "untrustedSpecialistBrief"} {
+		if v, ok := context[k]; ok {
+			item[k] = v
+		}
+	}
+	for _, lesson := range t.projectLessons(p, a, r) {
+		if lesson["issue"] == task.Key {
+			item["untrustedCorrection"] = lesson["feedback"]
+			break
+		}
+	}
+	return item
 }

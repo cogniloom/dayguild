@@ -88,6 +88,9 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 			return nil
 		}
 		if j.Kind == "brief" {
+			if j.LocalEvidence != "" {
+				continue
+			}
 			if j.VerificationOf != "" {
 				checked[j.VerificationOf] = true
 				if at, err := time.Parse(time.RFC3339Nano, j.At); err == nil && at.After(cutoff) {
