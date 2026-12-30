@@ -97,9 +97,15 @@ func (t *Tx) interruptedPrompt(p Principal, j *GuildJob, latest map[decisionAssi
 		return ""
 	}
 	report, err := get[GuildJob](t, guildRun, j.VerificationOf)
-	if err != nil || !report.automaticBrief() || report.InterruptedAdvice || report.VerificationOf != "" ||
+	if err != nil || !report.briefGrant(a) || !report.visibleTo(t, p) || report.InterruptedAdvice || report.VerificationOf != "" ||
 		report.State != "done" || report.ProjectID != j.ProjectID || report.Runner != j.Runner ||
-		report.InstallationID != j.InstallationID || t.currentBrief(p, report, latest) == "" {
+		report.InstallationID != j.InstallationID {
+		return ""
+	}
+	// Require a current parent brief through completion. For display, the
+	// advice has its own digest over the source and all assessed targets.
+	// A change to an unrelated parent target cannot invalidate that digest.
+	if j.State != "done" && t.currentBrief(p, report, latest) == "" {
 		return ""
 	}
 	view := *t

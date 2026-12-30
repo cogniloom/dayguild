@@ -214,8 +214,85 @@ func TestInterruptedAdviceDoesNotReplaceQA(t *testing.T) {
 	if !j.InterruptedAdvice || j.VerificationOf != first.VerificationOf || len(j.BriefTargets) != 1 || j.BriefTargets[0].ID != src.ID {
 		t.Fatal("expected only the skipped pre-grant interruption")
 	}
-	sendVerification(t, s, claim, guildVerification{Key: r.Key, Version: r.Version, State: "waiting", Text: "No further receipts."})
+	waiting := guildVerification{Key: r.Key, Version: r.Version, State: "waiting", Text: "No further receipts."}
+	sendVerification(t, s, claim, waiting)
 	runnerClaim(t, s, "worker", o, "")
+
+	// The separate QA assignment moves on. Its old project brief must
+	// disappear, but the completed advice never used that sibling's inputs.
+	changeRecovery(t, s, first.BriefTargets[0].ID, func(j *GuildJob) { j.Text = "New information for a different assignment." })
+	var finding *guildVerification
+	for _, row := range readAttention(t, s, admin, 2) {
+		if row.Brief != nil {
+			t.Fatal("stale project brief still visible")
+		}
+		if row.ID == src.ID {
+			finding = row.Verification
+		}
+	}
+	if finding == nil || *finding != waiting {
+		t.Fatal("unrelated assignment invalidated the settled private finding")
+	}
+}
+
+func TestInterruptedAdviceRunningNeedsCurrentParent(t *testing.T) {
+	s, r, _, o := interruptedFixture(t, "mixed")
+	qa := runnerClaim(t, s, "worker", o, "chat")
+	first := readAutonomous(t, s, qa["id"].(string))
+	recoveryEvent(t, s, qa, codex.Event{Type: "error", Error: "unavailable"})
+	claim := runnerClaim(t, s, "worker", o, "chat")
+	changeRecovery(t, s, first.BriefTargets[0].ID, func(j *GuildJob) { j.Text = "New information for a different assignment." })
+	if _, err := s.GuildMCPActor(claim["chatMcpToken"].(string)); err == nil {
+		t.Fatal("stale parent retained tool access")
+	}
+	sendVerification(t, s, claim, guildVerification{Key: r.Key, Version: r.Version, State: "waiting", Text: "No further receipts."})
+	if j := readAutonomous(t, s, claim["id"].(string)); !j.InterruptedAdvice || j.State != "cancelled" || len(j.Verifications) != 0 {
+		t.Fatal("accepted advice after the parent changed during the investigation")
+	}
+}
+
+func TestInterruptedAdviceSettledGuards(t *testing.T) {
+	for _, mode := range []string{"evidence", "unlinked", "renamed source", "revoked", "report grant", "report owner", "report installation", "target removed"} {
+		t.Run(mode, func(t *testing.T) {
+			s, r, _, o := interruptedFixture(t, "")
+			claim := runnerClaim(t, s, "worker", o, "chat")
+			sendVerification(t, s, claim, guildVerification{Key: r.Key, Version: r.Version, State: "waiting", Text: "No further receipts."})
+			check := readAutonomous(t, s, claim["id"].(string))
+			if v := readAttention(t, s, admin, 1)[0].Verification; !check.InterruptedAdvice || v == nil || v.State != "waiting" {
+				t.Fatal("expected current private advice")
+			}
+			switch mode {
+			case "evidence":
+				call(t, s, "comments.create", evidenceCommentInput(r, "Changed evidence"))
+			case "unlinked":
+				_, report := workspaceFixture()
+				if err := s.LinkWorkspace(admin, o.Installation.ID, WorkspaceLink{ProjectID: r.BaseID}, report.Sources[0].ID); err != nil {
+					t.Fatal(err)
+				}
+			case "renamed source":
+				_, report := workspaceFixture()
+				report.Sources[0].Label = "alternate/project"
+				report.Bound = []WorkspaceBinding{{r.BaseID, "managed", report.Sources[0].ID}}
+				if _, err := s.ReportWorkspaces(admin.ID, "worker", o, report); err != nil {
+					t.Fatal(err)
+				}
+			case "revoked":
+				setHiringDelegation(t, s, false, 1)
+				setHiringDelegation(t, s, true, 2)
+			case "report grant":
+				changeRecovery(t, s, check.VerificationOf, func(j *GuildJob) { j.DelegationVersion++ })
+			case "report owner":
+				changeRecovery(t, s, check.VerificationOf, func(j *GuildJob) { j.Owner = "other" })
+			case "report installation":
+				changeRecovery(t, s, check.VerificationOf, func(j *GuildJob) { j.InstallationID = strings.Repeat("c", 32) })
+			case "target removed":
+				changeRecovery(t, s, check.VerificationOf, func(j *GuildJob) { j.BriefTargets = nil })
+			}
+			if readAttention(t, s, admin, 1)[0].Verification != nil {
+				t.Fatal("stale private finding still visible")
+			}
+		})
+	}
 }
 
 func TestInterruptedReverificationRequiresRelatedReceipt(t *testing.T) {
