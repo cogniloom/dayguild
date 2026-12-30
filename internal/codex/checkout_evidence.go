@@ -1,9 +1,11 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -35,6 +37,10 @@ func reviewGit(ctx context.Context, dir string, args ...string) ([]byte, bool) {
 // Hash only reviewable changes in this issue copy. Include the commit and
 // staged object IDs even when the working file is unchanged between checks.
 func workDigest(ctx context.Context, dir string) string {
+	return inspectChanges(ctx, dir, nil)
+}
+
+func inspectChanges(ctx context.Context, dir string, rank *reviewInventory) string {
 	if !standaloneRepository(dir) {
 		return ""
 	}
@@ -107,18 +113,81 @@ func workDigest(ctx context.Context, dir string) string {
 			return ""
 		}
 		fmt.Fprintf(h, "%d:%d:", st.Mode(), st.Size())
-		n, err := io.Copy(h, io.LimitReader(f, st.Size()+1))
+		var dest io.Writer = h
+		var data bytes.Buffer
+		if rank != nil && st.Size() <= 1<<20 && filepath.Base(name) == "manifest.json" && strings.HasPrefix(filepath.ToSlash(name), ".dayguild-evidence/") {
+			dest = io.MultiWriter(h, &data)
+		}
+		n, err := io.Copy(dest, io.LimitReader(f, st.Size()+1))
 		after, statErr := f.Stat()
 		f.Close()
 		if err != nil || n != st.Size() || statErr != nil || !after.ModTime().Equal(st.ModTime()) || ctx.Err() != nil {
 			return ""
+		}
+		if rank != nil {
+			rank.observe(filepath.ToSlash(name), data.Bytes(), strings.TrimSpace(string(base)))
 		}
 		remaining -= n
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// This ordering is a hint only. The gateway still checks every grant,
+// allowance and receipt. Preserve queue order within each class, and never
+// send a filename or file classification with the worker's proof.
+type reviewInventory struct {
+	candidate                    reviewCandidate
+	bundle, source, tests, other bool
+}
+
+func (inv *reviewInventory) observe(path string, data []byte, revision string) {
+	if strings.HasPrefix(path, ".dayguild-evidence/") {
+		if len(data) == 0 || !evidenceKey.MatchString(inv.candidate.Key) || inv.candidate.Version <= 0 {
+			return
+		}
+		sum := sha256.Sum256(data)
+		expected := ".dayguild-evidence/" + inv.candidate.Key + "/" + hex.EncodeToString(sum[:]) + "/manifest.json"
+		var m map[string]json.RawMessage
+		var base string
+		if path == expected && json.Unmarshal(data, &m) == nil && validSourceEvidence(m, inv.candidate.Key, inv.candidate.Version) &&
+			json.Unmarshal(m["revision"], &base) == nil && base == revision {
+			inv.bundle = true
+		}
+		return
+	}
+	name := strings.ToLower(path)
+	switch filepath.Ext(name) {
+	case ".md", ".txt", ".rst", ".mdx", ".adoc":
+		return
+	case ".go", ".ts", ".tsx", ".js", ".jsx", ".py", ".java", ".rb", ".rs", ".kt", ".swift", ".sql", ".cs", ".cpp", ".php", ".mjs", ".vue", ".svelte":
+		file := filepath.Base(name)
+		if strings.Contains(file, ".spec.") || strings.Contains(file, ".test.") || strings.HasPrefix(file, "test_") ||
+			strings.Contains(file, "_test.") || strings.Contains("/"+name, "/tests/") || strings.Contains("/"+name, "/__test__/") || strings.Contains("/"+name, "/__tests__/") {
+			inv.tests = true
+		} else {
+			inv.source = true
+		}
+	default:
+		inv.other = true
+	}
+}
+
+func (inv reviewInventory) priority() int {
+	switch {
+	case inv.bundle:
+		return 0
+	case inv.source && inv.tests:
+		return 1
+	case inv.source || inv.tests || inv.other:
+		return 2
+	default:
+		return 3
+	}
+}
+
 type reviewCandidate struct {
+	Key       string `json:"key"`
+	Version   int64  `json:"version"`
 	ProjectID string `json:"projectId"`
 	RecordID  string `json:"recordId"`
 }
@@ -138,16 +207,16 @@ func (w *Worker) reviewable(parent context.Context, requests []reviewCandidate) 
 	}
 	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
 	defer cancel()
-	var found []string
-	seen := map[reviewCandidate]bool{}
+	var ranked [4][]string
+	seen := map[string]bool{}
 	for _, req := range requests {
 		if ctx.Err() != nil {
 			break
 		}
-		if seen[req] || !identifier.MatchString(req.ProjectID) || !identifier.MatchString(req.RecordID) {
+		if seen[req.RecordID] || !identifier.MatchString(req.ProjectID) || !identifier.MatchString(req.RecordID) {
 			continue
 		}
-		seen[req] = true
+		seen[req.RecordID] = true
 		j := Job{Kind: "task", ExecutionAllowed: true, ReviewOnly: true, Isolated: true,
 			WorkspaceSourceID: w.managed[req.ProjectID], ProjectID: req.ProjectID, RecordID: req.RecordID}
 		if j.WorkspaceSourceID == "" {
@@ -157,11 +226,13 @@ func (w *Worker) reviewable(parent context.Context, requests []reviewCandidate) 
 		if err != nil {
 			continue
 		}
-		if digest := workDigest(ctx, dir); digest != "" {
-			found = append(found, w.checkoutKey(j)+digest)
+		inventory := reviewInventory{candidate: req}
+		if digest := inspectChanges(ctx, dir, &inventory); digest != "" {
+			priority := inventory.priority()
+			ranked[priority] = append(ranked[priority], w.checkoutKey(j)+digest)
 		}
 	}
-	return strings.Join(found, ",")
+	return strings.Join(slices.Concat(ranked[:]...), ",")
 }
 
 func (w *Worker) offeredCheckout(j Job) bool {

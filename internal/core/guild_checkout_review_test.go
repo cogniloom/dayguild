@@ -353,3 +353,35 @@ func TestCheckoutReviewConcurrentClaims(t *testing.T) {
 	verifyLocalClose(t, f.s, f.r, f.src, f.digest)
 	f.unchanged(t)
 }
+
+func TestCheckoutReviewOrderPreservesUploadsAndLimits(t *testing.T) {
+	f := checkoutReviewFixture(t, "blocked")
+	latest := map[decisionAssignment]*GuildJob{}
+	var rows []*GuildJob
+	for _, id := range []string{"upload", "notes", "tested", "manifest"} {
+		j := *f.src
+		j.ID, j.RecordID, j.State = id, id, "blocked"
+		if id == "upload" {
+			j.UploadFrom = "original"
+		}
+		latest[decisionAssignment{id, j.AgentID}] = &j
+		rows = append(rows, &j)
+	}
+	route := func(id string) string { return HashToken(f.source+"\n"+id) + f.digest }
+	raw := route("manifest") + "," + route("tested") + "," + route("notes")
+	order := prioritizedSources(latest, checkoutProofs(raw))
+	for i, index := range []int{0, 3, 2, 1} {
+		if order[i] != rows[index] {
+			t.Fatal("priority did not respect current upload or proof ordering")
+		}
+	}
+	if checkoutProofs(raw+","+route("tested")) != nil {
+		t.Fatal("duplicate proof accepted")
+	}
+	o := f.proof()
+	o.CheckoutProofs = route("other") + "," + o.CheckoutProofs
+	claim := runnerClaim(t, f.s, "worker", o, "task")
+	if claim["recordId"] != f.r.ID || claim["reviewOnly"] != true || claim["checkoutDigest"] != f.digest {
+		t.Fatal("ordering changed review authority")
+	}
+}

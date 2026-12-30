@@ -43,7 +43,7 @@ func reviewFile(t *testing.T, path, body string) {
 func TestCheckoutEvidenceFingerprint(t *testing.T) {
 	w, j, dir := reviewFixture(t)
 	ctx := t.Context()
-	req := reviewCandidate{j.ProjectID, j.RecordID}
+	req := reviewCandidate{ProjectID: j.ProjectID, RecordID: j.RecordID}
 	if got := w.reviewable(ctx, []reviewCandidate{req}); got != "" {
 		t.Fatal("clean copy advertised")
 	}
@@ -58,7 +58,7 @@ func TestCheckoutEvidenceFingerprint(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(j.WorkspaceSourceID+"\n"+j.RecordID)))
-	claims := []reviewCandidate{req, req, {j.ProjectID, "../elsewhere"}, {"fixed", j.RecordID}, {j.ProjectID, "missing"}}
+	claims := []reviewCandidate{req, req, {ProjectID: j.ProjectID, RecordID: "../elsewhere"}, {ProjectID: "fixed", RecordID: j.RecordID}, {ProjectID: j.ProjectID, RecordID: "missing"}}
 	proof := w.reviewable(ctx, claims)
 	if !strings.HasPrefix(proof, key) || len(proof) != 128 || proof != w.reviewable(ctx, claims) {
 		t.Fatal("missing, unstable or duplicate evidence")
@@ -151,7 +151,7 @@ func TestCheckoutEvidenceStagesAndSafety(t *testing.T) {
 		t.Fatal("external filter configuration accepted")
 	}
 	reviewFile(t, filepath.Join(w.issueRoot(j), "identity"), "wrong")
-	if w.reviewable(ctx, []reviewCandidate{{j.ProjectID, j.RecordID}}) != "" {
+	if w.reviewable(ctx, []reviewCandidate{{ProjectID: j.ProjectID, RecordID: j.RecordID}}) != "" {
 		t.Fatal("wrong checkout identity accepted")
 	}
 }
@@ -160,7 +160,7 @@ func TestCheckoutEvidenceGrant(t *testing.T) {
 	w, j, dir := reviewFixture(t)
 	ctx := t.Context()
 	reviewFile(t, filepath.Join(dir, "new"), "local only")
-	req := []reviewCandidate{{j.ProjectID, j.RecordID}}
+	req := []reviewCandidate{{ProjectID: j.ProjectID, RecordID: j.RecordID}}
 	w.checkoutProofs = w.reviewable(ctx, req)
 	if len(w.checkoutProofs) != 128 {
 		t.Fatal("missing proof")
@@ -273,5 +273,94 @@ func TestCheckoutEvidenceProtocol(t *testing.T) {
 	w.syncWorkspaces(ctx, true)
 	if err := w.post(ctx, "claim", object{}, &Job{}); err != errGateway || w.checkoutProofs != "" {
 		t.Fatal("removed link accepted", err)
+	}
+}
+
+func TestCheckoutEvidenceOrder(t *testing.T) {
+	w, first, dir := reviewFixture(t)
+	ctx := t.Context()
+	reviewFile(t, filepath.Join(dir, "note.md"), "Notes")
+	var candidates []reviewCandidate
+	var keys []string
+	var revision string
+	for i, id := range []string{"first", "second", "third", "fourth", "last"} {
+		j := first
+		j.RecordID = id
+		if i != 0 {
+			if err := w.prepareIssueCheckout(ctx, j); err != nil {
+				t.Fatal(err)
+			}
+		}
+		path, err := w.workspace(j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := reviewCandidate{Key: fmt.Sprintf("EX-%03d", i+1), Version: 5, ProjectID: j.ProjectID, RecordID: id}
+		candidates = append(candidates, req)
+		keys = append(keys, w.checkoutKey(j))
+		switch i {
+		case 1:
+			reviewFile(t, filepath.Join(path, "app.go"), "change")
+		case 2:
+			reviewFile(t, filepath.Join(path, "app.go"), "change")
+			reviewFile(t, filepath.Join(path, "app_test.go"), "regression")
+		case 3:
+			reviewFile(t, filepath.Join(path, "progress.txt"), "history")
+		case 4:
+			revision, err = checkoutGit(ctx, path, "rev-parse", "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw := fmt.Sprintf(`{"issue":"EX-005","recordVersion":5,"revision":%q,"sha256":{"sample":"%x"}}`, revision, sha256.Sum256([]byte("original")))
+			folder := filepath.Join(path, ".dayguild-evidence", req.Key, fmt.Sprintf("%x", sha256.Sum256([]byte(raw))))
+			if err := os.MkdirAll(folder, 0700); err != nil {
+				t.Fatal(err)
+			}
+			reviewFile(t, filepath.Join(folder, "manifest.json"), raw)
+		}
+	}
+	check := func(expected ...int) {
+		t.Helper()
+		rows := strings.Split(w.reviewable(ctx, candidates), ",")
+		if len(rows) != len(expected) {
+			t.Fatal("unexpected proof count", len(rows))
+		}
+		for i, key := range expected {
+			if len(rows[i]) != 128 || rows[i][:64] != keys[key] {
+				t.Fatalf("incorrect priority at %d", i)
+			}
+		}
+	}
+	check(4, 2, 1, 0, 3)
+	candidates[4].Version++
+	check(2, 1, 0, 3, 4)
+}
+
+func TestCheckoutManifestIsOnlyAHint(t *testing.T) {
+	for _, mode := range []string{"valid", "path", "key", "version", "base", "missing hashes", "invalid"} {
+		raw := []byte(fmt.Sprintf(`{"issue":"EX-001","recordVersion":3,"revision":%q,"sha256":{"app.go":%q}}`, strings.Repeat("a", 40), strings.Repeat("b", 64)))
+		req := reviewCandidate{Key: "EX-001", Version: 3}
+		revision := strings.Repeat("a", 40)
+		switch mode {
+		case "key":
+			req.Key = "EX-002"
+		case "version":
+			req.Version++
+		case "base":
+			revision = strings.Repeat("b", 40)
+		case "missing hashes":
+			raw = []byte(fmt.Sprintf(`{"issue":"EX-001","recordVersion":3,"revision":%q,"sha256":{}}`, revision))
+		case "invalid":
+			raw = []byte("{")
+		}
+		path := fmt.Sprintf(".dayguild-evidence/EX-001/%x/manifest.json", sha256.Sum256(raw))
+		if mode == "path" {
+			path = ".dayguild-evidence/EX-001/other/manifest.json"
+		}
+		inv := reviewInventory{candidate: req}
+		inv.observe(path, raw, revision)
+		if inv.bundle != (mode == "valid") {
+			t.Fatal(mode)
+		}
 	}
 }
