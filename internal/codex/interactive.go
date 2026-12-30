@@ -79,15 +79,16 @@ type turnUpdate struct {
 }
 
 type liveTurn struct {
-	activity     Activity
-	question     *Question
-	request      json.RawMessage
-	elicitation  map[string]object
-	messageID    string
-	planID       string
-	explicitPlan bool
-	answer       string
-	dirty        bool
+	preserveCommand bool
+	activity        Activity
+	question        *Question
+	request         json.RawMessage
+	elicitation     map[string]object
+	messageID       string
+	planID          string
+	explicitPlan    bool
+	answer          string
+	dirty           bool
 }
 
 var itemLabels = map[string]string{
@@ -113,6 +114,10 @@ func (t *liveTurn) snapshot() *Activity {
 	a.Plan = slices.Clone(a.Plan)
 	return &a
 }
+func completedCommand(i ActivityItem) bool {
+	return i.Type == "commandExecution" && i.ID != "" && i.Status == "completed"
+}
+
 func (t *liveTurn) record(kind string, n turnUpdate, chat bool) {
 	a := &t.activity
 	switch kind {
@@ -200,7 +205,14 @@ func (t *liveTurn) record(kind string, n turnUpdate, chat bool) {
 			a.Items[idx] = item
 		} else {
 			if len(a.Items) >= 24 {
-				a.Items = a.Items[1:]
+				// A private artifact review must show a completed local
+				// command in the final snapshot. Keep the newest one even
+				// if the rest of the window fills with external checks.
+				drop := 0
+				if t.preserveCommand && completedCommand(a.Items[0]) && !completedCommand(item) && !slices.ContainsFunc(a.Items[1:], completedCommand) {
+					drop = 1
+				}
+				a.Items = slices.Delete(a.Items, drop, drop+1)
 			}
 			a.Items = append(a.Items, item)
 		}
@@ -397,7 +409,7 @@ func (s *server) stream(ctx context.Context, j Job, send emit, e *Event, finishe
 	defer ticks.Stop()
 	idle := time.NewTimer(3 * time.Minute)
 	defer idle.Stop()
-	t := liveTurn{activity: Activity{Status: "active"}}
+	t := liveTurn{activity: Activity{Status: "active"}, preserveCommand: j.ReviewOnly && j.Kind == "task"}
 	defer func() {
 		if !*finished {
 			t.activity.Status = "interrupted"

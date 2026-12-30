@@ -182,3 +182,145 @@ func TestLocalReviewConsumesLastTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLocalReviewPreservesSiblingVerification(t *testing.T) {
+	s, r := hiringFixture(t, false)
+	setHiringDelegation(t, s, true, 0)
+	idleBlock(t, s)
+	other := parallelTask(t, s, r.BaseID)
+	sibling := idleBlock(t, s)
+	manual := parallelTask(t, s, r.BaseID)
+	wait := idleBlock(t, s)
+	action := repairGap(manual, "The original files are private.")
+	action.Action = "Restore the source files."
+	sendVerification(t, s, verificationClaim(t, s), repairGap(r, "Monday is missing."), repairGap(other, "Friday is missing."), action)
+	check := func(n int) {
+		t.Helper()
+		for _, row := range readAttention(t, s, admin, n) {
+			if row.ID == wait.ID && row.Verification != nil && *row.Verification == action {
+				return
+			}
+		}
+		t.Fatal("the current sibling lost its member action")
+	}
+	check(3)
+	digest := strings.Repeat("12", 32)
+	queueLocalReview(t, s, r, digest)
+	check(3)
+	qa := runnerClaim(t, s, "worker", idleOptions(), "task")
+	recoveryEvent(t, s, qa, localReviewEvent(digest))
+	check(2)
+	claim := runnerClaim(t, s, "worker", idleOptions(), "task")
+	if j := readAutonomous(t, s, claim["id"].(string)); j.RepairFrom != sibling.ID {
+		t.Fatal("unaffected sibling lost its independent repair")
+	}
+	check(1)
+}
+
+func TestLocalReviewNewArtifactWithinBudget(t *testing.T) {
+	s, r := hiringFixture(t, false)
+	setHiringDelegation(t, s, true, 0)
+	src := idleBlock(t, s)
+	changeRecovery(t, s, src.ID, func(j *GuildJob) { j.PriorTurns = 6 - j.Turns })
+	first, next := strings.Repeat("13", 32), strings.Repeat("14", 32)
+	queueLocalReview(t, s, r, first)
+	qa := runnerClaim(t, s, "worker", idleOptions(), "task")
+	submit := func(digest string) (string, error) {
+		return s.GuildLocalReview(admin.ID, "worker", idleOptions().Installation.ID, GuildLocalEvidence{r.Key, r.Version, digest})
+	}
+	if _, err := submit(next); StatusOf(err) != 409 {
+		t.Fatal("accepted simultaneous reviews of one issue", err)
+	}
+	event := localReviewEvent(first)
+	event.Outcome = "block"
+	recoveryEvent(t, s, qa, event)
+	if state, err := submit(first); err != nil || state != "done" {
+		t.Fatal("did not return the existing check", state, err)
+	}
+	queueLocalReview(t, s, r, next)
+	qa = runnerClaim(t, s, "worker", idleOptions(), "task")
+	if j := readAutonomous(t, s, qa["id"].(string)); j.LocalEvidence != next || j.PriorTurns != 7 || j.Turns != 1 {
+		t.Fatal("new artifact did not get exactly the remaining turn")
+	}
+	if state, err := submit(first); err != nil || state != "done" {
+		t.Fatal("new artifact obscured the prior receipt", state, err)
+	}
+	recoveryEvent(t, s, qa, localReviewEvent(next))
+	verifyLocalClose(t, s, r, src, next)
+}
+
+func TestLocalReviewChargeScopedToRecordVersion(t *testing.T) {
+	s, r := hiringFixture(t, false)
+	setHiringDelegation(t, s, true, 0)
+	src := idleBlock(t, s)
+	changeRecovery(t, s, src.ID, func(j *GuildJob) { j.PriorTurns = 7 - j.Turns })
+	digest := strings.Repeat("15", 32)
+	queueLocalReview(t, s, r, digest)
+	qa := runnerClaim(t, s, "worker", idleOptions(), "task")
+	event := localReviewEvent(digest)
+	event.Outcome = "block"
+	recoveryEvent(t, s, qa, event)
+	r.Title = "Revised schedule"
+	r = call(t, s, "records.save", r).(*Record)
+	if _, err := s.GuildAction(admin, "job", GuildAction{Action: "retry", ID: src.ID}); err != nil {
+		t.Fatal(err)
+	}
+	retry := runnerClaim(t, s, "worker", idleOptions(), "task")
+	if retry["id"] != src.ID || r.Version == src.SourceVersion {
+		t.Fatal("expected a fresh record version using the original assignment ID")
+	}
+	recoveryEvent(t, s, retry, codex.Event{Type: "error", Uncertain: true, Error: "Connection lost."})
+	queueLocalReview(t, s, r, digest)
+	qa = runnerClaim(t, s, "worker", idleOptions(), "task")
+	if j := readAutonomous(t, s, qa["id"].(string)); j.PriorTurns != 1 || j.SourceVersion != r.Version {
+		t.Fatal("a prior record version spent the new assignment's budget")
+	}
+}
+
+func TestLocalReviewCancelledBeforeLeaseReleasesTurn(t *testing.T) {
+	s, r := hiringFixture(t, false)
+	setHiringDelegation(t, s, true, 0)
+	src := idleBlock(t, s)
+	changeRecovery(t, s, src.ID, func(j *GuildJob) { j.PriorTurns = 7 - j.Turns })
+	queueLocalReview(t, s, r, strings.Repeat("16", 32))
+	o, report := workspaceFixture()
+	if _, err := s.ReportWorkspaces(admin.ID, "worker", o, report); err != nil {
+		t.Fatal(err)
+	}
+	link := WorkspaceLink{ProjectID: r.BaseID, SourceID: report.Sources[0].ID}
+	if err := s.LinkWorkspace(admin, report.InstallationID, link, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LinkWorkspace(admin, report.InstallationID, WorkspaceLink{ProjectID: r.BaseID}, link.SourceID); err != nil {
+		t.Fatal(err)
+	}
+	digest := strings.Repeat("17", 32)
+	queueLocalReview(t, s, r, digest)
+	qa := runnerClaim(t, s, "worker", idleOptions(), "task")
+	if j := readAutonomous(t, s, qa["id"].(string)); j.PriorTurns != 7 || j.LocalEvidence != digest {
+		t.Fatal("the unclaimed workspace cancellation spent the last turn")
+	}
+	recoveryEvent(t, s, qa, localReviewEvent(digest))
+	verifyLocalClose(t, s, r, src, digest)
+}
+
+func TestLocalReviewDoesNotReplaceLiveOrRebindStaleVerification(t *testing.T) {
+	s, r := hiringFixture(t, false)
+	setHiringDelegation(t, s, true, 0)
+	idleBlock(t, s)
+	other := parallelTask(t, s, r.BaseID)
+	idleBlock(t, s)
+	group := verificationClaim(t, s)
+	digest := strings.Repeat("18", 32)
+	ref := GuildLocalEvidence{r.Key, r.Version, digest}
+	if _, err := s.GuildLocalReview(admin.ID, "worker", idleOptions().Installation.ID, ref); StatusOf(err) != 409 {
+		t.Fatal("displaced an active grouped review", err)
+	}
+	sendVerification(t, s, group, repairGap(r, "Monday is missing."), repairGap(other, "Friday is missing."))
+	other.Title = "Changed acceptance criteria"
+	call(t, s, "records.save", other)
+	queueLocalReview(t, s, r, digest)
+	if j := readAutonomous(t, s, group["id"].(string)); j.State != "done" || len(j.VerificationInputs) != 0 {
+		t.Fatal("rebound a stale grouped verdict to different requirements")
+	}
+}

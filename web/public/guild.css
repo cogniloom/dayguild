@@ -412,6 +412,7 @@
   .di-letter {width:30px;height:32px;font-size:15px}
   .di-option svg {width:18px;height:18px}
   .di .di-write textarea,.di .di-search input {font-size:16px}
+  .di .di-write textarea:placeholder-shown {min-height:calc(2lh + 22px)}
   .di-write {margin:18px 0}
   .di-foot {padding-top:14px;margin:16px 0 0}
 }

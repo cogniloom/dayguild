@@ -342,3 +342,29 @@ func TestApprovalBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestArtifactCommandSurvivesLongReview(t *testing.T) {
+	for _, review := range []bool{false, true} {
+		tr := liveTurn{preserveCommand: review}
+		add := func(id, kind, status string) {
+			var n turnUpdate
+			n.Item.ID, n.Item.Type, n.Item.Status = id, kind, status
+			tr.record("item/completed", n, false)
+		}
+		add("old", "commandExecution", "completed")
+		add("new", "commandExecution", "completed")
+		for i := range 40 {
+			add("mcp-"+string(rune('A'+i)), "mcpToolCall", "completed")
+		}
+		items := tr.snapshot().Items
+		if len(items) != 24 || (items[0].ID == "new") != review || items[23].ID != "mcp-h" {
+			t.Fatal(review, items)
+		}
+		add("new", "commandExecution", "failed")
+		for _, item := range tr.snapshot().Items {
+			if completedCommand(item) {
+				t.Fatal("retained superseded command")
+			}
+		}
+	}
+}
