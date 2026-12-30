@@ -32,7 +32,7 @@ function internalHandoff(title:string,context:string[],choices:string[]){
 
 export function readDecision(record:ComputedRecord) {
     if(record.kind!=='decision'||!record.description||hiddenField(record.fieldAccess,'description'))return;
-    const text=record.description.trim().replaceAll('\r','');
+    const text=record.description.trim().replace(/\r\n?/g,'\n');
     if(text.startsWith(prefix)){
         const [answer,...rest]=text.slice(prefix.length).split('\n\n');
         return {answer,context:rest.join('\n\n'),choices:[] as string[]};
@@ -71,7 +71,8 @@ export function answerUpdate(record:ComputedRecord,answer:string){
     const question=readDecision(record);
     if(!question||question.answer||!answer.trim())throw new Error('Review the current question before answering.');
     const original=plainRecord(record);
-    const description=prefix+answer.trim().replace(/\n{2,}/g,'\n')+(question.context?'\n\n'+question.context:'');
+    // Two newlines delimit the original scope on imported cards.
+    const description=prefix+answer.trim().replace(/[\r\n]+/g,'\n')+(question.context?'\n\n'+question.context:'');
     // One versioned records.save writes the answer and schedules Dawn through
     // guildCommit. Its request receipt also makes transport retries safe.
     return protectedEdit(original,{...original,description,assignees:['dawn']},record.fieldAccess);
@@ -119,8 +120,9 @@ function showQuestion(ctx:UIContext,r:ComputedRecord,detail?:Detail){
         const buttons=panel.querySelectorAll('button,textarea');
         buttons.forEach(el=>el.setAttribute('disabled',''));
         panel.setAttribute('aria-busy','true');
+        let saved:ComputedRecord;
         try {
-            const saved=await command<ComputedRecord>('records.save',answerUpdate(r,answer));
+            saved=await command<ComputedRecord>('records.save',answerUpdate(r,answer));
             Object.assign(r,saved);
         }catch(error){
             saving=false;
@@ -130,10 +132,14 @@ function showQuestion(ctx:UIContext,r:ComputedRecord,detail?:Detail){
             return;
         }
         panel.removeAttribute('aria-busy');
-        panel.innerHTML=`<strong>Assigned to Dawn</strong><p>${esc(answer)}</p>`;
+        // A replayed save can return the newer record. Show only what it confirms.
+        const reply=readDecision(saved)?.answer;
+        const assigned=reply&&saved.assignees?.includes('dawn');
+        const status=assigned?'Assigned to Dawn':reply?'Answer saved':'Decision updated';
+        panel.innerHTML=`<strong>${status}</strong>${reply?`<p>${esc(reply)}</p>`:''}`;
         window.dispatchEvent(new CustomEvent('legacy-decision-saved',{detail:r.id}));
         window.dispatchEvent(new Event('guild-refresh-activity'));
-        toast('Answer saved and assigned to Dawn.');
+        toast(assigned?'Answer saved and assigned to Dawn.':status+'.');
     };
     panel.querySelectorAll<HTMLButtonElement>('[data-choice]').forEach((btn,i)=>btn.onclick=()=>{
         const note=panel.querySelector('textarea')!.value.trim();
@@ -141,7 +147,7 @@ function showQuestion(ctx:UIContext,r:ComputedRecord,detail?:Detail){
     });
     panel.querySelector('form')!.onsubmit=event=>{
         event.preventDefault();
-        void send(panel.querySelector('textarea')!.value.replace(/\n+/g,' '));
+        void send(panel.querySelector('textarea')!.value);
     };
     return card;
 }

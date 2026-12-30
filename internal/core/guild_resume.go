@@ -136,7 +136,8 @@ func (t *Tx) wakeEvidenceWaits(records []string, events []Audit) error {
 		if err != nil || r.Archived || r.Key == "" {
 			continue
 		}
-		if (!t.closedTask(old) && t.closedTask(r)) || (r.Kind == "decision" && old.Description != r.Description && strings.HasPrefix(r.Description, "Decision recorded\n")) {
+		if (!t.closedTask(old) && t.closedTask(r)) || (r.Kind == "decision" && old.Description != r.Description &&
+			recordedDecision(r.Description) && decisionLines(old.Description) != decisionLines(r.Description)) {
 			changed[id] = true
 		}
 	}

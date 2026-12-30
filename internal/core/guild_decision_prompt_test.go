@@ -30,6 +30,31 @@ func TestDecisionForBlock(t *testing.T) {
 	}
 }
 
+func TestDecisionLineEndings(t *testing.T) {
+	for _, br := range []string{"\n", "\r\n", "\r"} {
+		card := strings.Join([]string{"Question: Which space?", "A. Library", "B. Garden", "Reply A or B. No booking."}, br)
+		r := &Record{Kind: "decision", Description: card}
+		j := &GuildJob{Kind: "task", State: "blocked", Turns: 1, Text: "Awaiting your selection."}
+		p := decisionForRecord(j, r)
+		if p == nil || p.Question != "Which space?" || p.Context != "No booking." ||
+			!slices.Equal(p.Choices, []string{"Library", "Garden"}) || r.Description != card {
+			t.Fatalf("import %q: %#v", br, p)
+		}
+		r.Description = "Decision recorded" + br + "Library" + br + "Only if free." + br + br + card
+		if !recordedDecision(r.Description) || decisionForRecord(j, r) != nil {
+			t.Fatalf("answer reopened for %q", br)
+		}
+		if recordedDecision("Decision recorded" + br + br + "Scope only") {
+			t.Fatalf("empty answer accepted for %q", br)
+		}
+		j.RequireReason = true
+		j.Text = "Tried: Both venues are available." + br + "Only you: We need your preference." + br + card
+		if p := decisionForRecord(j, r); p == nil || p.Question != "Which space?" || len(p.Choices) != 2 {
+			t.Fatalf("follow-up %q: %#v", br, p)
+		}
+	}
+}
+
 func TestDecisionIgnoresUnrelatedBlocks(t *testing.T) {
 	for _, text := range []string{
 		"Your Codex usage window is full. Refresh your connection and retry after the reset.",

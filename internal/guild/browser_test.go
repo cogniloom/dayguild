@@ -1985,6 +1985,28 @@ const mobile=viewport==='mobile'
      assert.equal(await page.locator('.dg-choice').count(),0)
      await page.locator('dialog').evaluate(el=>Promise.all(el.getAnimations().map(anim=>anim.finished)))
      await snapshot('answered')
+     // Save a custom reply from a real textarea and read it back through the
+     // record API. The blank line must not turn a condition into background.
+     const custom=await page.evaluate(async record=>{
+        const {command}=await import('/assets/api.js')
+        return command('records.save',{...record,id:'',key:'',version:0,title:'Allow a preview?'})
+     },decision)
+     await page.locator('dialog [data-close]').click()
+     await page.goto(base+'/#record/'+custom.id)
+     const customPanel=page.locator('dialog .dg-response')
+     await customPanel.locator('summary').click()
+     await customPanel.getByLabel('Your answer').fill('Preview only\n\nKeep <units>.')
+     await customPanel.getByRole('button',{name:'Send to Dawn'}).click()
+     await customPanel.getByText('Assigned to Dawn',{exact:true}).waitFor()
+     assert.equal(await customPanel.locator('p').textContent(),'Preview only\nKeep <units>.')
+     const persisted=await page.evaluate(async id=>{
+        const {command}=await import('/assets/api.js')
+        return (await command('records.get',{id})).record
+     },custom.id)
+     assert.equal(persisted.version,custom.version+1)
+     assert.deepEqual(persisted.assignees,['dawn'])
+     assert.equal(persisted.description,'Decision recorded\nPreview only\nKeep <units>.\n\nCheck the missing-name fix without changing the live site. Stop before any charge.')
+     await snapshot('answered-multiline')
      // A previous manual reply with Dawn assigned stays visible. Opening it
      // never answers again or creates another assignment.
      const previous=await page.evaluate(async record=>{

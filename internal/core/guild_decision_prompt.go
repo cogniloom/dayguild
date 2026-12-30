@@ -30,11 +30,23 @@ func decisionForBlock(j *GuildJob) *GuildDecisionPrompt {
 	return decisionForRecord(j, nil)
 }
 
+// Normalize only the parsing view. Imported records and worker reports retain
+// their original text, including the line breaks in the member's answer.
+func decisionLines(text string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+}
+
+func recordedDecision(description string) bool {
+	body, ok := strings.CutPrefix(decisionLines(description), "Decision recorded\n")
+	first, _, _ := strings.Cut(body, "\n")
+	return ok && strings.TrimSpace(first) != ""
+}
+
 func decisionForRecord(j *GuildJob, r *Record) *GuildDecisionPrompt {
 	if j.Kind != "task" || j.State != "blocked" || j.Turns == 0 || j.WaitingForBackground {
 		return nil
 	}
-	text := strings.TrimSpace(j.Text)
+	text := strings.TrimSpace(decisionLines(j.Text))
 	if j.RequireReason {
 		key := ""
 		if r != nil {
@@ -84,6 +96,7 @@ func decisionForRecord(j *GuildJob, r *Record) *GuildDecisionPrompt {
 }
 
 func parseDecisionPrompt(text, title, key string) *GuildDecisionPrompt {
+	text = decisionLines(text)
 	var question string
 	var lines []string
 	for _, line := range strings.Split(text, "\n") {

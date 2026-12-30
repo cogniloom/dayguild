@@ -25,6 +25,20 @@ test('one save preserves identity, version, context and limits, removes reply di
     assert.equal(readDecision(record).context,'Stop before any charge.');
     assert.deepEqual(record.assignees,['member']);
 });
+test('imported choices, multiline notes and recorded replies keep scope separate across line endings',()=>{
+    for(const nl of ['\n','\r\n','\r']){
+        const card={...record,description:['A. Free setup','B. Wait','Reply A or B. Only if free.'].join(nl)};
+        const q=readDecision(card);
+        assert.deepEqual(q.choices,['Free setup','Wait']);
+        const saved=answerUpdate(card,[q.choices[0],'','B. Keep <units>.'].join(nl));
+        assert.equal(saved.description,'Decision recorded\nFree setup\nB. Keep <units>.\n\nOnly if free.');
+        const imported={...saved,description:saved.description.replaceAll('\n',nl)};
+        assert.deepEqual(readDecision(imported),{answer:'Free setup\nB. Keep <units>.',context:'Only if free.',choices:[]});
+        assert.throws(()=>answerUpdate(imported,'Wait'));
+        const bare=answerUpdate({...record,description:'A. Yes'+nl+'B. No'},'Wait'+nl+'Check first');
+        assert.deepEqual(readDecision(bare),{answer:'Wait\nCheck first',context:'',choices:[]});
+    }
+});
 test('leave unrelated work and ambiguous option lists alone',()=>{
     assert.equal(readDecision({...record,kind:'task'}),undefined);
     for(const description of ['Decide tomorrow','A. Solo','A. Yes\nC. No','A. Yes\nB. Yes'])

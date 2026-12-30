@@ -70,11 +70,13 @@ func evidenceCommentInput(r *Record, body string) map[string]string {
 }
 
 func TestGuildEvidenceResolution(t *testing.T) {
-	for _, mode := range []string{"decision", "prerequisite"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, tc := range []struct{ name, br string }{
+		{"decision", "\n"}, {"decision-crlf", "\r\n"}, {"decision-cr", "\r"}, {"prerequisite", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			s, r := queueFixture(t, true)
 			other := rec(t, s, &Base{Meta: Meta{ID: r.BaseID}}, "Venue", 1)
-			if mode == "decision" {
+			if tc.br != "" {
 				other.Kind = "decision"
 				other = call(t, s, "records.save", other).(*Record)
 				r.Description = "See " + other.Key
@@ -86,12 +88,22 @@ func TestGuildEvidenceResolution(t *testing.T) {
 			other.Title = "Venue check"
 			other = call(t, s, "records.save", other).(*Record)
 			idleEvidenceWorker(t, s)
-			if mode == "decision" {
-				other.Description = "Decision recorded\nIndoor only"
+			if tc.br != "" {
+				other.Description = "Decision recorded" + tc.br + "Indoor only" + tc.br + "No booking."
 			} else {
 				other.Status = "done"
 			}
 			call(t, s, "records.save", other)
+			if tc.br != "" {
+				if err := s.Store.Read(func(tx *Tx) error {
+					if !tx.isDecisionFollowup(&GuildJob{Kind: "task", RecordID: other.ID}) {
+						t.Fatal("recorded answer lost its follow-up")
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			c := claimQueueTask(t, s)
 			if !strings.Contains(c["prompt"].(string), "Venue check") {
 				t.Fatal("missing prerequisite", c["prompt"])

@@ -49,6 +49,7 @@ func legacyRoutingOnly(p *GuildDecisionPrompt) bool {
 }
 
 func asksForDecision(msg string) bool {
+	msg = decisionLines(msg)
 	return decisionEnd.MatchString(msg) || decisionQuestion.MatchString(msg) || decisionAsk.MatchString(msg) || decisionInline.MatchString(msg)
 }
 
@@ -62,7 +63,7 @@ func concreteReason(reason string) bool {
 }
 
 func taskDecision(msg, key string) *GuildDecisionPrompt {
-	msg = strings.ReplaceAll(strings.TrimSpace(msg), "\r\n", "\n")
+	msg = strings.TrimSpace(decisionLines(msg))
 	m := escalationLines.FindStringSubmatch(msg)
 	if m == nil {
 		return nil

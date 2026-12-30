@@ -118,7 +118,7 @@ func (t *Tx) isDecisionFollowup(j *GuildJob) bool {
 		return false
 	}
 	r, err := get[Record](t, "record", j.RecordID)
-	if err == nil && r.Kind == "decision" && strings.HasPrefix(strings.TrimSpace(r.Description), "Decision recorded\n") {
+	if err == nil && r.Kind == "decision" && recordedDecision(strings.TrimSpace(r.Description)) {
 		return true
 	}
 	for depth := 0; j.HandoffFrom != "" && depth < 6; depth++ {
