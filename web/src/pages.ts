@@ -263,7 +263,7 @@ function documentEditor(ctx: UIContext, existing?: WorkspaceDocument): void { if
 } }); }
 export function download(filename: string, contents: string, type = 'text/plain'): void { const blob = new Blob([contents], { type: type + ';charset=utf-8' }), url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 3000); }
 async function mountSettings(ctx: UIContext, root: HTMLElement, signal: AbortSignal): Promise<void> {
-    const tab = state.settingsTab;
+    const tab = location.hash === '#settings/mcp' ? 'mcp' : state.settingsTab;
     let tokens: Token[] = [];
     if (isAdmin(ctx) && tab === 'mcp')
         tokens = await command<Token[]>('tokens.list', {}, signal);
@@ -272,7 +272,12 @@ async function mountSettings(ctx: UIContext, root: HTMLElement, signal: AbortSig
     const sections = [['general', 'settings', 'Workspace'], ['people', 'users', 'People & access'], ['mcp', 'code', 'API & MCP'], ['security', 'shield', 'Security'], ['appearance', 'eye', 'Appearance']];
     const content = tab === 'general' ? `${guild?`<article class="g-card g-settings">${guild.assistant.paired?'<h3>Dayguild Connect</h3>':connectSetup(guild)}<a class="btn" href="#codex">Manage Codex</a></article>`:''}<h3>Workspace configuration</h3><p>Bases are configurable containers for portfolio, project, product or any other structured work.</p><div class="settings-box"><h3>Your bases</h3>${ctx.boot.bases.map(b => `<div class="settings-row"><div><strong>${esc(b.name)}</strong><small>${esc(b.kind)} · ${b.fields?.length || 0} fields · ${b.statuses.length} statuses${b.archived ? ' · Archived' : b.paused ? ' · Paused' : ''}</small></div>${can(ctx, 'bases.write', b.id) ? `<button class="btn small" data-settings-base="${b.id}">Configure</button>` : ''}</div>`).join('') || '<p>Create a base from the sidebar to start working.</p>'}</div><div class="settings-box"><h3>Deployment</h3><div class="settings-row"><div><strong>Dayguild ${esc(ctx.boot.version)}</strong><small>${esc(ctx.boot.deployment)}</small></div><span class="tag">Self-hosted</span></div><p>Tenant stores, keys and accounts are isolated. Use Access control for project grants and attribute policies. Field-level permissions are still pending.</p></div>` :
         tab === 'people' ? `<h3>People & access</h3><p>Administrators configure resources, users and delivery. Editors manage work, schemas and automations. Viewers can read the workspace.</p><div class="settings-box">${isAdmin(ctx) ? `<div class="button-group" style="margin-bottom:12px">${button('Add user', 'settings-user-add', 'plus', 'primary')}</div>` : ''}${ctx.boot.users.map(u => `<div class="settings-row"><div style="display:flex;gap:10px;align-items:center"><span class="comment-avatar">${esc(initials(u.name))}</span><div><strong>${esc(u.name)}${u.id === ctx.boot.user.id ? ' (you)' : ''}</strong><small>${esc(u.email)} · ${esc(u.role)}${u.disabled ? ' · Disabled' : ''}</small></div></div>${isAdmin(ctx) ? `<button class="btn small" data-user-edit="${u.id}">Manage</button>` : ''}</div>`).join('')}</div><div class="hint-box">${icon('users')}<span>Resources represent capacity; user accounts represent access. Link a resource to a user to enable their My work view. Creating a user does not send an email; share credentials through a secure channel.</span></div>` :
-            tab === 'mcp' ? mcpSettings(ctx, tokens) :
+            tab === 'mcp' ? (guild ? `<div class="settings-box" data-guild-check>
+            <h3>Connect to this Guild</h3>
+            <p>Use the endpoint below and a token created in this Guild. Start with read-only access for status checks. Keep the token in the connector’s protected credential field.</p>
+            <p>Check that <code>workspace_get</code> returns this <code>tenantId</code> before using the connector. A previous workspace can show the same task keys with older results.</p>
+            <div class="button-group"><code style="overflow-wrap:anywhere">${esc(guild.id)}</code>${button('Copy workspace check','copy-guild-check','copy','small')}</div>
+        </div>` : '') + mcpSettings(ctx, tokens) :
                 tab === 'security' ? guild ? accountSecurity(guild) : `<h3>Security & operating boundaries</h3><p>Controls are enforced on the server. This round adds tenant-isolated stores, local project/record policies, authenticator MFA and persistent sessions. Release qualification is not complete.</p><div class="settings-box"><h3>Application controls</h3><div class="status-list"><div>${icon('checkCircle')}Server-side sessions and CSRF protection</div><div>${icon('checkCircle')}PBKDF2-HMAC-SHA256 password hashing</div><div>${icon('checkCircle')}Scoped, expiring, hashed API tokens</div><div>${icon('checkCircle')}Version checks and transactional writes</div><div>${icon('checkCircle')}CSP, origin checks and login throttling</div><div>${icon('checkCircle')}Audit events for changes and delivery</div></div></div><div class="settings-box"><h3>Operator requirements</h3><p>Put the app behind HTTPS. Keep its data volume on local storage. Do not run multiple app replicas against the same SQLite file.</p><p>The runner executes trusted code only. Do not expose the runner token, mount the Docker socket in the app, or share deployment secrets with untrusted repositories.</p><p>Use the supplied backup command for a consistent SQLite snapshot. A live copy of the main database file alone can omit WAL transactions.</p><p>Manage your authenticator and sessions under Account security. SSO, field-level permissions, OAuth-based MCP discovery, end-to-end encryption and multi-region high availability are not included.</p></div>` :
                     `<h3>Appearance</h3><p>Preferences are stored only in this browser. Work and shared view configuration remain on the server.</p><div class="settings-box"><div class="settings-row"><div><strong>Colour theme</strong><small>A light workspace, a dark workspace, or your system preference.</small></div><select aria-label="Colour theme" data-theme-choice>${option('system', 'Use system', readPreference('theme', 'system'))}${option('light', 'Light', readPreference('theme', 'system'))}${option('dark', 'Dark', readPreference('theme', 'system'))}</select></div><div class="settings-row"><div><strong>Keyboard shortcuts</strong><small>Visible actions remain available without shortcuts.</small></div><button class="btn small" data-action="shortcuts">View shortcuts</button></div></div>`;
     root.innerHTML = `<div class="settings-layout"><nav class="settings-nav" aria-label="Settings sections">${sections.map(([id, ico, name]) => `<button data-settings-tab="${id}" class="${id === tab ? 'active' : ''}">${icon(ico)}${name}</button>`).join('')}</nav><section class="settings-section">${content}</section></div>`;
@@ -282,7 +287,15 @@ async function mountSettings(ctx: UIContext, root: HTMLElement, signal: AbortSig
             location.hash = 'guild';
             return;
         }
+        if (t.dataset.settingsTab === 'mcp') {
+            location.hash = 'settings/mcp';
+            return;
+        }
         state.settingsTab = t.dataset.settingsTab;
+        if (location.hash === '#settings/mcp') {
+            location.hash = 'settings';
+            return;
+        }
         safe(() => ctx.refresh());
         return;
     } if (t.dataset.settingsBase)
@@ -294,7 +307,11 @@ async function mountSettings(ctx: UIContext, root: HTMLElement, signal: AbortSig
             await command('tokens.delete', { id: tok.id, version: tok.version });
             await ctx.refresh();
             toast('Token revoked.');
-        } }); if (t.dataset.action === 'copy-mcp-url')
+        } }); if (t.dataset.action === 'copy-guild-check' && guild?.id) {
+        const id=guild.id;
+        safe(() => copy(`Call workspace_get on the Dayguild connector. Confirm tenantId equals ${id} before using task data. If it differs, stop and report a workspace mismatch. Do not write anything.`));
+    }
+    if (t.dataset.action === 'copy-mcp-url')
         safe(() => copy(location.origin + '/mcp')); }, { signal });
     root.addEventListener('change', e => { const t = e.target as HTMLSelectElement; if (t.hasAttribute('data-theme-choice')) {
         writePreference('theme', t.value);

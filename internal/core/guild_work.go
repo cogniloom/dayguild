@@ -12,6 +12,7 @@ import (
 )
 
 type GuildJob struct {
+	LoginTarget   string `json:",omitempty"`
 	LoginPair     string `json:",omitempty"`
 	StatusFor     string `json:",omitempty"`
 	LocalEvidence string `json:",omitempty"`
@@ -91,6 +92,7 @@ type GuildJob struct {
 	Turns                                                       int
 }
 type GuildAction struct {
+	LoginTarget                                                             *string
 	Delegated                                                               *bool
 	DelegationVersion                                                       int64
 	Targets                                                                 []attentionComment
@@ -417,6 +419,15 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 		case "control":
 			if !a.Config.Paired {
 				return Bad("Pair a personal worker first.")
+			}
+			if b.LoginTarget != nil {
+				if b.Action != "login" {
+					return Bad("Choose a runner for sign-in only.")
+				}
+				if live >= 32 {
+					return &Problem{429, "Personal worker queue is busy. Please wait."}
+				}
+				return t.queueRunnerLogin(p, a, *b.LoginTarget, now)
 			}
 			switch b.Action {
 			case "unpair":
@@ -793,6 +804,12 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 		discoveryOnly := options.Recovery == "unavailable"
 		for _, j := range jobs {
 			if j.Owner != id {
+				continue
+			}
+			if j.LoginTarget != "" && j.State == "queued" && (j.Deadline <= now || j.LoginTarget != a.runnerLoginTarget(j.Runner)) {
+				if err := j.finish(t, "cancelled", "Sign-in expired or the runner changed. Choose the runner again."); err != nil {
+					return err
+				}
 				continue
 			}
 			if mode == "byos" && j.Kind == "discover" && j.live() {
@@ -1199,6 +1216,13 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 		if j.StatusFor != "" {
 			return j.pairingStatusEvent(t, a, v, now)
 		}
+		if j.LoginTarget != "" && j.LoginTarget != a.runnerLoginTarget(j.Runner) {
+			a.Config.Device, a.DeviceUntil = nil, 0
+			if err := t.put(guildPrivate, a); err != nil {
+				return err
+			}
+			return j.finish(t, "cancelled", "The runner changed. Choose the runner again.")
+		}
 		if j.RepairCheck != "" && (v.Interactive || v.Question != nil || v.Ack != "") {
 			return Conflict()
 		}
@@ -1295,6 +1319,18 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 				return Conflict()
 			}
 			a.Config.Device = nil
+			if j.Kind == "login" && len(a.Runners) > 0 && a.Config.Connected && !a.Runners[a.runner].Connected {
+				// An additional sign-in only changes this slot. Preserve the active
+				// connection's defaults, allowance, live support and background grant.
+				a.Runners[a.runner].Connected = v.Connected
+				if err := t.put(guildPrivate, a); err != nil {
+					return err
+				}
+				if !v.Connected {
+					return j.finish(t, "failed", "Sign-in did not complete on this runner. Choose it again to retry.")
+				}
+				return j.finish(t, "done", "Runner signed in.")
+			}
 			a.Config.Connected = v.Connected && j.Kind != "disconnect"
 			if !a.Config.Connected && a.runner < len(a.RunnerInfo) {
 				a.RunnerInfo[a.runner].clearTools()

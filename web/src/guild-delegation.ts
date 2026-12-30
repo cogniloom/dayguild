@@ -16,7 +16,7 @@ export function delegationFields(g:Guild) {
             ${hiring}
             <p>Enables background work using your Codex allowance. Requires autonomy in Dayguild Connect.</p>
             <p>When idle, Dawn can run up to 8 private checks every 24 hours. Each uses your Codex allowance to investigate up to 12 related tasks in one project. Dayguild grants read-only access for these checks. Dawn is instructed to inspect existing evidence without repeating actions. Connected services keep their own permissions.</p>
-            <p>Independent QA may use one additional Codex turn per group to check the work. QA can close only eligible tasks with verified results. These checks never repeat interrupted operations. A report grants no permission and never counts as your reply.</p>
+            <p>Independent QA may use one additional Codex turn per group to check the work. There are 8 independent checks per rolling 24 hours.${g.owner&&g.limits?.unlimited?' This owner account can also use one extra independent check per project, up to 16 checks total.':''} QA can close only eligible tasks with verified results. These checks never repeat interrupted operations. A report grants no permission and never counts as your reply.</p>
             <strong data-delegation-warning role="status">${esc(delegationWarning(g))}</strong>
         </div></div>
         <label class="g-check"><input type="checkbox" name="autoClose" ${a.delegated?'disabled':a.autoClose?'checked':''}>Allow eligible tasks to close without my review</label>`;

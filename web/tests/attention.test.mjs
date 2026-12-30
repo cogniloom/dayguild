@@ -188,6 +188,10 @@ test('exhaustion and stale evidence explain a wait without implying a new questi
     assert.match(report,/old workspace/);
     const stopped=exceptionDetail(exhausted,'',false,'Old draft');
     assert.match(stopped,/No review turns left/);
+    const detail=exceptionDetail({...exhausted,assignmentTurns:6,additionalChecks:2},'',false);
+    assert.match(detail,/6 assignment turns \+ 2 additional checks/);
+    assert.match(detail,/timed-out turn/);
+    assert.doesNotMatch(exceptionDetail({...row,assignmentTurns:2,reviewTurnsRemaining:6},'',false),/timed-out turn/);
     assert.doesNotMatch(stopped,/textarea|Share &amp; resume|Old draft/);
     assert.match(stopped,/data-run-op="retry"/);
     const manual={...exhausted,verification:{state:'waiting',action:'Confirm the branch.'}};

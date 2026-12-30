@@ -15,7 +15,7 @@ func TestAttentionAndDawnShowRemainingChecks(t *testing.T) {
 	check := func(want int) {
 		t.Helper()
 		d := readAttention(t, s, admin, 1)[0]
-		if d.ReviewTurnsRemaining == nil || *d.ReviewTurnsRemaining != want || (want == 0 && d.AwaitEvidence) || d.ReviewStale {
+		if d.AssignmentTurns != 7 || d.AdditionalChecks != 1-want || d.ReviewTurnsRemaining == nil || *d.ReviewTurnsRemaining != want || (want == 0 && d.AwaitEvidence) || d.ReviewStale {
 			t.Fatalf("inconsistent attention row %+v", d)
 		}
 		if err := s.Store.Read(func(tx *Tx) error {

@@ -219,6 +219,9 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
     const retry=kind==='uncertain'||!proposed&&!access&&(kind==='evidence'||kind==='retry')?
         '<button class="btn small" data-run-op="retry">Retry run</button>':'';
     const status=reviewStatus(j);
+    const turns=j.assignmentTurns||0,checks=j.additionalChecks||0;
+    const usage=turns&&j.reviewTurnsRemaining===0?
+        [qty(turns,'assignment turn'),checks&&qty(checks,'additional check')].filter(Boolean).join(' + '):'';
     const hasReview=!!j.verification||!!status;
     const inspectFirst=kind==='uncertain'||hasReview;
     const clarify=canAsk&&!j.workspaceWait&&!proposed&&(j.state==='blocked'||kind==='uncertain')&&!pending(j)&&j.brief?.state!=='done'&&j.verification?.state!=='running';
@@ -240,6 +243,7 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
     return `<h2>${esc(j.title)}</h2>
         ${hasReview&&kind==='uncertain'?'<p>Outcome unconfirmed. Check what finished before trying again.</p>':''}
         ${status&&j.verification?.state!=='running'?`<p>${esc(status)}</p>`:''}
+        ${usage?'<p class="needs-checked">'+esc(usage)+'. A timed-out turn still counts toward the limit.</p>':''}
         ${j.verification&&!j.reviewStale?verificationDetails(j):hasReview?'':original}
         ${prior?'':brief}
         ${waiting?'':explainButton}

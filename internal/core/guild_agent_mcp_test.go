@@ -62,7 +62,15 @@ func TestGuildAgentMCPSpecialistQAAndDawn(t *testing.T) {
 		if err != nil || !strings.Contains(string(mustJSON(data)), r.Title) {
 			t.Fatal("assignment lookup failed", step.role, err)
 		}
-		project := data.(dawnLookupResult).Projects[0]
+		lookup := data.(dawnLookupResult)
+		if lookup.TenantID != s.TenantID || lookup.Revision != s.Store.Revision() ||
+			!strings.Contains(job["instructions"].(string), "dayguild_run") {
+			t.Fatal("missing lease-bound workspace identity")
+		}
+		project := lookup.Projects[0]
+		if project.Sample[0].Version == 0 {
+			t.Fatal("missing current issue version")
+		}
 		if project.BaseID != r.BaseID || project.Sample[0].ID != r.ID {
 			t.Fatal("missing identifiers for a targeted catalog read")
 		}

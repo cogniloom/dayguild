@@ -6,6 +6,8 @@ import "time"
 // GuildJobs (worker credentials, private replies and recovery receipts).
 type guildAttentionDetail struct {
 	guildRecommendation
+	AssignmentTurns      int                `json:"assignmentTurns,omitempty"`
+	AdditionalChecks     int                `json:"additionalChecks,omitempty"`
 	ReviewTurnsRemaining *int               `json:"reviewTurnsRemaining,omitempty"`
 	ReviewStale          bool               `json:"reviewStale,omitempty"`
 	Verification         *guildVerification `json:"verification,omitempty"`
@@ -118,11 +120,15 @@ func (t *Tx) attentionDetail(p Principal, a *GuildPrivate, j *GuildJob, recovery
 		}
 	}
 	var remaining *int
+	var turns, checks int
 	if (j.State == "blocked" || j.State == "uncertain") && j.delegated(a) {
-		n := max(0, 8-t.localReviewTurns(j))
+		turns = j.PriorTurns + j.Turns
+		checks = t.localReviewTurns(j) - turns
+		n := max(0, 8-turns-checks)
 		remaining = &n
 	}
 	return &guildAttentionDetail{
+		AssignmentTurns: turns, AdditionalChecks: checks,
 		ReviewTurnsRemaining: remaining,
 		Verification:         prior,
 		guildRecommendation:  advice,

@@ -35,7 +35,7 @@ export interface Attention extends Run {
     recommendation?:string; suggestedReply?:string;
     brief?:{id:string;state:string;text:string};
     verification?:{state:'running'|'waiting'|'verified'|'failed';text?:string;action?:string};
-    reviewTurnsRemaining?:number; reviewStale?:boolean;
+    assignmentTurns?:number; additionalChecks?:number; reviewTurnsRemaining?:number; reviewStale?:boolean;
     version:number; recordVersion:number; key:string; title:string; agentName:string;
     projectId:string; awaitEvidence:boolean; needsSource?:boolean; workspaceWait?:string;
 }
@@ -47,6 +47,7 @@ export interface RunnerFeatures {
 }
 export interface RunnerReport {
     pairing:number; platform?:string; installationHint?:string; version?:string; codexVersion?:string;
+    loginTarget?:string; signingIn?:boolean;
     online:boolean; connected:boolean; autonomy:boolean; parallelism:number; recovery?:string;
     features?:RunnerFeatures; discoveredAt?:number; pending?:boolean;
 }

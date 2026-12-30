@@ -49,6 +49,8 @@ func TestBrowserNotificationFeed(t *testing.T) { runBrowserFixture(t, "notificat
 
 func TestBrowserDawnActions(t *testing.T) { runBrowserFixture(t, "dawn-actions") }
 
+func TestBrowserWorkspaceCheck(t *testing.T) { runBrowserFixture(t, "workspace-check") }
+
 func TestBrowserDelegation(t *testing.T) { runBrowserFixture(t, "delegation") }
 
 func TestBrowserAttention(t *testing.T) { runBrowserFixture(t, "attention") }
@@ -259,7 +261,8 @@ const mobile=viewport==='mobile'
    const claim=()=>post('worker/claim',{mode:'byos'},token)
    const login=await claim()
    assert.equal(login.kind,'login')
-   await post('worker/event',{id:login.id,lease:login.lease,type:'status',connected:true},token)
+   const rateLimits=flow==='hosts'?{primary:{usedPercent:100,windowDurationMins:300,resetsAt:1}}:undefined
+   await post('worker/event',{id:login.id,lease:login.lease,type:'status',connected:true,rateLimits},token)
    const finish=({id,lease},outcome,text)=>post('worker/event',{id,lease,type:'result',outcome,text},token)
    return {token,state,claim,finish}
  }
@@ -443,14 +446,26 @@ const mobile=viewport==='mobile'
      const sent=page.waitForResponse(r=>r.url()===base+'/guild/control'&&r.request().postDataJSON().action===action)
      await page.locator('[data-guild-action='+action+']').click()
      assert.equal((await sent).status(),200)
+     return (await sent).request().postDataJSON()
    }
    const refresh=()=>page.evaluate(()=>window.dispatchEvent(new Event('guild-refresh-activity')))
-   await control('login')
+   assert.match(await page.locator('[data-guild-action=login]').innerText(),/Runner 2 · a0ee9804/)
+   const signIn=await control('login')
+   assert.ok(signIn.loginTarget)
    await nextJob(first)
    const signedIn=await nextJob(second,'login')
-   await signedIn({type:'status',connected:true,rateLimits:{primary:{usedPercent:100,windowDurationMins:300,resetsAt:1}}})
+   await signedIn({type:'device',verificationUrl:'https://auth.openai.com/codex/device',userCode:'fixture-code'})
+   await refresh()
+   const connection=page.locator('[data-codex-connection]')
+   await connection.getByText('fixture-code').waitFor()
+   assert.match(await connection.innerText(),/Runner 2 · Approve only/)
+   assert.equal(await connection.locator('[data-guild-action=login]').count(),0)
+   assert.equal(await connection.locator('[data-openai-device]').getAttribute('href'),'https://auth.openai.com/codex/device')
+   // A second sign-in must not replace the first runner's expired usage report.
+   await signedIn({type:'status',connected:true,rateLimits:{primary:{usedPercent:2}}})
    await refresh()
    await page.getByText('2 of 2 runners signed in').waitFor()
+   assert.equal(await connection.getByText('fixture-code').count(),0)
    // Start with the newly saved connections and no outstanding setup changes.
    await page.reload()
    await page.getByText(/No current usage report.*Check connection/).waitFor()
@@ -1006,6 +1021,27 @@ const mobile=viewport==='mobile'
    await snapshot('home-clear')
    const resumed=await claim()
    assert.ok(resumed.prompt.includes(answer)||resumed.prompt.includes(edit))
+   assert.deepEqual(errors,[])
+ }
+ const workspaceCheck=async()=>{
+   await connectStudio()
+   await page.goto(base+'/#settings/mcp')
+   await page.reload()
+   const box=page.locator('[data-guild-check]')
+   await box.waitFor()
+   const gid=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()).then(b=>b.tenantId))
+   assert.ok(gid&&gid!=='default')
+   assert.ok((await box.innerText()).includes(gid))
+   await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.checkText=text}},configurable:true}))
+   await box.getByRole('button',{name:'Copy workspace check'}).click()
+   await page.waitForFunction(()=>!!window.checkText)
+   const check=await page.evaluate(()=>window.checkText)
+   assert.ok(check.includes('workspace_get')&&check.includes(gid)&&!check.includes('Bearer'))
+   await snapshot('workspace-check')
+   await page.locator('[data-settings-tab=general]').click()
+   await box.waitFor({state:'detached'})
+   await page.locator('[data-settings-tab=mcp]').click()
+   await box.waitFor()
    assert.deepEqual(errors,[])
  }
  const delegation=async()=>{
@@ -1978,6 +2014,7 @@ const mobile=viewport==='mobile'
    if(flow==='overview-activity')return await overviewActivity()
    if(flow==='notification-feed')return await notificationFeed()
    if(flow==='dawn-actions')return await dawnActions()
+   if(flow==='workspace-check')return await workspaceCheck()
    if(flow==='delegation')return await delegation()
    if(flow==='attention')return await attention()
    if(flow==='work-activity')return await workActivity()

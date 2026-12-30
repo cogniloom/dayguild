@@ -8,6 +8,8 @@ import (
 )
 
 type dawnLookupResult struct {
+	TenantID string        `json:"tenantId,omitempty"`
+	Revision int64         `json:"revision,omitempty"`
 	Projects []dawnProject `json:"projects"`
 	More     bool          `json:"more,omitempty"`
 }
@@ -27,6 +29,7 @@ type dawnProject struct {
 }
 
 type dawnIssue struct {
+	Version                    int64  `json:"version,omitempty"`
 	MemberToolsCompleted       int    `json:"memberToolsCompleted,omitempty"`
 	MemberQAReceipt            bool   `json:"memberQAReceipt,omitempty"`
 	MemberRunNeeds             string `json:"memberRunNeeds,omitempty"`
@@ -135,6 +138,11 @@ func (t *Tx) dawnLookup(p Principal, j *GuildJob, query, focus string) (any, err
 	}
 	sort.Slice(matches, func(i, k int) bool { return matches[i].Prefix < matches[k].Prefix })
 	result := dawnLookupResult{Projects: []dawnProject{}, More: len(matches) > 32}
+	// An imported board can preserve IDs and keys across independent stores.
+	// The authenticated lease supplies the same identity as workspace_get.
+	if j.AgentMCP && p.TenantID != "" {
+		result.TenantID, result.Revision = p.TenantID, t.store.revision
+	}
 	for _, b := range matches[:min(32, len(matches))] {
 		project := dawnProject{Name: b.Name, Prefix: b.Prefix, Kind: b.Kind, Paused: b.Paused}
 		// Updated workers can use these IDs for a targeted catalog read.
@@ -197,7 +205,7 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 		row := dawnIssue{Key: r.Key, Title: decisionPreview(r.Title, 140), Status: r.Status, Priority: r.Priority,
 			Updated: r.UpdatedAt, Due: r.Due, Detail: decisionPreview(strings.TrimSpace(r.Description), 200)}
 		if j.AgentMCP {
-			row.ID = r.ID
+			row.ID, row.Version = r.ID, r.Version
 		}
 		score := 0
 		closed := false

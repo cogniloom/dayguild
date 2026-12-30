@@ -449,14 +449,17 @@ function deviceStatus(g:Guild) {
     const a=g.assistant;
     const url=trustedUrl(a.device?.url||'',true);
     if(a.mode!=='byos')return '';
-    if(a.device&&url)return `<p>Approve only a sign-in you requested. Enter this short-lived code at OpenAI.</p>
+    const runner=g.runnerReports?.find(r=>r.signingIn);
+    if(a.device&&url)return `<p>${runner?'Runner '+esc(runner.pairing)+' · ':''}Approve only a sign-in you requested. Enter this short-lived code at OpenAI.</p>
         <strong class="g-device-code">${esc(a.device.code)}</strong>
         <a class="btn primary" data-openai-device target="_blank" rel="noopener noreferrer" href="${esc(url)}">Sign in with ChatGPT ↗</a>`;
     if(a.device)return '<p role="alert">This verification URL is unavailable. Request another code when this one expires.</p>';
     if(!a.online)return '<p>Waiting for your computer. Open Dayguild Connect to start the background service. This page checks for updates automatically.</p>';
     if(g.jobs.some(j=>j.kind==='login'&&['queued','running'].includes(j.state)))return '<p>Waiting for the runner to sign in…</p>';
     if(a.connected&&g.runnerReports?.some(r=>!r.connected))
-        return '<p>Choose Sign in with ChatGPT to connect the remaining runners. Signed-in runners stay connected.</p>';
+        return g.runnerReports.some(r=>r.loginTarget)
+            ?'<p>Choose the runner to sign in. Other runners stay connected and keep their settings.</p>'
+            :'<p>Open Dayguild Connect on the computer that needs sign-in. Its button will appear here when it checks in.</p>';
     if(a.connected)return '<p>ChatGPT connected. Keep a signed-in computer awake while using Dawn.</p>'+link('Return to Dawn','#dawn');
     return '<p>Disconnected or code expired. Choose Sign in with ChatGPT for a new code. Check your OpenAI account settings if device sign-in is unavailable.</p>';
 }
@@ -485,13 +488,16 @@ function codexConnection(g:Guild) {
     const multiple=runners.length>1;
     const signingIn=g.jobs.some(j=>j.kind==='login'&&['queued','running'].includes(j.state));
     const login=!a.connected||a.pendingSignIn||runners.some(r=>!r.connected);
+    const signIn=multiple&&a.connected?runners.filter(r=>!r.connected&&r.online&&r.loginTarget)
+        .map(r=>action('Sign in with ChatGPT · Runner '+r.pairing+(r.installationHint?' · '+r.installationHint:''),'login',r.loginTarget)).join('')
+        :action('Sign in with ChatGPT','login');
     const status=multiple?runners.filter(r=>r.online).length+' of '+runners.length+' online':a.paired?(a.online?'Online':'Offline'):'Unpaired';
     const account=multiple?runners.filter(r=>r.connected).length+' of '+runners.length+' runners signed in':
         (a.mode==='byok'?'Hosted runner':'Personal runner')+' · '+(a.connected?'Authorized':'Awaiting authorization');
     return `<div class="g-line"><h2>Connect Codex</h2><span class="g-tag">${status}</span>${link('Connected hosts','#hosts')}</div>
         ${a.paired?`<p>${account}</p>${deviceStatus(g)}
-        <div class="g-line">${login&&!a.device&&!signingIn&&a.mode==='byos'?action('Sign in with ChatGPT','login'):''}
-        ${action('Check connection','status')}${a.connected||a.device?action(multiple?'Disconnect all':'Disconnect','disconnect'):''}${action(multiple?'Unpair all':'Unpair','unpair')}</div>`:''}`;
+        <div class="g-line">${login&&!a.device&&!signingIn&&a.mode==='byos'?signIn:''}
+        ${!signingIn&&!a.device?action('Check connection','status'):''}${a.connected||a.device?action(multiple?'Disconnect all':'Disconnect','disconnect'):''}${action(multiple?'Unpair all':'Unpair','unpair')}</div>`:''}`;
 }
 
 function codex(g:Guild,ctx:UIContext) {
@@ -922,7 +928,7 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                 switch:'Switch guilds and leave this workspace?',cancel:g.jobs.some(j=>j.id===id&&j.recovery)?'Stop automatic recovery for this assignment?':'Cancel this run?'
             };
             const drafts = Array.from(root.querySelectorAll('form[data-dirty=true]')).filter(item=>item!==form);
-            const incremental=['read','assign','suggestion','correct','forget','steer','answer','discover','cancel','approve','retry','chat'].includes(op)||op.startsWith('thread-');
+            const incremental=['read','assign','suggestion','correct','forget','steer','answer','discover','cancel','approve','retry','chat','login'].includes(op)||op.startsWith('thread-');
             if(!incremental&&drafts.length && !await confirmDialog('Discard other unsaved changes?', 'This action refreshes the page. Other unsaved entries on this page will be lost.', 'Discard'))return;
             if(op==='thread-archive')warnings[op]='Archive this conversation? You can restore it later.';
             if(op==='thread-compact')warnings[op]='Summarize earlier context? This uses your connected account’s allowance and may omit details.';
@@ -1006,7 +1012,8 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                 case 'create':await post(op,{});break;
                 case 'rename':await post(op,{name:get('name')});break;
                 case 'switch':case 'remove':case 'read':await post(op,{id});break;
-                case 'login':case 'status':case 'disconnect':case 'unpair':await post('control',{action:op});break;
+                case 'login':await post('control',{action:op,loginTarget:id||undefined});break;
+                case 'status':case 'disconnect':case 'unpair':await post('control',{action:op});break;
                 case 'cancel':case 'approve':case 'retry':await post('job',{id,action:op,...(op==='retry'?preference:{})});break;
                 case 'pair':{
                     const mode=get('mode');

@@ -27,6 +27,8 @@ func (i *runnerInfo) clearTools() {
 
 type runnerReport struct {
 	Pairing          int             `json:"pairing"`
+	LoginTarget      string          `json:"loginTarget,omitempty"`
+	SigningIn        bool            `json:"signingIn,omitempty"`
 	InstallationHint string          `json:"installationHint,omitempty"`
 	Platform         string          `json:"platform,omitempty"`
 	Version          string          `json:"version,omitempty"`
@@ -107,6 +109,9 @@ func (a *GuildPrivate) runnerReports(jobs []*GuildJob, now int64) (GuildConfig, 
 		if len(host.ID) == 32 {
 			report.InstallationHint = host.ID[:8]
 		}
+		if report.Online {
+			report.LoginTarget = a.runnerLoginTarget(slot)
+		}
 		if report.Connected {
 			report.Features, report.DiscoveredAt = info.Features, info.DiscoveredAt
 			if len(a.Runners) == 0 {
@@ -123,6 +128,9 @@ func (a *GuildPrivate) runnerReports(jobs []*GuildJob, now int64) (GuildConfig, 
 		reports = append(reports, report)
 	}
 	for _, j := range jobs {
+		if j.Owner == a.ID && j.Kind == "login" && j.State == "running" && j.Runner >= 0 && j.Runner < len(reports) {
+			reports[j.Runner].SigningIn = true
+		}
 		if j.Owner == a.ID && j.Kind == "discover" && a.currentDiscovery(j, now) {
 			reports[j.Runner].Pending = reports[j.Runner].Online
 		}

@@ -14,6 +14,9 @@ test('delegated reviews are opt-in, versioned and separate from legacy closure',
     assert.match(fields,/deploy after independent review/);
     assert.match(fields,/virtual hiring/);
     assert.match(fields,/Codex allowance/);
+    const exempt={...state,limits:{unlimited:true}};
+    assert.match(delegationFields(exempt),/one extra independent check per project.*16 checks total/);
+    assert.doesNotMatch(fields+delegationFields({...exempt,owner:false}),/16 checks total/);
     assert.match(fields,/8 private checks every 24 hours.*12 related tasks in one project.*read-only/);
     assert.match(delegationNotice(state),/Let Dawn handle/);
     const on={...assistant,delegated:true,delegationVersion:3};
