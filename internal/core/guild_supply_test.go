@@ -107,7 +107,7 @@ func TestGuildSupplySpecialistAndIndependentReview(t *testing.T) {
 	qa := runnerClaim(t, s, "worker", idleOptions(), "task")
 	review := readAutonomous(t, s, qa["id"].(string))
 	if review.AutonomyRole != "qa" || review.AutonomyFrom != j.ID || review.RepairCheck != src.ID ||
-		review.SuppliedSource != v.Digest || !strings.Contains(qa["prompt"].(string), v.Digest) ||
+		review.SuppliedSource != v.Digest || !strings.Contains(qa["prompt"].(string), v.Digest) || !strings.Contains(qa["prompt"].(string), "sourceCheck") ||
 		review.PriorTurns != j.PriorTurns+1 || qa["reviewOnly"] != true || qa["interactive"] == true ||
 		qa["humanApproval"] == true || qa["publishResults"] == true || qa["threadId"] != "" {
 		t.Fatal("missing independent, read-only QA")
@@ -123,6 +123,92 @@ func TestGuildSupplySpecialistAndIndependentReview(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGuildSupplyRequiresLocalProofAtBothStages(t *testing.T) {
+	for _, stage := range []string{"specialist", "qa"} {
+		t.Run(stage, func(t *testing.T) {
+			s, r, src, v := supplyFixture(t, "")
+			submitSource(t, s, v, "queued")
+			c := runnerClaim(t, s, "worker", idleOptions(), "task")
+			if stage == "qa" {
+				recoveryEvent(t, s, c, localReviewEvent(v.Digest))
+				c = runnerClaim(t, s, "worker", idleOptions(), "task")
+				if c["reviewOnly"] != true {
+					t.Fatal("expected independent QA")
+				}
+			}
+			vague := localReviewEvent(v.Digest)
+			vague.Activity.Items[0].Type = "webSearch"
+			recoveryEvent(t, s, c, vague)
+			if j := readAutonomous(t, s, c["id"].(string)); j.State != "blocked" {
+				t.Fatal("nonlocal activity accepted as proof of the supplied snapshot")
+			}
+			submitSource(t, s, v, "")
+			checkSupplyRecord(t, s, r, src, 1)
+		})
+	}
+}
+
+func TestGuildSupplyDuplicateRace(t *testing.T) {
+	s, r, src, v := supplyFixture(t, "")
+	const requests = 6
+	results := make(chan bool, requests)
+	for range requests {
+		go func() {
+			state, err := s.GuildSupplySource(admin.ID, "worker", idleOptions().Installation.ID, v)
+			results <- state == "queued" && err == nil
+		}()
+	}
+	for range requests {
+		if !<-results {
+			t.Error("duplicate request did not return the existing queue state")
+		}
+	}
+	checkSupplyRecord(t, s, r, src, 1)
+}
+
+func TestGuildSupplyConcurrencyAndDailyLimit(t *testing.T) {
+	for _, mode := range []string{"group review", "busy", "daily limit", "last available"} {
+		t.Run(mode, func(t *testing.T) {
+			s, r, src, v := supplyFixture(t, "")
+			if err := s.Store.Write(admin, func(tx *Tx) error {
+				if mode == "group review" {
+					j := newGuildJob(admin.ID, "brief")
+					j.BriefTargets = []attentionComment{{src.ID, src.Version, r.Version}}
+					return tx.put(guildRun, j)
+				}
+				for i := range dailyBriefLimit {
+					j := newGuildJob(admin.ID, "task")
+					j.RecordID, j.SuppliedSource, j.RepairFrom = ID(), v.Digest, ID()
+					if mode == "busy" {
+						return tx.put(guildRun, j)
+					}
+					j.State = "blocked"
+					if i == 0 && mode == "last available" {
+						// QA shares its author's digest and costs no additional supply.
+						j.AutonomyRole, j.RepairFrom = "qa", ""
+					}
+					if err := tx.put(guildRun, j); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			switch mode {
+			case "last available":
+				submitSource(t, s, v, "queued")
+			case "daily limit":
+				if _, err := s.GuildSupplySource(admin.ID, "worker", idleOptions().Installation.ID, v); StatusOf(err) != 429 {
+					t.Fatal("daily allowance not enforced", err)
+				}
+			default:
+				submitSource(t, s, v, "")
+			}
+		})
 	}
 }
 
