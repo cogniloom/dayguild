@@ -97,7 +97,7 @@ func (t *Tx) pendingDecision(p Principal, j *GuildJob) *GuildDecisionPrompt {
 	}
 	a := t.personal(p.ID)
 	if t.investigateDecision(j, a, prompt) {
-		if task, actor := t.autonomyEligible(j, a); task != nil && t.canCoordinate(actor) {
+		if task, actor := t.autonomyEligible(j, a); task != nil && t.canCoordinateTask(j, actor) {
 			return nil
 		}
 	}

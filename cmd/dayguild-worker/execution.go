@@ -14,11 +14,11 @@ import (
 	"github.com/cogniloom/dayguild/internal/codex"
 )
 
-var executionUsage = errors.New("Use execution approve-for-me [1-4], execution sources OWNER/REPO ..., execution source LABEL FOLDER, execution remove-source LABEL, execution bind PROJECT_ID FOLDER, execution unbind PROJECT_ID, execution autonomy on|off, execution isolation on|off, execution verify KEY VERSION MANIFEST.json, execution publish PROJECT_ID HTTPS_ORIGIN [ABSOLUTE_PACKAGER] [--source], execution unpublish PROJECT_ID, execution status, or execution off")
+var executionUsage = errors.New("Use execution approve-for-me [1-4], execution sources OWNER/REPO ..., execution source LABEL FOLDER, execution remove-source LABEL, execution bind PROJECT_ID FOLDER, execution unbind PROJECT_ID, execution autonomy on|off, execution isolation on|off, execution verify KEY VERSION MANIFEST.json, execution supply KEY VERSION MANIFEST.json, execution publish PROJECT_ID HTTPS_ORIGIN [ABSOLUTE_PACKAGER] [--source], execution unpublish PROJECT_ID, execution status, or execution off")
 
-func verifyExecutionEvidence(ctx context.Context, w codex.Worker, args []string) error {
+func submitExecutionEvidence(ctx context.Context, w codex.Worker, action string, args []string) error {
 	if len(args) != 3 {
-		return errors.New("Use execution verify KEY VERSION MANIFEST.json")
+		return fmt.Errorf("Use execution %s KEY VERSION MANIFEST.json", action)
 	}
 	version, err := strconv.ParseInt(args[1], 10, 64)
 	if err != nil || version < 1 {
@@ -27,11 +27,15 @@ func verifyExecutionEvidence(ctx context.Context, w codex.Worker, args []string)
 	if err := loadExecution(&w); err != nil {
 		return err
 	}
-	state, err := w.VerifyEvidence(ctx, args[0], version, args[2])
+	submit, label := w.VerifyEvidence, "Verification"
+	if action == "supply" {
+		submit, label = w.SupplyEvidence, "Source evidence"
+	}
+	state, err := submit(ctx, args[0], version, args[2])
 	if err != nil {
 		return err
 	}
-	fmt.Println("Verification", state)
+	fmt.Println(label, state)
 	return nil
 }
 

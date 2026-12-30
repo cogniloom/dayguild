@@ -56,6 +56,7 @@ type limit struct {
 	used int
 }
 type Server struct {
+	coordination *core.CoordinationRollout
 	connectCache connectReleaseCache
 
 	insights *insights
@@ -92,6 +93,10 @@ func derive(k []byte, scope string) []byte {
 	return h.Sum(nil)
 }
 func New(c Config) (*Server, error) {
+	plan, err := core.ParseCoordinationRollout(os.Getenv("DAYGUILD_COORDINATION_ROLLOUT"))
+	if err != nil {
+		return nil, err
+	}
 	if !validOrigin(c.Origin) || !oauthOrigin.MatchString(c.Accounts) || c.Accounts == c.Origin || c.Accounts == c.Ledger || (c.Ledger != "" && !validOrigin(c.Ledger)) || c.Origin == c.Ledger || len(c.Key) != 32 || c.Data == "" {
 		return nil, errors.New("invalid Guild origins, data directory or key")
 	}
@@ -146,6 +151,7 @@ func New(c Config) (*Server, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{c: c, waits: make(chan struct{}, 256), registry: db, open: map[string]*instance{}, limits: map[string]limit{}, slots: make(chan struct{}, 64), streams: make(chan struct{}, 64), ctx: ctx, cancel: cancel}
+	s.coordination = plan
 	if e = s.loadPlans(); e != nil {
 		s.Close()
 		return nil, e
@@ -893,11 +899,15 @@ func (s *Server) worker(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	switch r.URL.Path {
-	case "/guild/worker/evidence":
+	case "/guild/worker/evidence", "/guild/worker/supply":
 		var v core.GuildLocalEvidence
 		if e = decodeBody(w, r, &v); e == nil {
 			var state string
-			state, e = i.svc.GuildLocalReview(parts[2], token, claimInstallation(r.Header).ID, v)
+			if r.URL.Path == "/guild/worker/supply" {
+				state, e = i.svc.GuildSupplySource(parts[2], token, claimInstallation(r.Header).ID, v)
+			} else {
+				state, e = i.svc.GuildLocalReview(parts[2], token, claimInstallation(r.Header).ID, v)
+			}
 			if e == nil {
 				s.wake.signal(parts[1] + "/" + parts[2])
 				output(w, 200, map[string]string{"state": state})

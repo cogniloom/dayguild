@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {delegationConfig,delegationFields,syncDelegation,feedbackPayload,correctionForm,lessonHistory} from '../public/assets/guild-delegation.js';
+import {coordinationConfig,guideCoordinator,delegationConfig,delegationFields,syncDelegation,feedbackPayload,correctionForm,lessonHistory} from '../public/assets/guild-delegation.js';
 import {visibleGuildWork,recommendedChoice,runAgent} from '../public/assets/guild-state.js';
 import {delegationNotice,groups,exceptionDetail,suggestedUpdate} from '../public/assets/attention.js';
 import {composeAnswer,proposedAnswer} from '../public/assets/decision-inbox.js';
@@ -8,6 +8,55 @@ import {runnerTools} from '../public/assets/guild-runs.js';
 
 const assistant={mode:'byos',paired:true,connected:true,autonomy:true};
 const state={assistant,owner:true};
+test('the owner changes task assignment independently against the displayed Guild version',()=>{
+    const owner={...state,id:'workspace',userId:'owner'};
+    const data=new FormData();
+    data.set('enabled','on');
+    assert.deepEqual(coordinationConfig(owner,owner,data),{enabled:true,version:0});
+    const active={...owner,dawnCoordinates:true,coordinationVersion:5};
+    data.delete('enabled');
+    assert.deepEqual(coordinationConfig(active,active,data),{enabled:false,version:5});
+    for (const change of [{owner:false},{id:'other'},{userId:'other'},{coordinationVersion:6}]) {
+        assert.throws(()=>coordinationConfig(active,{...active,...change},data),/Refresh/);
+        assert.throws(()=>coordinationConfig({...active,...change},active,data),/Refresh/);
+    }
+    assert.throws(()=>coordinationConfig(active,undefined,data),/Refresh/);
+});
+
+test('manual assignments permit decisions and preserve legacy and read-only assignments',t=>{
+    const before=globalThis.document;
+    t.after(()=>{globalThis.document=before});
+    globalThis.document={createElement:()=>({})};
+    const create=(legacy,checked,disabled=false)=>{
+        const kind=Object.assign(new EventTarget(),{value:'task'});
+        const dawn=Object.assign(new EventTarget(),{checked,disabled,closest:()=>null,setCustomValidity(message){this.error=message}});
+        guideCoordinator({querySelector:key=>key==='[name=kind]'?kind:dawn},legacy);
+        return {kind,dawn};
+    };
+    const {dawn,kind}=create(false,false);
+    assert.ok(dawn.disabled);
+    kind.value='decision';
+    kind.dispatchEvent(new Event('change'));
+    assert.equal(dawn.disabled,false);
+    dawn.checked=true;
+    kind.value='task';
+    kind.dispatchEvent(new Event('change'));
+    assert.equal(dawn.checked,true);
+    assert.match(dawn.error,/Remove Dawn/);
+    dawn.checked=false;
+    dawn.dispatchEvent(new Event('change'));
+    assert.equal(dawn.error,'');
+    assert.ok(dawn.disabled);
+    const prior=create(true,true);
+    assert.equal(prior.dawn.checked,true);
+    assert.equal(prior.dawn.disabled,false);
+    assert.equal(prior.dawn.error,'');
+    const locked=create(true,true,true);
+    locked.kind.value='decision';
+    locked.kind.dispatchEvent(new Event('change'));
+    assert.ok(locked.dawn.disabled);
+});
+
 test('delegated reviews are opt-in, versioned and separate from legacy closure',()=>{
     const fields=delegationFields(state);
     assert.doesNotMatch(fields,/name="delegated"[^>]*(checked|disabled)/);

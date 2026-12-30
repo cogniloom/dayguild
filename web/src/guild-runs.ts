@@ -1,4 +1,4 @@
-import { assignmentSummary, privateCheckStatus, recommendedChoice, usageWait, type Guild, type Run } from './guild-state.js';
+import { assignmentSummary, coordinationHint, privateCheckStatus, recommendedChoice, usageWait, type Guild, type Run } from './guild-state.js';
 import { autonomyReady, discovery, executionStatus } from './guild-runners.js';
 import { esc, icon } from './ui.js';
 
@@ -211,6 +211,7 @@ export function recoveryHint(job:Run){
 }
 
 export function runLabel(job:Run) {
+    if(job.coordinationHeld&&job.state==='queued')return 'Specialist needed';
     if(job.recovery==='checking')return 'Checking run history';
     if(job.recovery==='waiting')return 'Retry scheduled';
     if(job.recovery==='held'||job.recovery==='limit')return 'Recovery paused';
@@ -227,6 +228,7 @@ export function runLabel(job:Run) {
 }
 
 export function queueReason(g:Guild,job:Run) {
+    if(job.coordinationHeld)return coordinationHint(job);
     if(job.state!=='queued')return '';
     const wait=g.attention?.find(j=>j.id===job.id)?.workspaceWait;
     if(wait)return wait;
@@ -289,12 +291,13 @@ export function runOverview(g:Guild){
     const tasks=g.jobs.filter(j=>j.kind==='task');
     const counts=g.jobCounts?.task;
     const total=(state:string)=>counts?.[state]??tasks.filter(j=>j.state===state).length;
-    const queued=total('queued');
+    const held=tasks.filter(j=>j.state==='queued'&&j.coordinationHeld).length;
+    const queued=total('queued')-held;
     const work=g.jobs.filter(j=>j.kind!=='chat');
     const current=work.find(j=>j.state==='running');
-    const next=work.find(j=>j.queuePosition===1)||work.find(j=>j.state==='queued');
+    const next=work.find(j=>j.queuePosition===1)||work.find(j=>j.state==='queued'&&!j.coordinationHeld)||work.find(j=>j.state==='queued');
     const checks=privateCheckStatus(g);
-    const title=current?runLabel(current):next?'Waiting to start':checks||'No active run';
+    const title=current?runLabel(current):next?.coordinationHeld?'Specialist needed':next?'Waiting to start':checks||'No active run';
     const item=current||next;
     const focus=item?.kind==='task';
     const text=focus?item.input:item?.kind;
@@ -305,7 +308,7 @@ export function runOverview(g:Guild){
     const stage=steps.find(step=>['inProgress','in_progress'].includes(step.status))?.step;
     const running=tasks.filter(j=>j.state==='running');
     const paused=running.filter(j=>j.question||j.working===false).length;
-    const rows=[['Running',running.length-paused],['Queued',queued],['Waiting',paused],['For review',total('review')],['Blocked',total('blocked')],
+    const rows=[['Running',running.length-paused],['Queued',queued],['Specialist needed',held],['Waiting',paused],['For review',total('review')],['Blocked',total('blocked')],
         ['Uncertain',total('uncertain')],['Failed',total('failed')],['Submitted for QA',total('submitted')],['Handed off',total('handed_off')],['Cancelled',total('cancelled')],['Answered',total('answered')],['Hire declined',total('declined')],['Done',total('done')]];
     const count=counts?Object.values(counts).reduce((a,b)=>a+b,0):tasks.length;
     return `<div class="g-line"><h3>Runner activity</h3><span class="g-tag">${g.assistant.online?'Online':'Offline'}</span></div>

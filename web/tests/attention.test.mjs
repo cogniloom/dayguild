@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {groups,attentionCount,attentionCall,nextStep,attentionSummary,exceptionDetail} from '../public/assets/attention.js';
 import {nextDecisionKey} from '../public/assets/decision-inbox.js';
+import {notificationFeed} from '../public/assets/guild-notifications.js';
+import {suggestions} from '../public/assets/dawn-actions.js';
 
 const row={state:'blocked',projectId:'one',projectName:'<b>Atlas</b>',awaitEvidence:true};
 test('group by action and project ID, prioritizing shared fixes',()=>{
@@ -24,6 +26,25 @@ test('held, uncertain and review results have separate actions',()=>{
     assert.equal(nextStep({...row,workspaceWait:'Missing folder'}),'offline');
     assert.equal(nextStep({...row,state:'review'}),'review');
     assert.equal(nextStep(row),'evidence');
+});
+
+test('a held Dawn task keeps its report but suppresses retry and resume in both inboxes',()=>{
+    const held={...row,coordinationHeld:true,version:2,recordVersion:5,id:'old',recordId:'task1',title:'Fix dashboard',
+        text:'Last attempt <stopped>',recommendation:'Resume now',suggestedReply:'The export is ready.'};
+    const g={attention:[held],jobs:[],notifications:[],assistant:{delegated:true}};
+    assert.equal(nextStep(held),'specialist');
+    assert.deepEqual(suggestions(g),[]);
+    assert.equal(suggestions({...g,attention:[{...held,coordinationHeld:false}]}).length,1);
+    assert.match(notificationFeed(g),/Specialist needed/);
+    assert.doesNotMatch(notificationFeed(g),/Review suggested reply/);
+    for(const state of ['uncertain','blocked','failed','queued']){
+        const html=exceptionDetail({...held,state},'',false,'stale draft',[],true);
+        assert.match(html,/#record\/task1/);
+        assert.match(html,/Last attempt &lt;stopped&gt;/);
+        assert.match(html,state==='uncertain'?/Check what finished/:/Replace Dawn with a specialist/);
+        assert.doesNotMatch(html,/data-run-op|data-explain|stale draft|<textarea|Resume now/);
+    }
+    assert.match(exceptionDetail({...held,state:'review'},'',false),/data-run-op="approve"/);
 });
 
 test('delegated requests prioritize concrete, sendable replies and keep every action individual',()=>{

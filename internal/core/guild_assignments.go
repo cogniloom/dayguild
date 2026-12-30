@@ -74,6 +74,9 @@ func (t *Tx) recoverAssignments(owner string, jobs []*GuildJob, autonomy bool) (
 				continue
 			}
 			j := latest[key]
+			if agent == "dawn" && r.Kind != "decision" && (j == nil || j.workerRole() == "dawn") && t.dawnCoordinates() {
+				continue
+			}
 			if j == nil {
 				// Imported assignments have no initiating session. Only the
 				// Guild owner may adopt these, never another member's worker.

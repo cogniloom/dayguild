@@ -141,13 +141,36 @@ test('guild startup distinguishes legacy, SSO, onboarding and guest runner acces
         const profiles=await render('specialists');
         assert.match(profiles,/QA &amp; testing &lt;img/);
         assert.match(profiles,/Allow Dawn to propose virtual agents/);
+        assert.match(profiles,/data-op="coordination"/);
+        assert.match(profiles,/need a new assignee before the next run/);
         assert.doesNotMatch(profiles,/name="enabled" checked/);
+        value.dawnCoordinates=true;
+        const active=await render('specialists');
+        assert.match(active,/data-op="coordination">\s*<label[^>]*><input[^>]* checked>/);
+        assert.doesNotMatch(active,/data-op="hiring">\s*<label[^>]*><input[^>]* checked>/);
+        const prior=value.setup;
+        value.setup={step:4,answers:[],question:'Dawn only'};
+        const wizard=await render('dawn');
+        assert.match(wizard,/Which specialists should join/);
+        assert.doesNotMatch(wizard,/Dawn only/);
+        value.setup=prior;
+        value.dawnCoordinates=false;
         value.hiringEnabled=true;
         assert.match(await render('specialists'),/name="enabled" checked/);
         value.owner=false;
-        assert.doesNotMatch(await render('specialists'),/data-op="hiring"|Save hiring settings/);
+        assert.doesNotMatch(await render('specialists'),/data-op="hiring"|Save hiring settings|data-op="coordination"|Save task assignment/);
         assert.doesNotMatch(await render('dawn'),/Set up with Dawn/);
         assert.match(await render('dawn'),/Run settings &amp; retry|Run settings & retry/);
+        value.jobs[0].coordinationHeld=true;
+        const held=await render('dawn');
+        assert.doesNotMatch(held,/data-op="retry"/);
+        assert.match(held,/Replace Dawn with a specialist/);
+        value.jobs[0].state='queued';
+        const delayed=await render('dawn');
+        assert.match(delayed,/data-panel="held"><summary>Specialist needed/);
+        assert.doesNotMatch(delayed,/data-panel="queued"/);
+        value.jobs[0].state='blocked';
+        delete value.jobs[0].coordinationHeld;
         assert.doesNotMatch(await render('guild'),/Send invitation|Rename guild|Remove/);
         assert.match(await render('codex'),/Run on Dayguild/);
         const downloads=await render('codex');
@@ -607,6 +630,22 @@ test('Runner activity explains queue position, input, handoffs and totals indepe
     assert.match(queueReason(g,queued),/in progress/);
     g.assistant.online=false;
     assert.match(queueReason(g,queued),/come online/);
+});
+
+test('held assignments never promise a runner slot or block eligible work',async()=>{
+    const {queueReason,runLabel,runOverview}=await import('../public/assets/guild-runs.js');
+    const {nowMarkup}=await import('../public/assets/work-activity.js');
+    const job={id:'a',kind:'task',agentId:'dawn',state:'queued',coordinationHeld:true};
+    const g={jobs:[job],assistant:{connected:true,online:true,paired:true}};
+    assert.equal(runLabel(job),'Specialist needed');
+    assert.match(queueReason(g,job),/Replace Dawn with a specialist/);
+    for (const html of [runOverview(g),nowMarkup(g,{})]){
+        assert.match(html,/specialist/i);
+        assert.doesNotMatch(html,/Waiting for the runner|Waiting to start/);
+    }
+    g.jobs.push({...job,id:'b',agentId:'editor',input:'Edit the post',coordinationHeld:false});
+    assert.match(runOverview(g),/Edit the post/);
+    assert.match(nowMarkup(g,{}),/1 queued/);
 });
 
 test('idle activity separates current assignments from historical attempts',async()=>{

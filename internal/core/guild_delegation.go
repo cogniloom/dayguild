@@ -95,7 +95,7 @@ func (j *GuildJob) nextReview(a *GuildPrivate) bool {
 }
 
 func (j *GuildJob) needsCoordinator(a *GuildPrivate, r *Record) bool {
-	if j.RepairCheck != "" || j.State != "blocked" || j.AutonomyRole == "release" || j.Text == delegationEnded {
+	if j.CoordinationTransfer || j.RepairCheck != "" || j.State != "blocked" || j.AutonomyRole == "release" || j.Text == delegationEnded {
 		return false
 	}
 	if j.workerRole() == "dawn" && j.DelegationVersion > 0 {

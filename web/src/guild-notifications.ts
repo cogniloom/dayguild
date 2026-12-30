@@ -2,7 +2,7 @@ import {reviewStatus,sharedActionKey,suggestedUpdate,waitingOnly} from './attent
 import {liveQuestions} from './decision-inbox.js';
 import {memberGuidance} from './member-guidance.js';
 import {esc,icon} from './ui.js';
-import type {Guild} from './guild-state.js';
+import {coordinationHint,type Guild} from './guild-state.js';
 
 type Notice=Guild['notifications'][number];
 type Update={title:string; label:string; project?:string; key?:string; agent?:string; at:string;
@@ -58,6 +58,10 @@ export function notificationFeed(g:Guild) {
         const info=memberGuidance(j),status=reviewStatus(j),key=sharedActionKey(j);
         const task={project:j.projectName,key:j.key,agent:j.agentName,at:j.updatedAt||j.at,
             title:j.title,href:'#attention/'+encodeURIComponent(j.id),notice:byJob.get(j.id)};
+        if(j.coordinationHeld&&!review){
+            active.push({...task,label:'Specialist needed',message:coordinationHint(j),action:'View task'});
+            continue;
+        }
         if(waitingOnly(j)){
             updates.push({...task,label:'Waiting',message:status||'Waiting for evidence.',action:'View status'});
             continue;

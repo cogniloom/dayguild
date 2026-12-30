@@ -4,18 +4,19 @@ import {confirmDialog,errorMessage,esc,icon} from './ui.js';
 import {portrait} from './dawn.js';
 import {readyReply,replies,replyType,reportStep,type Need} from './attention-guide.js';
 import {decisionCount,nextDecisionKey} from './decision-inbox.js';
-import {runAgent,type Attention,type Guild} from './guild-state.js';
+import {coordinationHint,runAgent,type Attention,type Guild} from './guild-state.js';
 
 const qty=(n:number,s:string)=>n+' '+s+(n===1?'':'s');
-const canUpdate=(j:Attention)=>j.awaitEvidence&&j.reviewTurnsRemaining!==0;
+const canUpdate=(j:Attention)=>!j.coordinationHeld&&j.awaitEvidence&&j.reviewTurnsRemaining!==0;
 const correctedCheck=(j:Attention)=>j.artifactRecheck&&j.reviewTurnsRemaining===0;
 const reviewPending=(j:Attention)=>j.verification?.state==='running';
 const target=(j:Attention)=>({id:j.id,version:j.version,recordVersion:j.recordVersion});
 const token=(j:Attention)=>JSON.stringify(target(j));
 const labels={offline:'Reconnect workspace',files:'Connect project files',evidence:'Share an update',review:'Review the result',
-    connection:'Check Codex',uncertain:'Verify what ran',retry:'Check the blocker'};
+    connection:'Check Codex',uncertain:'Verify what ran',retry:'Check the blocker',specialist:'Specialist needed'};
 type Kind=keyof typeof labels;
 export function nextStep(j:Attention):Kind {
+    if(j.coordinationHeld)return j.state==='review'?'review':'specialist';
     if(j.workspaceWait)return 'offline';
     if(j.state==='review')return 'review';
     if(j.state==='uncertain'||j.recovery==='unverified')return 'uncertain';
@@ -29,7 +30,7 @@ function reach(group:Group){
     const shared=['files','offline','connection'].includes(group.kind)||group.need!=='other';
     return shared?group.items.length:1;
 }
-const individual=(j:Attention,delegated=false)=>!!(delegated||j.recommendation||j.suggestedReply||correctedCheck(j)||j.specialistWaiting||reviewPending(j));
+const individual=(j:Attention,delegated=false)=>!!(delegated||j.coordinationHeld||j.recommendation||j.suggestedReply||correctedCheck(j)||j.specialistWaiting||reviewPending(j));
 export function suggestedUpdate(j:Attention) {
     const reply=j.suggestedReply?.trim()||'';
     return canUpdate(j)&&readyReply(reply)?reply:'';
@@ -39,11 +40,11 @@ export function suggestedUpdate(j:Attention) {
 // number of affected tasks. Keep every task and its individual controls.
 export function sharedActionKey(j:Attention){
     const v=j.verification;
-    if(j.reviewStale||v?.state!=='waiting'||!v.action?.trim()||!j.projectId||j.state==='review'||suggestedUpdate(j))return '';
+    if(j.coordinationHeld||j.reviewStale||v?.state!=='waiting'||!v.action?.trim()||!j.projectId||j.state==='review'||suggestedUpdate(j))return '';
     return JSON.stringify([j.projectId,v.action.trim().replace(/\s+/g,' ')]);
 }
 export function waitingOnly(j:Attention){
-    if(j.workspaceWait||j.waitingForBackground||suggestedUpdate(j))return false;
+    if(j.coordinationHeld||j.workspaceWait||j.waitingForBackground||suggestedUpdate(j))return false;
     // Keep an unconfirmed outcome visible while independent QA owns the
     // investigation. A specific member request still takes priority.
     if((j.state==='blocked'||j.state==='uncertain')&&(reviewPending(j)||correctedCheck(j)&&!j.verification?.action?.trim()))return true;
@@ -54,6 +55,7 @@ export function waitingOnly(j:Attention){
     return !!j.specialistWaiting&&!v||j.reviewTurnsRemaining===0;
 }
 export function reviewStatus(j:Attention){
+    if(coordinationHint(j))return labels.specialist;
     const last=j.reviewTurnsRemaining===0;
     if(reviewPending(j))return last?'Final review in progress':'Independent check in progress';
     const limit=correctedCheck(j)?'QA can check corrected evidence once.':last?'No review turns left for this assignment.':'';
@@ -133,7 +135,7 @@ export function markAssignments(root:ParentNode,g:Guild){
             button.after(link);
         }
         const waiting=waitingOnly(j);
-        const label=waiting?'Waiting':j.workspaceWait?'Reconnect':j.state==='review'?'Review result':j.state==='uncertain'?'Verify':j.needsSource?'Files needed':j.state==='failed'?'Failed':'Blocked';
+        const label=waiting?'Waiting':coordinationHint(j)?labels.specialist:j.workspaceWait?'Reconnect':j.state==='review'?'Review result':j.state==='uncertain'?'Verify':j.needsSource?'Files needed':j.state==='failed'?'Failed':'Blocked';
         if(link.textContent!==label)link.textContent=label;
         link.href='#attention/'+encodeURIComponent(j.id);
         link.title=waiting?reviewStatus(j)||'Waiting for evidence':labels[nextStep(j)];
@@ -164,6 +166,7 @@ export function updateAttention(g:Guild){
 function guidance(group:Group){
     const {kind,items:jobs,need}=group;
     return {
+        specialist:coordinationHint(jobs[0]),
         offline:'Open Dayguild Connect on the linked computer. Queued work will resume when the workspace is ready.',
         files:'Link a checkout once for this project. Dawn can then recheck eligible tasks. If files are already available, share their location.',
         evidence:jobs.length===1&&reportStep(jobs[0]).suggestion||replies[need].hint,
@@ -216,6 +219,11 @@ function verificationDetails(j:Attention){
 
 export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:string,rows:Attention[]=[j],canAsk=false) {
     const kind=nextStep(j);
+    if(kind==='specialist')return `<h2>${esc(j.title)}</h2><p>${esc(coordinationHint(j))}</p>
+        <div class="needs-actions"><a class="btn primary" href="#record/${encodeURIComponent(j.recordId)}" target="_blank" rel="noopener">Open issue ↗</a></div>
+        <details ${open?'open':''}><summary><strong>Previous report</strong>${icon('down')}</summary>
+            <div class="needs-report">${esc(j.text||'No report was returned.')}</div>
+            ${verificationDetails(j)}${advice([j],rows)}</details>`;
     const {action,context,tried,reason,recommendation,access}=memberGuidance(j);
     const hint=kind==='evidence'?'':guidance(groups([j])[0]);
     const explain=j.workspaceWait||j.text||'No report was returned.';
@@ -470,6 +478,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
     }
     async function run(j:Attention,op:string){
         const approve=op==='approve';
+        if(!approve&&j.coordinationHeld)return;
         lock(true);
         const ok=await confirmDialog((approve?'Approve and close ':'Retry ')+(j.key||j.title)+'?',
             approve?'The full result will be shared as an issue comment.':'Check that earlier work had no unintended effects. This starts a fresh attempt and uses your allowance.',

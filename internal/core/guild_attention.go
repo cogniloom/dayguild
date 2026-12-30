@@ -44,6 +44,10 @@ func (t *Tx) attentionDetail(p Principal, a *GuildPrivate, j *GuildJob, recovery
 	var wait string
 	switch j.State {
 	case "queued":
+		if j.heldDawnAssignment(t) {
+			// A new connection cannot resume a coordinator-only assignment.
+			break
+		}
 		if j.AutonomyRole != "" && !a.hasAutonomousRunner(now) {
 			wait = "Start Dayguild Connect with autonomous execution enabled so the team can continue."
 		}
@@ -98,11 +102,11 @@ func (t *Tx) attentionDetail(p Principal, a *GuildPrivate, j *GuildJob, recovery
 		// to Decisions. A never-started quota hold resumes by itself.
 		return nil
 	}
-	if j.waitingForConnection() && a.Config.Connected && a.Config.Background && a.Config.Paired && a.Config.Online {
+	if j.waitingForConnection() && a.Config.Connected && a.Config.Background && a.Config.Paired && a.Config.Online && !j.heldDawnAssignment(t) {
 		return nil
 	}
 	if a.hasAutonomousRunner(now) && (j.nextReview(a) || j.needsCoordinator(a, r)) {
-		if task, actor := t.autonomyEligible(j, a); task != nil && (j.State == "review" || t.canCoordinate(actor)) {
+		if task, actor := t.autonomyEligible(j, a); task != nil && (j.State == "review" || t.canCoordinateTask(j, actor)) {
 			return nil
 		}
 	}

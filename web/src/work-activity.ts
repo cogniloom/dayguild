@@ -13,7 +13,7 @@ export function liveWork(g:Guild){
     const runs=g.jobs.filter(j=>j.kind==='task'||j.kind==='chat');
     const active=runs.filter(j=>j.state==='running'&&j.working&&!j.question);
     const tasks=new Set(active.filter(j=>j.kind==='task'&&j.recordId).map(j=>j.recordId)).size;
-    const queued=runs.filter(j=>j.state==='queued').length;
+    const queued=runs.filter(j=>j.state==='queued'&&!j.coordinationHeld).length;
     const waiting=runs.find(j=>j.state==='running'&&j.question);
     return {active,tasks,queued,waiting};
 }
@@ -50,17 +50,19 @@ export function nowMarkup(g:Guild,ctx:UIContext){
             <strong>${esc(agent)}</strong><span>${esc(label)}</span>${icon('arrow')}</a>`;
     });
     const current=g.jobs.find(j=>j.state==='running');
+    const held=!current&&!queued&&g.jobs.find(j=>j.state==='queued'&&j.coordinationHeld);
     const summary=!current&&!g.jobs.some(j=>j.state==='queued')&&assignmentSummary(g);
     const checks=privateCheckStatus(g);
     let idle=checks||(g.attention?.length?'View stopped tasks and reviews':g.assignmentCounts?'No work queued':'No agents working right now');
     if(waiting)idle=waiting.pending?'Delivering your reply':'Waiting for your answer';
+    else if(held)idle='A task needs a specialist';
     else if(!g.assistant.paired)idle='Connect Codex to start work';
     else if(!g.assistant.online)idle='Runner offline';
     else if(!g.assistant.connected)idle='Waiting for Codex sign-in';
     else if(current)idle='Waiting for the runner to confirm progress';
     else if(queued)idle=usageWait(g)||'Waiting for the runner to start';
     else if(g.assistant.background===false)idle='Background work is off in Codex settings';
-    const target=waiting?(waiting.pending?'#dawn/run/':'#decisions/')+encodeURIComponent(waiting.id):
+    const target=waiting?(waiting.pending?'#dawn/run/':'#decisions/')+encodeURIComponent(waiting.id):held?'#dawn/run/'+encodeURIComponent(held.id):
         (!g.assistant.paired||!g.assistant.online||!g.assistant.connected)?'#codex':!current&&!queued&&g.assistant.background===false?'#codex/defaults':g.attention?.length&&!current&&!queued?'#attention':'';
     return `<div class="work-heading"><h2><i class="work-dot ${n?'on':''}"></i>Your Codex</h2>
             <span class="work-queue">${g.assistant.parallelism&&g.assistant.online?`Limit ${num(g.assistant.parallelism)} · `:''}${num(queued)} queued</span></div>

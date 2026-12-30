@@ -14,12 +14,42 @@ export function delegationFields(g:Guild) {
             <p>Dawn resolves blockers on new and existing single-agent tasks. Independent QA verifies results, shares them and closes eligible tasks.</p>
             <p>Agents may deploy after independent review when the task explicitly requests it. Existing access limits, command approvals and external release rules still apply.</p>
             ${hiring}
+            ${g.owner?'<p>Set <a href="#specialists">who takes new tasks</a> for the whole Guild.</p>':''}
             <p>Enables background work using your Codex allowance. Requires autonomy in Dayguild Connect.</p>
             <p>When idle, Dawn can run up to 8 private checks every 24 hours. Each uses your Codex allowance to investigate up to 12 related tasks in one project. Dayguild grants read-only access for these checks. Dawn is instructed to inspect existing evidence without repeating actions. Connected services keep their own permissions.</p>
             <p>Independent QA may use one additional Codex turn per group to check the work. There are 8 independent checks per rolling 24 hours.${g.owner&&g.limits?.unlimited?' This owner account can also use one extra independent check per project, up to 16 checks total.':''} QA can close only eligible tasks with verified results. These checks never repeat interrupted operations. A report grants no permission and never counts as your reply.</p>
             <strong data-delegation-warning role="status">${esc(delegationWarning(g))}</strong>
         </div></div>
         <label class="g-check"><input type="checkbox" name="autoClose" ${a.delegated?'disabled':a.autoClose?'checked':''}>Allow eligible tasks to close without my review</label>`;
+}
+
+export function coordinationConfig(shown:Guild,current:Guild|undefined,data:FormData) {
+    const version=shown.coordinationVersion||0;
+    if(!shown.owner||!current?.owner||shown.id!==current.id||shown.userId!==current.userId||
+        version!==(current.coordinationVersion||0))
+        throw new Error('Task assignment settings changed. Refresh before saving.');
+    return {enabled:data.has('enabled'),version};
+}
+
+// Never silently drop a checked assignment when a decision changes type.
+export function guideCoordinator(form:HTMLFormElement,legacy:boolean) {
+    const dawn=form.querySelector<HTMLInputElement>('[name=assignees][value=dawn]');
+    const kind=form.querySelector<HTMLSelectElement>('[name=kind]');
+    if(!dawn||dawn.disabled||!kind)return;
+    const note=document.createElement('small');
+    dawn.closest('.check-grid')?.after(note);
+    const update=()=>{
+        const restricted=kind.value!=='decision';
+        const conflict=restricted&&dawn.checked&&!legacy;
+        dawn.disabled=restricted&&!legacy&&!dawn.checked;
+        note.hidden=!restricted;
+        note.textContent=conflict?'Remove Dawn from this task before saving.':
+            legacy&&dawn.checked?'Replace Dawn with a specialist to continue work.':'Dawn coordinates the team. Choose a specialist for agent work.';
+        dawn.setCustomValidity(conflict?note.textContent:'');
+    };
+    kind.addEventListener('change',update);
+    dawn.addEventListener('change',update);
+    update();
 }
 
 export function syncDelegation(form:HTMLFormElement,changed:string) {
@@ -41,7 +71,7 @@ export function delegationConfig(a:Guild['assistant'],data:FormData) {
 }
 
 export function correctionForm(job:Run) {
-    if(!job.canCorrect||job.kind!=='task'||job.state!=='done'||!job.version||!job.recordVersion)return '';
+    if(job.coordinationHeld||!job.canCorrect||job.kind!=='task'||job.state!=='done'||!job.version||!job.recordVersion)return '';
     return `<details data-panel="correct-${esc(job.id)}"><summary>Report a mistake</summary>
         <form data-op="correct" data-id="${esc(job.id)}">
             <input type="hidden" name="version" value="${esc(job.version)}">
@@ -77,7 +107,7 @@ export function feedbackPayload(g:Guild|undefined,action:'correct'|'forget',id:s
     }
     const job=g?.jobs.find(j=>j.id===id);
     const recordVersion=Number(data.get('recordVersion'));
-    if(!job?.canCorrect||job.state!=='done'||job.version!==version||job.recordVersion!==recordVersion)
+    if(!job?.canCorrect||job.coordinationHeld||job.state!=='done'||job.version!==version||job.recordVersion!==recordVersion)
         throw new Error('This task changed. Check the latest result before reporting a mistake.');
     const text=String(data.get('text')||'').trim();
     if(!text||[...text].length>1000)throw new Error('Describe the mistake in 1 to 1,000 characters.');

@@ -326,6 +326,11 @@ func (t *Tx) finishVerification(p Principal, j *GuildJob, event codex.Event) err
 			qa.Verifications = []guildVerification{c.result}
 			qa.MemoryGeneration, qa.DelegationVersion = src.MemoryGeneration, src.DelegationVersion
 			qa.Runner, qa.InstallationID, qa.Workspace = src.Runner, src.InstallationID, src.Workspace
+			if j.ReleaseReview {
+				qa.ReleaseReview = true
+				qa.MemoryGeneration, qa.DelegationVersion = j.MemoryGeneration, j.DelegationVersion
+				qa.Runner, qa.InstallationID, qa.Workspace = j.Runner, j.InstallationID, j.Workspace
+			}
 			if !markTaskDone(b, r) {
 				return Conflict()
 			}

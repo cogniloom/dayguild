@@ -227,16 +227,17 @@ function assignable(ctx:UIContext){
     return ctx.boot.bases.filter(b=>b.kind==='project'&&activeBase(b)&&b.types?.includes('task')&&
         b.statuses.some(s=>s.category==='todo')&&!b.fields?.some(f=>f.required)&&can(ctx,'records.write',b.id));
 }
-// Match only complete skill and role names. A tie goes to Dawn for
-// coordination. Keep the chosen agent visible before submitting records.save.
-function teammates(ctx:UIContext){
-    return ctx.boot.resources.filter(r=>r.kind==='agent'&&!r.archived);
+// Match only complete skill and role names. Keep the chosen agent visible
+// before submitting records.save, even when Dawn cannot take the task.
+function teammates(g:Guild,ctx:UIContext){
+    return ctx.boot.resources.filter(r=>r.kind==='agent'&&!r.archived&&(!g.dawnCoordinates||r.id!=='dawn'));
 }
 function goalRecipient(g:Guild,ctx:UIContext,goal:string,choice:string){
-    const team=teammates(ctx);
-    const direct=team.find(r=>r.id===(choice||'dawn'));
-    if(!direct)throw new Error('That agent is unavailable. Choose a current teammate.');
-    if(choice||!g.assistant.delegated)return direct;
+    const team=teammates(g,ctx);
+    if(choice)return team.find(r=>r.id===choice);
+    if(team.length===1)return team[0];
+    const dawn=team.find(r=>r.id==='dawn');
+    if(!g.dawnCoordinates&&!g.assistant.delegated)return dawn;
     const words=(value:string)=>' '+value.toLowerCase().replace(/[^\p{L}\p{N}+#]+/gu,' ').trim()+' ';
     const text=words(goal);
     const matches=team.filter(r=>r.id!=='dawn'&&[r.role,...(r.skills||[])].some(label=>{
@@ -244,17 +245,23 @@ function goalRecipient(g:Guild,ctx:UIContext,goal:string,choice:string){
         return phrase.trim().length>=3&&text.includes(phrase);
     }));
     if(matches.length===1)return matches[0];
+    if(g.dawnCoordinates)return;
     const generalists=team.filter(r=>r.id!=='dawn'&&r.role==='Project specialist');
-    return !matches.length&&generalists.length===1?generalists[0]:direct;
+    return !matches.length&&generalists.length===1?generalists[0]:dawn;
 }
 
+const chooseSpecialist='Choose a specialist or include a matching skill in the goal.';
 export function previewAssignment(form:HTMLFormElement,g:Guild,ctx:UIContext){
     const button=form.querySelector<HTMLButtonElement>('button[type=submit]');
     if(!button)return;
     const data=new FormData(form);
     const agent=goalRecipient(g,ctx,String(data.get('goal')||''),String(data.get('teammate')||''));
-    button.textContent='Assign to '+agent.name;
-    form.dataset.agent=agent.id;
+    button.textContent=agent?'Assign to '+(agent.name||'Dawn'):'Choose a specialist';
+    const select=form.querySelector<HTMLSelectElement>('[name=teammate]');
+    if(select)select.required=!agent;
+    const hint=form.querySelector<HTMLElement>('[data-assignment-hint]');
+    if(hint)hint.textContent=agent?'':chooseSpecialist;
+    form.dataset.agent=agent?.id||'';
 }
 
 export function assignForm(g:Guild,ctx:UIContext){
@@ -263,14 +270,18 @@ export function assignForm(g:Guild,ctx:UIContext){
     if(!bases.length)return '';
     const dest=bases.length===1?`<input type="hidden" name="project" value="${esc(bases[0].id)}"><strong>${esc(bases[0].name)}</strong>`:
         `<select name="project" required aria-label="Project"><option value="">Choose project</option>${bases.map(b=>option(b.id,b.name,'')).join('')}</select>`;
-    const team=teammates(ctx);
+    const team=teammates(g,ctx);
+    if(!team.length)return `<div class="g-card dawn-assign"><strong>Dawn coordinates your team.</strong>
+        <p>${g.owner?'Add a specialist in <a href="#resources">Resources</a> to take new tasks.':'The Guild owner can add a specialist to take new tasks.'}</p></div>`;
     const agent=goalRecipient(g,ctx,'','');
-    const control=team.length>1?`<select name="teammate" aria-label="Assign to">
-        ${g.assistant.delegated?option('','Auto · match skills',''):''}
-        ${team.map(r=>option(r.id,r.name+(r.role?' · '+r.role:''),g.assistant.delegated?'':'dawn')).join('')}</select>`:'';
-    return `<form class="g-card dawn-assign" data-op="assign" data-agent="${esc(agent.id)}">
+    const auto=g.dawnCoordinates||g.assistant.delegated;
+    const control=team.length>1?`<select name="teammate" aria-label="Assign to"${agent?'':' required'}>
+        ${auto?option('','Auto · match skills',''):''}
+        ${team.map(r=>option(r.id,r.name+(r.role?' · '+r.role:''),auto?'':'dawn')).join('')}</select>`:'';
+    return `<form class="g-card dawn-assign" data-op="assign" data-agent="${esc(agent?.id||'')}">
         <label>What should the team do next?<textarea rows="2" name="goal" maxlength="4000" required placeholder="Describe the outcome you want…"></textarea></label>
-        <div class="dawn-line">${dest}${control}<button type="submit" class="btn primary">Assign to ${esc(agent.name||"Dawn")}</button></div>
+        <div class="dawn-line">${dest}${control}<button type="submit" class="btn primary" aria-live="polite">${agent?'Assign to '+esc(agent.name||'Dawn'):'Choose a specialist'}</button></div>
+        ${!agent?`<small data-assignment-hint>${chooseSpecialist}</small>`:''}
         <small>Creates a shared task. Background work uses your Codex allowance.</small>
     </form>`;
 }
@@ -280,7 +291,8 @@ export function newAssignment(g:Guild,ctx:UIContext,project:string,input:string,
     if(!g.setup.done||!g.assistant.connected||!g.assistant.background||!base)throw new Error('Choose an active project with background work enabled.');
     if(!goal||goal.length>4000)throw new Error('Enter a goal of up to 4,000 characters.');
     const agent=goalRecipient(g,ctx,goal,choice);
-    if(preview&&agent.id!==preview)throw new Error('The team changed. Check the recipient and submit again.');
+    if(!agent)throw new Error(choice?'That agent is unavailable. Choose a current specialist.':chooseSpecialist);
+    if(preview!==undefined&&agent.id!==preview)throw new Error('The team changed. Check the recipient and submit again.');
     const title=[...goal.split(/\r?\n/,1)[0]].slice(0,120);
     const encoder=new TextEncoder();
     while(encoder.encode(title.join('')).length>240)title.pop();

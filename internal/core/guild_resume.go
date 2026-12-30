@@ -47,7 +47,7 @@ func (j *GuildJob) awaitsEvidence(comment bool) bool {
 }
 
 func (t *Tx) canResumeOnComment(j *GuildJob, owner string) bool {
-	if j == nil || !j.awaitsEvidence(true) {
+	if j == nil || !j.awaitsEvidence(true) || j.heldDawnAssignment(t) {
 		return false
 	}
 	r, p := t.evidenceTarget(j, owner)
@@ -103,6 +103,9 @@ func (t *Tx) queueEvidenceFollowup(j *GuildJob, r *Record, workspaceChanged bool
 	next.PriorTurns = t.localReviewTurns(j)
 	next.EvidenceFrom = j.ID
 	next.continueRole(j)
+	if next.heldDawnAssignment(t) {
+		return nil, nil
+	}
 	if workspaceChanged {
 		next.Workspace = nil
 	}

@@ -144,6 +144,10 @@ func (t *Tx) guildPrompt(p Principal, a *GuildPrivate, j *GuildJob, jobs []*Guil
 			delete(body, "coordinator")
 			j.HandoffTargets = []string{}
 			instructions = repairInstructions
+			if j.SuppliedSource != "" {
+				body["suppliedManifestSHA256"] = j.SuppliedSource
+				instructions += suppliedSourceInstructions
+			}
 			if j.RepairEvidenceOnly {
 				instructions = repairEvidenceInstructions
 			}
@@ -350,6 +354,14 @@ func (t *Tx) taskContext(p Principal, j *GuildJob, r *Record) map[string]any {
 		}
 		if res.Kind != "agent" || len(j.Trail) >= 6 || hasString(j.Trail, res.ID) {
 			continue
+		}
+		if res.ID == "dawn" && r.Kind != "decision" && t.dawnCoordinates() {
+			// The claim increments Turns immediately after preparing the prompt.
+			turn := *j
+			turn.Turns++
+			if !t.canConsultDawn(&turn, t.personal(j.Owner)) {
+				continue
+			}
 		}
 		ref := recipientRef(len(j.HandoffTargets))
 		recipients[ref] = label

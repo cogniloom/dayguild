@@ -415,7 +415,8 @@ function bulkEditor(name: string): void {
         return;
     }
     const b = boot!.bases.find(b => b.id === records[0].baseId)!;
-    const control = name === 'status' ? `<select name="newValue">${b.statuses.map(s => option(s.id, s.name)).join('')}</select>` : name === 'priority' ? `<select name="newValue">${['urgent', 'high', 'normal', 'low'].map(v => option(v, v)).join('')}</select>` : `<div class="people-checks">${boot!.resources.filter(r => !r.archived).map(r => `<label><input type="checkbox" name="assignees" value="${r.id}">${esc(r.name)}</label>`).join('')}</div>`;
+    const allowDawn = !guild?.dawnCoordinates || records.every(r => r.kind === 'decision');
+    const control = name === 'status' ? `<select name="newValue">${b.statuses.map(s => option(s.id, s.name)).join('')}</select>` : name === 'priority' ? `<select name="newValue">${['urgent', 'high', 'normal', 'low'].map(v => option(v, v)).join('')}</select>` : `<div class="people-checks">${boot!.resources.filter(r => !r.archived && (allowDawn || r.id !== 'dawn')).map(r => `<label><input type="checkbox" name="assignees" value="${r.id}">${esc(r.name)}</label>`).join('')}</div>`;
     formDialog(`Update ${selected.size} items`, field(name === 'assignees' ? 'Replace assignees' : name === 'status' ? 'New status' : 'New priority', control, 'Conflicting edits, workflow restrictions and capacity rules cancel the entire batch.'), async (f) => { const valueNext = name === 'assignees' ? new FormData(f).getAll('assignees').map(String) : value(f, 'newValue'); await command('records.batch', { ids: records.map(r => r.id), versions: Object.fromEntries(records.map(r => [r.id, r.version])), field: name, value: valueNext }); selected.clear(); drawBulk(); await refresh(); toast('All selected items updated.'); }, { submit: 'Update all items' });
 }
 async function exportRecords(): Promise<void> {

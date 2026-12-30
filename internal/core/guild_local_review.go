@@ -46,7 +46,7 @@ func (s *Service) GuildLocalReview(owner, token, installation string, v GuildLoc
 		latest := decisionCandidates(jobs)
 		var src *GuildJob
 		for _, j := range latest {
-			if j.Owner != owner || j.SourceVersion != v.Version || j.Runner != a.runner || j.InstallationID != installation || !j.visibleTo(t, p) {
+			if j.Owner != owner || j.SourceVersion != v.Version || j.Runner != a.runner || !j.visibleTo(t, p) {
 				continue
 			}
 			if r, err := get[Record](t, "record", j.RecordID); err == nil && r.Key == v.Key && !r.Archived && r.Version == v.Version {
@@ -65,6 +65,23 @@ func (s *Service) GuildLocalReview(owner, token, installation string, v GuildLoc
 		check.Runner, check.InstallationID, check.Workspace = a.runner, installation, src.Workspace
 		check.MemoryGeneration, check.DelegationVersion = src.MemoryGeneration, src.DelegationVersion
 		check.BriefTargets = []attentionComment{{src.ID, src.Version, src.SourceVersion}}
+		r, err := get[Record](t, "record", src.RecordID)
+		if err != nil {
+			return Conflict()
+		}
+		if t.releaseReviewAllowed(a, src, r, time.Now().Unix()) {
+			check.ReleaseReview, check.NoReplay = true, true
+			check.DelegationVersion = a.Config.DelegationVersion
+			if src.InstallationID == "" {
+				h, ok := currentReviewLink(a, check)
+				if !ok {
+					return Conflict()
+				}
+				check.Workspace = h
+			}
+		} else if src.InstallationID != installation {
+			return Conflict()
+		}
 		if !check.briefGrant(a) {
 			return Forbidden()
 		}
@@ -74,14 +91,18 @@ func (s *Service) GuildLocalReview(owner, token, installation string, v GuildLoc
 		}
 		check.EvidenceDigest = HashToken(check.verificationBinding(a) + prompt)
 		cutoff := time.Now().Add(-24 * time.Hour)
-		count := 0
+		count, releases := 0, 0
 		pending := false
+		previousRelease := false
 		for _, j := range jobs {
 			if j.Owner != owner || j.LocalEvidence == "" {
 				continue
 			}
 			if at, e := time.Parse(time.RFC3339Nano, j.CreatedAt); e == nil && at.After(cutoff) {
 				count++
+				if j.ReleaseReview {
+					releases++
+				}
 			}
 			if j.RecordID != src.RecordID || j.SourceVersion != src.SourceVersion {
 				continue
@@ -99,12 +120,17 @@ func (s *Service) GuildLocalReview(owner, token, installation string, v GuildLoc
 			// A repeat request can still read its own earlier receipt while
 			// a newer digest is running. Job iteration order is unspecified.
 			pending = pending || j.live()
+			previousRelease = previousRelease || j.ReleaseReview
 		}
 		if pending {
 			return Conflict()
 		}
 		check.PriorTurns = t.localReviewTurns(src)
-		if count >= dailyBriefLimit || check.PriorTurns >= 8 && !t.canRecheckArtifact(src, a) {
+		if check.ReleaseReview {
+			if previousRelease || releases >= 4 || count >= dailyBriefLimit+4 || check.PriorTurns > 8 {
+				return &Problem{429, "No release review available."}
+			}
+		} else if count >= dailyBriefLimit || check.PriorTurns >= 8 && !t.canRecheckArtifact(src, a) {
 			return &Problem{429, "No review turns available."}
 		}
 		if check.PriorTurns == 8 && t.localReviewPrompt(p, check, latest) != prompt {
@@ -171,6 +197,13 @@ func (t *Tx) localReviewPrompt(p Principal, j *GuildJob, latest map[decisionAssi
 	}
 	a := t.personal(p.ID)
 	src, d, err := t.checkedAttentionTarget(p, j.BriefTargets[0], latest)
+	if j.ReleaseReview {
+		if err != nil || d.SuggestedReply != "" {
+			return ""
+		}
+		a.runner = j.Runner
+		return t.releaseReviewPrompt(p, a, src, j)
+	}
 	if err != nil || d.SuggestedReply != "" || !src.delegated(a) || !j.briefGrant(a) || src.DelegationVersion != j.DelegationVersion ||
 		src.Runner != j.Runner || src.InstallationID != j.InstallationID || a.runnerInfo(j.Runner).Target.Installation.ID != j.InstallationID ||
 		src.RecordID != j.RecordID || src.SourceVersion != j.SourceVersion || src.DecisionFrom != "" || src.InternalRequest != "" || len(src.LiveReplies) > 0 ||
@@ -240,10 +273,7 @@ func (t *Tx) finishLocalReview(p Principal, j *GuildJob, v codex.Event) error {
 	if err != nil {
 		return Conflict()
 	}
-	if !found || strings.TrimSpace(digest) != j.LocalEvidence || len(strings.Fields(report)) < 5 || len(report) > 4096 || !checkedEvidence(v) ||
-		!slices.ContainsFunc(v.Activity.Items, func(i codex.ActivityItem) bool {
-			return i.ID != "" && i.Type == "commandExecution" && i.Status == "completed"
-		}) {
+	if !found || strings.TrimSpace(digest) != j.LocalEvidence || len(strings.Fields(report)) < 5 || len(report) > 4096 || !checkedCommand(v) {
 		return j.finish(t, "failed", "The artifact check lacked a matching digest, observations or local command evidence.")
 	}
 	if len(report) > 640 {
@@ -290,5 +320,12 @@ func (t *Tx) localReviewTurns(src *GuildJob) int {
 			}
 		}
 	}
-	return max(t.reviewCharges[localReviewSource{src.ID, src.SourceVersion}], src.PriorTurns+src.Turns)
+	return max(t.reviewCharges[localReviewSource{src.ID, src.SourceVersion}], src.PriorTurns+src.Turns+src.CoordinationChecks)
+}
+
+func checkedCommand(v codex.Event) bool {
+	return checkedEvidence(v) &&
+		slices.ContainsFunc(v.Activity.Items, func(i codex.ActivityItem) bool {
+			return i.ID != "" && i.Type == "commandExecution" && i.Status == "completed"
+		})
 }

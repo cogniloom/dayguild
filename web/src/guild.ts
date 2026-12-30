@@ -16,7 +16,7 @@ import { assignForm, homeQueue, newAssignment, previewAssignment, replyTarget, s
 import { quickSetup, quickSetupPayload } from './guild-quick-setup.js';
 import { $, esc, option, icon, dialog, confirmDialog, toast, errorMessage } from './ui.js';
 import type { UIContext } from './types.js';
-import { correctionForm, delegationConfig, delegationFields, feedbackPayload, lessonHistory, syncDelegation } from './guild-delegation.js';
+import { coordinationConfig, correctionForm, delegationConfig, delegationFields, feedbackPayload, lessonHistory, syncDelegation } from './guild-delegation.js';
 import { resolveModel, runAgent, trustedUrl, visibleGuildWork, type Guild, type MemoryNote, type MemoryPreview, type Preference } from './guild-state.js';
 
 // Keep the one-time exchange code and the staged note out of URLs, storage
@@ -182,12 +182,12 @@ function setup(g:Guild) {
         <div class="dawn-intro">
             <div class="dawn-art">${portrait(review?'review':step===0?'welcome':'question')}</div>
             <div><p>${review?'Here’s what I heard. You can still change any answer.':step===0?'Hi, I’m Dawn. Let’s set up your Guild together.':'A question from Dawn'}</p>
-            <h2>${esc(question)}</h2></div>
+            <h2>${esc(step===4&&g.dawnCoordinates?'Which specialists should join your team? List roles with commas.':question)}</h2></div>
         </div>
         <form data-op="setup" autocomplete="off">
         ${review ? `<dl>${labels.map((l,i)=>`<dt>${l}</dt><dd>${esc(answers[i])}</dd>`).join('')}</dl>
             <p>Create this portfolio, project and team.${g.assistant.connected?'':' Connect a runner in Codex to start work.'}</p>` :
-            field(labels[step]||'Answer',`<textarea required name="answer" rows="3" placeholder="${esc(['Your team name','Fix CSV exports','','CSV export','Developer, Reviewer or Dawn only','Exported values with commas round-trip correctly.'][step])}">${esc(answers[step]??(step===0?g.name:''))}</textarea>`)}
+            field(labels[step]||'Answer',`<textarea required name="answer" rows="3" placeholder="${esc(['Your team name','Fix CSV exports','','CSV export',g.dawnCoordinates?'Developer, Reviewer':'Developer, Reviewer or Dawn only','Exported values with commas round-trip correctly.'][step])}">${esc(answers[step]??(step===0?g.name:''))}</textarea>`)}
         <div class="g-line">${step?action('Back','back'):''}${submit(review?'Create workspace':'Continue')}${link(g.assistant.connected?'Codex settings':'Connect Codex','#codex')}</div>
         <small>Each completed step is saved. Return to Dawn anytime.</small></form></article>`;
 }
@@ -205,7 +205,7 @@ function jobCard(g:Guild, ctx:UIContext, job:Guild['jobs'][number]) {
     const active = ['queued','running'].includes(job.state);
     const decision=runDecision(g,job.id);
     const recovering=job.recovery==='checking'||job.recovery==='waiting'||job.recovery==='held';
-    const retry = !recovering&&!job.superseded&&!decision&&['failed','blocked','cancelled','uncertain'].includes(job.state);
+    const retry = !job.coordinationHeld&&!recovering&&!job.superseded&&!decision&&['failed','blocked','cancelled','uncertain'].includes(job.state);
     const thread=g.threads?.find(t=>t.id===job.conversationId);
     const reason=queueReason(g,job);
     return `<article class="g-card" data-run="${esc(job.id)}" tabindex="-1">
@@ -215,14 +215,14 @@ function jobCard(g:Guild, ctx:UIContext, job:Guild['jobs'][number]) {
         ${job.model?`<small>${esc(job.model)}${job.effort?' · '+esc(job.effort)+' reasoning':''}</small>`:''}
         ${job.input&&!waiting(job)?`<p class="g-input">${esc(job.input)}</p>`:''}
         ${job.recoveryCount?`<small>Recovery attempt ${esc(job.recoveryCount)} of 3</small>`:''}
-        ${job.recovery?`<p role="status">${esc(recoveryHint(job))}</p>`:''}
+        ${job.recovery&&!job.coordinationHeld?`<p role="status">${esc(recoveryHint(job))}</p>`:''}
         ${recovering?action('Stop automatic recovery','cancel',job.id):''}
         ${reason?`<p role="status">${esc(reason)}</p>`:''}
         ${liveControls(job)}
         ${job.text&&!(job.question&&job.state==='running')?`<div class="g-text">${esc(job.text)}</div>`:''}
         ${activity(job)}
         <div class="g-line">${job.recordId?link('Open task','#record/'+encodeURIComponent(job.recordId)):''}
-        ${job.waitingForBackground?link('Check Codex','#codex'):''}
+        ${job.waitingForBackground&&!job.coordinationHeld?link('Check Codex','#codex'):''}
         ${decision||job.question&&!job.question.approval&&!job.pending?link(decision?.followup||job.followup?'View follow-up':'Answer in Decisions','#decisions/'+encodeURIComponent(job.id)):''}
         ${projectLink(job)}
         ${active?action(job.interactive&&job.state==='running'?'Interrupt run':'Cancel','cancel',job.id):''}
@@ -242,7 +242,7 @@ function runs(g:Guild,ctx:UIContext,page:string,expanded?:Set<string>){
     const tasks=g.jobs.filter(j=>!waiting(j)&&j.kind==='task');
     const active=(job:Guild['jobs'][number])=>job.state==='running';
     const queue=(job:Guild['jobs'][number])=>job.state==='queued';
-    const queuedTasks=tasks.filter(queue).sort((a,b)=>(a.queuePosition||0)-(b.queuePosition||0));
+    const queuedTasks=tasks.filter(j=>queue(j)&&!j.coordinationHeld).sort((a,b)=>(a.queuePosition||0)-(b.queuePosition||0));
     const card=(j:Guild['jobs'][number])=>jobCard(g,ctx,j);
     const past=tasks.filter(j=>!active(j)&&!queue(j));
     const current=past.filter(j=>!j.superseded||runDecision(g,j.id));
@@ -271,6 +271,7 @@ function runs(g:Guild,ctx:UIContext,page:string,expanded?:Set<string>){
         ${total>tasks.length?`<small>Showing ${tasks.length} of ${total} task runs, including active work.</small>`:''}
         ${tasks.filter(active).map(card).join('')}
         ${group('queued','In the queue',queuedTasks)}
+        ${group('held','Specialist needed',tasks.filter(j=>queue(j)&&j.coordinationHeld))}
         ${group('recovery','Automatic recovery',recovering)}
         ${group('review','Ready for review',current.filter(j=>j.state==='review'))}
         ${group('attention','Blocked',current.filter(j=>j.state==='blocked'&&!recovering.includes(j)))}
@@ -555,12 +556,19 @@ function codex(g:Guild,ctx:UIContext) {
 function profiles(g:Guild,ctx:UIContext) {
     const agents=ctx.boot.resources.filter(r=>r.kind==='agent'&&!r.archived);
     const resources=[agents.find(r=>r.id==='dawn')||{id:'dawn',name:'Dawn',role:''},...agents.filter(r=>r.id!=='dawn')];
+    const coordination=g.owner?`<article class="g-card"><h2>Task assignment</h2>
+        <form data-op="coordination">
+        ${check('enabled','Keep Dawn as coordinator only',g.dawnCoordinates===true)}
+        <p>Specialists take new agent tasks across this Guild. Dawn still handles conversations and decisions.</p>
+        <p>Existing assignments stay in place. Tasks assigned to Dawn will need a new assignee before the next run.</p>
+        ${resources.length===1?'<p>Add a specialist in <a href="#resources">Resources</a> to take new tasks.</p>':''}
+        ${submit('Save task assignment')}</form></article>`:'';
     const hiring=g.owner?`<article class="g-card"><h2>Virtual hiring</h2>
         <form data-op="hiring">
         ${check('enabled',g.assistant.delegated?'Allow Dawn to hire virtual agents automatically':'Allow Dawn to propose virtual agents',g.hiringEnabled===true)}
         <p>${g.assistant.delegated?'You delegated reviews to Dawn. When a role is missing, Dawn can create one shared specialist per eligible assignment, including current proposals, without asking you. Agents get no extra access.':'Dawn can propose a missing specialist in <a href="#decisions">Decisions</a>. Each hire needs your approval unless you also <a href="#codex/defaults">delegate reviews to Dawn</a>.'}</p>
         ${submit('Save hiring settings')}</form></article>`:'';
-    return `<div class="g-stack">${hiring}${resources.map(r=>{
+    return `<div class="g-stack">${coordination}${hiring}${resources.map(r=>{
         const profile = g.profiles.find(p=>p.resourceId===r.id);
         return `<article class="g-card"><div class="g-line">${r.id==='dawn'?portrait('welcome'):''}<h2>${esc(r.name)}</h2><span class="g-tag">${profile?'Configured':'Defaults'}</span></div>
         ${r.role?`<p>${esc(r.role)}</p>`:''}
@@ -928,6 +936,8 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                 switch:'Switch guilds and leave this workspace?',cancel:g.jobs.some(j=>j.id===id&&j.recovery)?'Stop automatic recovery for this assignment?':'Cancel this run?'
             };
             const drafts = Array.from(root.querySelectorAll('form[data-dirty=true]')).filter(item=>item!==form);
+            if(op==='retry'&&guild?.jobs.some(j=>j.id===id&&j.coordinationHeld))
+                throw new Error('Dawn is coordinating. Choose a specialist on the task.');
             const incremental=['read','assign','suggestion','correct','forget','steer','answer','discover','cancel','approve','retry','chat','login'].includes(op)||op.startsWith('thread-');
             if(!incremental&&drafts.length && !await confirmDialog('Discard other unsaved changes?', 'This action refreshes the page. Other unsaved entries on this page will be lost.', 'Discard'))return;
             if(op==='thread-archive')warnings[op]='Archive this conversation? You can restore it later.';
@@ -996,6 +1006,10 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
 
                     break;
                 }
+                case 'coordination':
+                    if(!form)return;
+                    await post(op,coordinationConfig(g,guild,data));
+                    break;
                 case 'hiring':
                     if(!g.owner||!form)return;
                     await post(op,{enabled:data.has('enabled'),version:g.hiringVersion||0});
@@ -1034,7 +1048,10 @@ export async function mountGuild(page:string,ctx:UIContext,root:HTMLElement,sign
                 const unchanged=!Array.from(new FormData(form)).some(([name,value])=>value!==(name==='answer0'?draftAnswer:data.get(name)));
                 if(!incremental||unchanged){
                     form.removeAttribute('data-dirty');
-                    if(op==='assign')form.querySelector<HTMLTextAreaElement>('[name=goal]')!.value='';
+                    if(op==='assign'){
+                        form.querySelector<HTMLTextAreaElement>('[name=goal]')!.value='';
+                        previewAssignment(form,g,ctx);
+                    }
                     if(op==='chat'||op==='steer'||op==='answer'||op==='correct')form.reset();
                     if(op==='chat'){
                         delete form.dataset.draftThread;

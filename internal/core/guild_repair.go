@@ -275,7 +275,17 @@ func (t *Tx) repairContext(p Principal, j *GuildJob, r *Record) (*GuildJob, stri
 	}
 	src, err := get[GuildJob](t, guildRun, j.RepairFrom)
 	if err != nil || src.RepairFrom != "" || src.State != "blocked" || src.AgentID != j.AgentID || src.RecordID != j.RecordID ||
-		src.SourceVersion != j.SourceVersion || src.PriorTurns+src.Turns != j.PriorTurns || src.InstallationID != j.InstallationID || src.Runner != j.Runner {
+		src.SourceVersion != j.SourceVersion || src.InstallationID != j.InstallationID || src.Runner != j.Runner {
+		return nil, ""
+	}
+	if j.SuppliedSource != "" {
+		if t.localReviewTurns(src) != j.PriorTurns || !workspaceID.MatchString(j.SuppliedSource) || j.RepairCheck != src.ID || j.RepairAgent != src.AgentID ||
+			!t.sourceRecipient(p, a, src, r) || j.EvidenceDigest != HashToken(string(mustJSON(t.taskEvidence(p, r)))) {
+			return nil, ""
+		}
+		return src, "A new local source snapshot is available. Verify the manifest and implement the requested functionality."
+	}
+	if src.PriorTurns+src.Turns+src.CoordinationChecks != j.PriorTurns {
 		return nil, ""
 	}
 	check, err := get[GuildJob](t, guildRun, j.RepairCheck)
@@ -303,7 +313,7 @@ func (j *GuildJob) finishRepair(t *Tx, p Principal, a *GuildPrivate, v codex.Eve
 	}
 	// A specialist can submit only to independent QA. A partial fix must not
 	// bounce to Dawn, open another handoff, or consume the last review turn.
-	if v.Outcome == "complete" && v.Handoff == "" && checkedEvidence(v) {
+	if v.Outcome == "complete" && v.Handoff == "" && checkedEvidence(v) && (j.SuppliedSource == "" || checkedCommand(v)) {
 		if j.RepairFrom == "" {
 			return j.apply(t, p, "complete", "", "Accepted by independent QA under delegated review. The specialist’s work was verified.", true)
 		}

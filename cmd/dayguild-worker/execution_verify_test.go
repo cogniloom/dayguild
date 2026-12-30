@@ -17,6 +17,17 @@ import (
 )
 
 func TestExecutionVerifyUsesOnlyCurrentPairing(t *testing.T) {
+	testEvidenceSubmission(t, "verify", "evidence", "{\n  \"notes\": \"private test material\"\n}\n")
+}
+
+func TestExecutionSupplyUsesOnlyCurrentPairing(t *testing.T) {
+	raw := fmt.Sprintf(`{"issue":"TEST_1-012","recordVersion":9223372036854775807,"revision":"%s","sha256":{"source/directory/private.go":"%s"}}`,
+		strings.Repeat("a", 40), strings.Repeat("b", 64))
+	testEvidenceSubmission(t, "supply", "supply", raw)
+}
+
+func testEvidenceSubmission(t *testing.T, action, route, raw string) {
+	t.Helper()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +60,6 @@ func TestExecutionVerifyUsesOnlyCurrentPairing(t *testing.T) {
 		t.Fatal(err)
 	}
 	const key = "TEST_1-012"
-	const raw = "{\n  \"notes\": \"private test material\"\n}\n"
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(raw)))
 	name := filepath.Join(".dayguild-evidence", key, digest, "manifest.json")
 	if err := os.MkdirAll(filepath.Join(workspace, filepath.Dir(name)), 0700); err != nil {
@@ -65,7 +75,7 @@ func TestExecutionVerifyUsesOnlyCurrentPairing(t *testing.T) {
 	t.Cleanup(func() { http.DefaultTransport = transport })
 	http.DefaultTransport = roundTrip(func(req *http.Request) (*http.Response, error) {
 		calls++
-		if req.Method != "POST" || req.URL.String() != "https://current.test/guild/worker/evidence" ||
+		if req.Method != "POST" || req.URL.String() != "https://current.test/guild/worker/"+route ||
 			req.Header.Get("Authorization") != "Bearer worker.current" || req.Header.Get("Content-Type") != "application/json" ||
 			req.Header.Get("X-Dayguild-Installation") != installation || req.Header.Get("X-Dayguild-Connect-Version") != codex.ConnectVersion() ||
 			req.Header.Get("X-Dayguild-Platform") != codex.ConnectPlatform || req.Header.Get("Cache-Control") != "no-store" {
@@ -85,10 +95,10 @@ func TestExecutionVerifyUsesOnlyCurrentPairing(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"state":"queued"}`))}, nil
 	})
-	verify := func(args ...string) error {
-		return run(context.Background(), append([]string{"execution", "verify"}, args...))
+	submit := func(args ...string) error {
+		return run(context.Background(), append([]string{"execution", action}, args...))
 	}
-	if verify(key, "1", name) == nil || calls != 0 {
+	if submit(key, "9223372036854775807", name) == nil || calls != 0 {
 		t.Fatal("verification implicitly created an installation")
 	}
 	if err := os.Mkdir(w.State, 0700); err != nil {
@@ -113,11 +123,11 @@ func TestExecutionVerifyUsesOnlyCurrentPairing(t *testing.T) {
 	}
 	before := snapshot()
 	for _, args := range [][]string{{}, {key, "1"}, {key, "1", name, "extra"}, {key, "-1", name}, {key, "0", name}, {key, "1.5", name}, {key, "9223372036854775808", name}} {
-		if verify(args...) == nil || calls != 0 {
+		if submit(args...) == nil || calls != 0 {
 			t.Fatal("accepted invalid verification arguments")
 		}
 	}
-	if err := verify(key, "9223372036854775807", name); err != nil || calls != 1 {
+	if err := submit(key, "9223372036854775807", name); err != nil || calls != 1 {
 		t.Fatal("expected exactly one verification request", err)
 	}
 	if !maps.Equal(before, snapshot()) {
@@ -126,7 +136,7 @@ func TestExecutionVerifyUsesOnlyCurrentPairing(t *testing.T) {
 	if err := configureExecution(&w, []string{"autonomy", "off"}); err != nil {
 		t.Fatal(err)
 	}
-	if verify(key, "1", name) == nil || calls != 1 {
+	if submit(key, "9223372036854775807", name) == nil || calls != 1 {
 		t.Fatal("verification ignored disabled autonomy")
 	}
 }

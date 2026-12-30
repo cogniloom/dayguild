@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {assignForm,homeQueue,newAssignment,replyTarget,sendSuggestion,suggestions} from '../public/assets/dawn-actions.js';
+import {assignForm,homeQueue,newAssignment,previewAssignment,replyTarget,sendSuggestion,suggestions} from '../public/assets/dawn-actions.js';
 
 const assistant={delegated:true,delegationVersion:3,connected:true,paired:true,background:true,online:true,autonomy:true};
 const empty={id:'guild',userId:'member',assistant,jobs:[],setup:{done:true}};
@@ -218,6 +218,47 @@ test('the goal goes straight to one matching teammate, with a visible and overri
     assert.deepEqual(assign('Need an editor'),['two']);
     assert.throws(()=>newAssignment(empty,group,'atlas','Test CSV','','one'),/changed/);
     assert.deepEqual(newAssignment({...empty,assistant:{...assistant,delegated:false}},group,'atlas','CSV').assignees,['dawn']);
+});
+
+test('coordinating Dawn routes goals to specialists without falling back to Dawn',t=>{
+    const g={...empty,dawnCoordinates:true,assistant:{...assistant,delegated:false}};
+    const one={id:'a',kind:'agent',name:'Ari',role:'Editor',skills:['CSV']};
+    const two={id:'b',kind:'agent',name:'Scout',role:'Project specialist',skills:['CSV']};
+    const team=(...members)=>({boot:{...ctx.boot,resources:[...ctx.boot.resources,...members]}});
+    const without=team({...one,archived:true},{...two,kind:'person'});
+    assert.doesNotMatch(assignForm(g,without),/<form|Assign to Dawn/);
+    assert.match(assignForm({...g,owner:true},without),/#resources/);
+    assert.throws(()=>newAssignment(g,without,'atlas','CSV','dawn'),/unavailable/);
+    assert.match(assignForm(g,team(one)),/Assign to Ari/);
+    assert.deepEqual(newAssignment(g,team(one),'atlas','Fix this').assignees,['a']);
+    const both=team(one,two);
+    const html=assignForm(g,both);
+    assert.doesNotMatch(html,/value="dawn"|Assign to Dawn/);
+    assert.match(html,/name="teammate"[^>]+required/);
+    assert.match(html,/Choose a specialist/);
+    for (const goal of ['Improve exports','CSV data']){
+        assert.throws(()=>newAssignment(g,both,'atlas',goal),/Choose a specialist/);
+        assert.deepEqual(newAssignment(g,both,'atlas',goal,'b','b').assignees,['b']);
+    }
+    assert.deepEqual(newAssignment(g,both,'atlas','Need an editor').assignees,['a']);
+    assert.throws(()=>newAssignment(g,both,'atlas','Editor','','dawn'),/changed/);
+    assert.throws(()=>newAssignment(g,both,'atlas','Editor','',''),/changed/);
+    assert.throws(()=>newAssignment(g,both,'atlas','Editor','dawn','dawn'),/unavailable/);
+    const data=new FormData();
+    const before=globalThis.FormData;
+    t.after(()=>{globalThis.FormData=before});
+    globalThis.FormData=class {constructor(){return data}};
+    const button={},select={},hint={};
+    const form={dataset:{},querySelector:key=>key.includes('button')?button:key.includes('teammate')?select:hint};
+    for(const [goal,choice,id] of [['Editor','','a'],['CSV','',''],['CSV','b','b']]){
+        data.set('goal',goal);
+        data.set('teammate',choice);
+        previewAssignment(form,g,both);
+        assert.equal(form.dataset.agent,id);
+        assert.equal(select.required,!id);
+        assert.equal(!!hint.textContent,!id);
+        assert.equal(button.textContent,id==='a'?'Assign to Ari':id?'Assign to Scout':'Choose a specialist');
+    }
 });
 
 test('Dawn distinguishes a possible evidence recheck from a task retry or a decision',()=>{

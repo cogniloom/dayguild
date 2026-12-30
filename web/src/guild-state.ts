@@ -12,7 +12,7 @@ export interface Run {
     id:string; kind:string; state:string; agentId:string; recordId:string; input:string; text:string; at:string;
     recovery?:'checking'|'waiting'|'held'|'limit'|'unverified'|'stopped'; recoveryCount?:number; recoverAt?:number;
     autonomyRole?:'qa'|'dawn'|'releaseReview'|'release'; working?:boolean; followup?:boolean; superseded?:boolean; handoffName?:string; waitingForBackground?:boolean;
-    canCorrect?:boolean; version?:number; recordVersion?:number;
+    canCorrect?:boolean; coordinationHeld?:boolean; version?:number; recordVersion?:number;
     projectId?:string; projectName?:string; projectCreated?:boolean; updatedAt?:string; queuePosition?:number;
     conversationId?:string; turnRef?:string; interactive?:boolean; pending?:string;
     model?:string; effort?:string;
@@ -63,6 +63,8 @@ export interface Guild {
     lessons?:{id:string;version:number;key:string;projectId:string;projectName:string;text:string}[];
     hiringEnabled?:boolean;
     hiringVersion?:number;
+    dawnCoordinates?:boolean;
+    coordinationVersion?:number;
     decisions?:Decision[];
     decisionFollowups?:Decision[];
     answeredDecisions?:Decision[];
@@ -96,6 +98,13 @@ export interface Guild {
 // Only explicitly marked first options carry the agent’s endorsement.
 export function recommendedChoice(label:string,index:number) {
     return index===0&&/\(recommended\)\s*$/i.test(label);
+}
+
+export function coordinationHint(job:Run) {
+    if(!job.coordinationHeld||job.state==='review')return '';
+    return job.state==='uncertain'||job.recovery==='unverified'?
+        'The outcome is unconfirmed. Check what finished before assigning this task to a specialist.':
+        'Dawn is coordinating. Replace Dawn with a specialist on this task to continue.';
 }
 
 export function runAgent(job:Run, fallback:string) {

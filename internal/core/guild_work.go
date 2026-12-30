@@ -12,10 +12,14 @@ import (
 )
 
 type GuildJob struct {
-	LoginTarget   string `json:",omitempty"`
-	LoginPair     string `json:",omitempty"`
-	StatusFor     string `json:",omitempty"`
-	LocalEvidence string `json:",omitempty"`
+	SuppliedSource       string `json:",omitempty"`
+	LoginTarget          string `json:",omitempty"`
+	LoginPair            string `json:",omitempty"`
+	StatusFor            string `json:",omitempty"`
+	LocalEvidence        string `json:",omitempty"`
+	CoordinationTransfer bool   `json:",omitempty"`
+	CoordinationChecks   int    `json:",omitempty"`
+	ReleaseReview        bool   `json:",omitempty"`
 	// Preserve this charge with CreatedAt across an explicit retry of the same job ID.
 	RepairVersion                        int64               `json:",omitempty"`
 	RepairFrom                           string              `json:",omitempty"`
@@ -583,6 +587,9 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 					if current == nil || current.ID != j.ID {
 						return Conflict()
 					}
+					if j.AgentID == "dawn" && r.Kind != "decision" && t.dawnCoordinates() {
+						return Bad(dawnAssignmentMessage)
+					}
 					if j.AutonomyRole != "" {
 						// Explicit retries return to the assignee on a fresh context.
 						j.AutonomyRole, j.AutonomyFrom = "", ""
@@ -601,6 +608,7 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				j.CorrectionFrom = ""
 				j.RepairFrom, j.RepairAgent, j.RepairCheck = "", "", ""
 				j.RepairEvidenceOnly = false
+				j.CoordinationTransfer, j.CoordinationChecks, j.SuppliedSource = false, 0, ""
 				j.Activity = nil
 				j.State = "queued"
 				j.WaitingForBackground = false
@@ -649,7 +657,7 @@ func (j *GuildJob) actor(t *Tx) (Principal, error) {
 			repair := j
 			if j.RepairFrom == "" {
 				repair = t.autonomySource(j)
-				if j.AutonomyRole != "qa" || repair == nil || repair.RepairFrom == "" || repair.RepairCheck != j.RepairCheck ||
+				if j.AutonomyRole != "qa" || repair == nil || repair.RepairFrom == "" || repair.RepairCheck != j.RepairCheck || repair.SuppliedSource != j.SuppliedSource ||
 					repair.Runner != j.Runner || repair.InstallationID != j.InstallationID || !j.delegated(t.personal(p.ID)) {
 					return Principal{}, Conflict()
 				}
@@ -858,7 +866,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			if j.RepairCheck != "" && (j.Runner != a.runner || j.InstallationID != options.Installation.ID || !options.Autonomy || options.Recovery != "ready" || !options.AgentMCP) {
 				continue
 			}
-			if j.State == "queued" && j.CheckAfter <= now && a.acceptsJob(j) && (j.AutonomyRole == "" || options.Autonomy) && !j.paused(t) &&
+			if j.State == "queued" && j.CheckAfter <= now && a.acceptsJob(j) && (j.AutonomyRole == "" || options.Autonomy) && !j.paused(t) && !j.heldDawnAssignment(t) &&
 				(j.RecoveryFrom == "" || options.Recovery == "ready") {
 				if _, ok, pending := a.workspaceRoute(t, j, options, now); ok {
 					queue = append(queue, j)
@@ -1488,8 +1496,14 @@ func (j *GuildJob) apply(t *Tx, p Principal, outcome, handoff, msg string, appro
 			}
 			handoff = target
 		}
-		if j.DelegationVersion > 0 && j.PriorTurns+j.Turns >= 8 {
+		if (j.DelegationVersion > 0 || j.Coordinated && t.dawnCoordinates()) && j.PriorTurns+j.Turns >= 8 {
 			return j.finish(t, "blocked", "Turn limit reached. "+msg)
+		}
+		if handoff == "dawn" && r.Kind != "decision" && t.dawnCoordinates() {
+			if !t.canConsultDawn(j, t.personal(j.Owner)) {
+				return j.finish(t, "blocked", "Dawn cannot coordinate this assignment. "+msg)
+			}
+			return j.askDawn(t, r, msg)
 		}
 		if handoff == "dawn" && j.delegated(t.personal(j.Owner)) {
 			if t.canCoordinate(p) && j.workerRole() != "dawn" {

@@ -115,8 +115,14 @@ type GuildPrivate struct {
 	Hosts      []connectHost      `json:",omitempty"`
 	// Independent of runner heartbeats and reconnects. A settings change
 	// invalidates proposals from every prior generation, even after re-enabling.
-	HiringEnabled bool  `json:",omitempty"`
-	HiringVersion int64 `json:",omitempty"`
+	HiringEnabled       bool                 `json:",omitempty"`
+	HiringVersion       int64                `json:",omitempty"`
+	DawnCoordinates     bool                 `json:",omitempty"`
+	CoordinationVersion int64                `json:",omitempty"`
+	ReleaseReviews      []CoordinationTarget `json:",omitempty"`
+	ReviewGrant         int64                `json:",omitempty"`
+	ReviewUntil         int64                `json:",omitempty"`
+	ReviewInstallation  string               `json:",omitempty"`
 	// The preference survives unpairing. Only Config.Background grants work
 	// and only while this member has a connected, paired runner.
 	BackgroundPreference  *bool `json:",omitempty"`
@@ -394,6 +400,11 @@ func (t *Tx) guildCommit() error {
 			continue
 		}
 		closed := tx.closedTask(r)
+		if !closed {
+			if err := tx.checkDawnAssignment(r, old); err != nil {
+				return err
+			}
+		}
 		oldIDs := map[string]bool{}
 		if old != nil && !tx.closedTask(old) {
 			for _, a := range old.Assignees {
@@ -496,7 +507,7 @@ func (t *Tx) guildCommit() error {
 				job.HandoffFrom = handoff.ID
 				job.RequireReview = handoff.RequireReview
 				job.Coordinated = handoff.Coordinated
-				if handoff.DelegationVersion > 0 {
+				if handoff.DelegationVersion > 0 || handoff.Coordinated && tx.dawnCoordinates() {
 					job.PriorTurns = handoff.PriorTurns + handoff.Turns
 				}
 				trail = handoff.Trail
@@ -627,6 +638,9 @@ func (s *Service) GuildQuickSetup(p Principal, x GuildFirstGoal) error {
 				return err
 			}
 			assignee := "dawn"
+			if !x.Team && tx.dawnCoordinates() {
+				return Bad("Dawn coordinates this Guild. Include Scout or use step-by-step setup to choose a specialist.")
+			}
 			if x.Team {
 				// This request authorizes creating Scout only. A matching name
 				// cannot authorize assigning an existing resource.
@@ -795,6 +809,7 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 			RecoveryCount        int             `json:"recoveryCount,omitempty"`
 			RecoverAt            int64           `json:"recoverAt,omitempty"`
 			AutonomyRole         string          `json:"autonomyRole,omitempty"`
+			CoordinationHeld     bool            `json:"coordinationHeld,omitempty"`
 			Superseded           bool            `json:"superseded,omitempty"`
 			Working              bool            `json:"working"`
 			Model                string          `json:"model,omitempty"`
@@ -833,6 +848,7 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 		assignments := map[string]int{}
 		superseded := map[string]bool{}
 		currentAssignments := map[string]bool{}
+		coordinationHeld := map[string]bool{}
 		for _, j := range allJobs {
 			if j.Kind == "brief" || !j.visibleTo(t, p) {
 				continue
@@ -845,6 +861,7 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 					if a, e := get[Resource](t, "resource", j.AgentID); e == nil && a.Kind == "agent" && !a.Archived && t.canEntity(p, "resource", mustJSON(a), false) {
 						assignments[j.State]++
 						currentAssignments[j.ID] = true
+						coordinationHeld[j.ID] = j.State != "running" && j.heldDawnAssignment(t)
 					}
 				} else {
 					superseded[j.ID] = true
@@ -854,7 +871,7 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 				byState[j.State]++
 			}
 			visible = append(visible, j)
-			if j.State == "queued" {
+			if j.State == "queued" && !coordinationHeld[j.ID] {
 				queue = append(queue, j)
 			}
 		}
@@ -919,7 +936,8 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 				}
 			}
 			job := publicJob{
-				Recovery: recovery, RecoveryCount: j.RecoveryCount, RecoverAt: j.RecoverAt,
+				CoordinationHeld: coordinationHeld[j.ID],
+				Recovery:         recovery, RecoveryCount: j.RecoveryCount, RecoverAt: j.RecoverAt,
 				AutonomyRole: j.AutonomyRole, Superseded: superseded[j.ID], Working: j.activelyWorking(now),
 				Model: j.Model, Effort: j.Effort, ProjectID: projectID, ProjectName: projectName, ProjectCreated: j.ProjectCreated, HandoffName: handoff, WaitingForBackground: j.waitingForConnection(), UpdatedAt: j.UpdatedAt, QueuePosition: positions[j.ID],
 				Followup: j.Question != nil && t.isDecisionFollowup(j), TurnRef: j.TurnRef, Activity: j.Activity, Question: j.Question, Interactive: j.Interactive, Pending: pending, ConversationID: j.ConversationID, ID: j.ID, Kind: j.Kind, State: j.State, AgentID: j.AgentID, RecordID: j.RecordID, Input: j.Input, Text: j.Text, At: j.At}
@@ -976,6 +994,10 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 		out["autonomousRunner"] = a.hasAutonomousRunner(now)
 		out["lessons"] = t.visibleLessons(p, a, "")
 		out["hiringEnabled"], out["hiringVersion"] = a.HiringEnabled, a.HiringVersion
+		out["dawnCoordinates"] = t.dawnCoordinates()
+		if p.IsAdmin() {
+			out["coordinationVersion"] = a.CoordinationVersion
+		}
 		return nil
 	})
 	return out, e

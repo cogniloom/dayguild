@@ -1,6 +1,7 @@
 package guild
 
 import (
+	"log"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -133,6 +134,12 @@ func (s *Server) waitForWork(w http.ResponseWriter, r *http.Request, guild, id, 
 	}
 	// Register before checking for work, so a concurrent commit cannot
 	// fall between an empty claim and the start of the wait.
+	if s.coordination != nil && mode == "byos" {
+		if err := i.svc.ApplyCoordinationRollout(s.coordination, id, token, options); err != nil {
+			// A stale rollout must not interrupt normal worker claims.
+			log.Print("Dayguild coordination rollout declined. Check assignment versions and owner settings.")
+		}
+	}
 	job, err := i.svc.GuildClaimWithOptions(id, token, mode, options)
 	release()
 	if err != nil {

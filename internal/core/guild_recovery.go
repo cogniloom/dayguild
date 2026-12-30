@@ -177,7 +177,7 @@ func (t *Tx) recoverRuntime(a *GuildPrivate, jobs []*GuildJob, now int64) (*Guil
 			}
 			continue
 		}
-		if busy[r.BaseID] || j.RecoveryCount >= len(recoveryDelay) {
+		if busy[r.BaseID] || j.RecoveryCount >= len(recoveryDelay) || j.heldDawnAssignment(t) {
 			continue
 		}
 		next := assignmentJob(j.Owner, r, j.AgentID)
@@ -219,7 +219,7 @@ func (t *Tx) recoveryStatus(j *GuildJob, a *GuildPrivate, now int64) string {
 		return j.Recovery
 	}
 	if j.safeFailure() {
-		if a.runnerRecovery(j.Runner) != "ready" || !a.Config.Online || !a.runnerAutonomy(j.Runner) || t.recoveryRecord(j, a) == nil || a.usageWindowFull(now) {
+		if j.heldDawnAssignment(t) || a.runnerRecovery(j.Runner) != "ready" || !a.Config.Online || !a.runnerAutonomy(j.Runner) || t.recoveryRecord(j, a) == nil || a.usageWindowFull(now) {
 			return "held"
 		}
 		return "waiting"

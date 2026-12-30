@@ -163,5 +163,5 @@ func (j *GuildJob) delegateQuestion(t *Tx) bool {
 		candidate.Pending = nil
 	}
 	r, p := t.autonomyEligible(&candidate, a)
-	return r != nil && t.canCoordinate(p)
+	return r != nil && t.canCoordinateTask(j, p)
 }

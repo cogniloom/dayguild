@@ -108,7 +108,7 @@ func (w *Worker) workerRequest(ctx context.Context, path string, v any) (*http.R
 	if path == "claim" {
 		req.Header.Set("Prefer", "wait=25")
 	}
-	if path == "claim" || path == "workspaces" || path == "evidence" {
+	if path == "claim" || path == "workspaces" || path == "evidence" || path == "supply" {
 		if w.Mode == "byos" && w.installationID != "" {
 			req.Header.Set("X-Dayguild-Installation", w.installationID)
 			req.Header.Set("X-Dayguild-Connect-Version", ConnectVersion())

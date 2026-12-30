@@ -1,7 +1,8 @@
 import { openDecision } from './decisions.js';
 import { guild } from './guild.js';
+import { guideCoordinator } from './guild-delegation.js';
 import { runLabel, queueReason } from './guild-runs.js';
-import { runAgent } from './guild-state.js';
+import { coordinationHint, runAgent } from './guild-state.js';
 import { command } from './api.js';
 import { applyFieldControls, protectedEdit } from './field-access.js';
 import type { UIContext, WorkRecord, ComputedRecord, Detail, Base, Field, SavedView, Filter, Resource, QueryResult, Schedule, Baseline, TimeEntry, Status } from './types.js';
@@ -138,6 +139,10 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
     const html = `${detail?.record.fieldErrors?.length ? `<div class="hint-box warning">${icon('alert')}<span>${esc(detail.record.fieldErrors.join('; '))}</span></div>` : ''}${field('Title', input('title', r.title, 'text', 'required maxlength="240" class="record-title-input" placeholder="What needs to happen?"'))}<div class="form-grid three">${field('Type', `<select name="kind">${options(base.types, r.kind)}</select>`)}${field('Status', `<select name="status">${base.statuses.map(s => option(s.id, s.name, r.status)).join('')}</select>`)}${field('Priority', `<select name="priority">${options(['urgent', 'high', 'normal', 'low', 'none'], r.priority)}</select>`)}</div>${field('Description', `<textarea name="description" class="description-input" rows="5" maxlength="100000" placeholder="Context, acceptance criteria and useful details…">${esc(r.description)}</textarea>`)}<div class="field"><span>Assignees</span>${peopleChecks(ctx, 'assignees', r.assignees || [])}<small>Estimated effort is divided equally between assignees. Working calendars determine available time.</small>${guild?`<small>Adding an agent queues a run on your account. ${guild.assistant.background?'Background work can consume your usage.':'This assignment will wait until you connect a runner and enable background work.'} Review run settings and results in Dawn.</small>`:''}</div><div class="form-grid three">${field(detail?.record.childCount ? 'Effort · calculated from children' : 'Effort estimate (hours)', input('estimate', detail?.record.childCount ? detail.record.rollupEstimate : r.estimate, 'number', `step="0.25" min="0" max="1000000" ${detail?.record.childCount ? 'disabled' : ''}`), detail?.record.childCount ? 'Parent estimates are never added on top of child estimates.' : 'Estimate the whole task, not hours per assignee.')}${field('Progress (%)', input('progress', r.progress, 'number', `min="0" max="100" step="1" ${detail?.record.childCount ? 'disabled' : ''}`))}<div class="field"><span>Parent item</span><div class="parent-choice"><input name="parentId" type="hidden" value="${esc(r.parentId)}"><span data-parent-name>${esc(parentName || 'Top-level work')}</span></div><div class="button-group"><button class="btn small" type="button" data-parent-pick>${icon('folder')}Choose parent</button><button class="btn small ghost" type="button" data-parent-clear>Clear</button></div></div></div><div class="form-grid">${field('Planned start', input('start', r.start, 'date'), 'May be recalculated by Plan schedule.')}${field('Planned finish', input('due', r.due, 'date'))}${field('Do not start before', input('notBefore', r.notBefore || '', 'date'), 'A constraint: the scheduler will not bring work before this date.')}${field('Deadline', input('deadline', r.deadline, 'date'), 'A target, not a scheduling constraint. Late forecasts are flagged.')}</div>${field('Tags', input('tags', r.tags?.join(', ') || '', 'text', 'placeholder="Separate tags with commas"'))}${base.fields?.length ? `<h3 class="section-title">Custom fields <span class="muted">${base.fields.length} fields</span></h3><div class="form-grid">${base.fields.map(f => customControl(f, r.fields[f.id], detail?.record, ctx)).join('')}</div>` : ''}${detail ? `<div class="computed-fields"><div class="computed-stat"><span>Logged time</span><strong>${hours(detail.record.actualHours)}</strong></div><div class="computed-stat"><span>Actual labour cost</span><strong>${money(detail.record.cost, base.currency)}</strong></div><div class="computed-stat"><span>Forecast effort</span><strong>${hours(detail.record.rollupEstimate)}</strong></div></div>` : ''}`;
     const d = formDialog(detail ? r.key : 'New work item', html, async (form) => {
         const next = { ...r, title: value(form, 'title'), description: value(form, 'description'), kind: value(form, 'kind'), status: value(form, 'status'), priority: value(form, 'priority'), assignees: values(form, 'assignees'), estimate: detail?.record.childCount ? 0 : Number(value(form, 'estimate')), progress: detail?.record.childCount ? r.progress : Number(value(form, 'progress')), parentId: value(form, 'parentId'), start: value(form, 'start'), notBefore: value(form, 'notBefore'), due: value(form, 'due'), deadline: value(form, 'deadline'), tags: comma(value(form, 'tags')), fields: collectCustom(form, base, relations) };
+        // The server compares legacy assignments in order. A metadata edit
+        // should not reassign the task in the order shown by the picker.
+        if (guild?.dawnCoordinates && r.assignees?.includes('dawn') && r.assignees.length === next.assignees.length &&
+            r.assignees.every(id => next.assignees.includes(id))) next.assignees = r.assignees;
         const saved = await command<WorkRecord>('records.save', protectedEdit(r, next, detail?.record.fieldAccess));
         if(guild)window.dispatchEvent(new Event('guild-refresh-activity'));
         toast(`${saved.key} ${id ? 'updated' : 'created'}.`);
@@ -153,6 +158,8 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
             summary.textContent = 'Project visibility changed. Reopen the picker to see available items.';
     });
     applyFieldControls(form, detail?.record.fieldAccess);
+    if (!readonly && guild?.dawnCoordinates)
+        guideCoordinator(form, !!detail && r.kind !== 'decision' && !!r.assignees?.includes('dawn'));
     if(detail && guild){
         // Keep private runner information out of the shared record and its form data.
         const panel=document.createElement('section');
@@ -173,7 +180,7 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
             const waiting=current?.attention?.find(j=>j.recordId===r.id);
             if(waiting&&!waiting.waitingForBackground){
                 panel.hidden=false;
-                const message=waiting.recommendation||waiting.text;
+                const message=coordinationHint(waiting)||waiting.recommendation||waiting.text;
                 const body=`<strong>${waiting.state==='review'?'Ready for approval':waiting.needsSource?'Project files needed':'Agent stopped'} · ${esc(runAgent(waiting,waiting.agentName))}</strong>
                     <p>${esc(message.slice(0,240))}${message.length>240?'…':''}</p>
                     <a class="btn small" href="#attention/${encodeURIComponent(waiting.id)}" target="_blank" rel="noopener">See next steps ↗</a>`;
@@ -190,7 +197,7 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
                 ${clue?`<p>${esc(clue.slice(0,240))}${clue.length>240?'…':''}</p>`:''}
                 <small>Updated ${esc(new Date(latest.updatedAt||latest.at).toLocaleString())}</small>
                 <a class="btn small" href="#dawn/run/${encodeURIComponent(latest.id)}" target="_blank" rel="noopener">View run in Dawn ↗</a>
-                ${latest.canCorrect&&latest.recordVersion===r.version?`<a class="btn small" href="#dawn/run/${encodeURIComponent(latest.id)}/correct" target="_blank" rel="noopener">Report a mistake ↗</a>`:''}`;
+                ${latest.canCorrect&&!latest.coordinationHeld&&latest.recordVersion===r.version?`<a class="btn small" href="#dawn/run/${encodeURIComponent(latest.id)}/correct" target="_blank" rel="noopener">Report a mistake ↗</a>`:''}`;
             if(panel.innerHTML!==body)panel.innerHTML=body;
         };
         update();

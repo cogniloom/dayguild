@@ -96,6 +96,69 @@ func TestEvidenceRejectsSymlinks(t *testing.T) {
 	}
 }
 
+func TestSupplyEvidenceSourceValidation(t *testing.T) {
+	ctx := context.Background()
+	w := Worker{URL: "https://example.test", Mode: "byos", State: canonicalTempDir(t), Token: "worker.private",
+		Execution: Execution{Mode: "auto_review", Root: canonicalTempDir(t), Autonomy: true, Parallel: 1}}
+	if _, err := ensureInstallationID(w.State); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := w.ProjectDirectory("project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	http.DefaultTransport = mockHTTP(func(*http.Request) (*http.Response, error) {
+		t.Fatal("invalid source evidence reached the gateway")
+		return nil, nil
+	})
+	const key = "TEST-001"
+	rev, hash := strings.Repeat("a", 40), strings.Repeat("b", 64)
+	raw := fmt.Sprintf(`{"issue":"TEST-001","recordVersion":4,"revision":"%s","sha256":{"source/private/main.go":"%s"}}`, rev, hash)
+	for _, invalid := range []string{
+		`{}`, `null`, `[]`, raw + raw, strings.ReplaceAll(raw, key, "OTHER-002"),
+		strings.ReplaceAll(raw, `"recordVersion":4`, `"recordVersion":"4"`),
+		strings.ReplaceAll(raw, `"recordVersion":4`, `"recordVersion":5`),
+		strings.ReplaceAll(raw, rev, rev[1:]), strings.ReplaceAll(raw, rev, strings.ToUpper(rev)),
+		strings.ReplaceAll(raw, hash, hash[1:]), strings.ReplaceAll(raw, hash, strings.Repeat("x", 64)),
+		strings.ReplaceAll(raw, `"source/private/main.go":"`+hash+`"`, ""),
+		strings.ReplaceAll(raw, "source/private/main.go", ""),
+		strings.ReplaceAll(raw, "source/private/main.go", "../escape"),
+		strings.ReplaceAll(raw, "source/private/main.go", "/absolute"),
+		strings.ReplaceAll(raw, "source/private/main.go", `C:\\escape`),
+	} {
+		if _, err := w.SupplyEvidence(ctx, key, 4, testEvidenceFile(t, dir, key, invalid)); err == nil || strings.Contains(err.Error(), "private") {
+			t.Fatal("accepted invalid source evidence or disclosed manifest data")
+		}
+	}
+	for _, other := range []string{canonicalTempDir(t), w.Execution.Root, filepath.Join(dir, "nested"), filepath.Join(w.Execution.Root, "project-x")} {
+		if _, err := w.SupplyEvidence(ctx, key, 4, testEvidenceFile(t, other, key, raw)); err == nil {
+			t.Fatal("accepted source evidence outside a project workspace")
+		}
+	}
+	path := testEvidenceFile(t, dir, key, raw)
+	if err := os.WriteFile(path, []byte(raw+" "), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.SupplyEvidence(ctx, key, 4, path); err == nil {
+		t.Fatal("accepted a modified source manifest")
+	}
+}
+
+func TestSupplyEvidenceWorkspaceBinding(t *testing.T) {
+	local, source := canonicalTempDir(t), canonicalTempDir(t)
+	x := Execution{Root: canonicalTempDir(t), Projects: map[string]string{"project": local}, Sources: map[string]string{"source": source}}
+	isolated := filepath.Join(x.Root, "issue-"+strings.Repeat("d", 64), "checkout")
+	if !x.supplyWorkspace(local) || !x.supplyWorkspace(source) || x.supplyWorkspace(isolated) {
+		t.Fatal("did not respect local project and source bindings")
+	}
+	x.Isolated = true
+	if !x.supplyWorkspace(local) || x.supplyWorkspace(source) || !x.supplyWorkspace(isolated) || x.supplyWorkspace(filepath.Dir(isolated)) {
+		t.Fatal("accepted the wrong checkout in isolated mode")
+	}
+}
+
 func TestVerifyEvidenceGatesAndReplies(t *testing.T) {
 	ctx := context.Background()
 	w := Worker{URL: "https://example.test/", Mode: "byos", State: canonicalTempDir(t), Token: "worker.private",

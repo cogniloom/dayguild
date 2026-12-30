@@ -28,7 +28,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 			return busy()
 		}
 		e = i.svc.GuildLive(p, c)
-	case "hiring":
+	case "hiring", "coordination":
 		var x struct {
 			Enabled *bool
 			Version *int64
@@ -37,9 +37,13 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 			return e
 		}
 		if x.Enabled == nil || x.Version == nil {
-			return core.Bad("Provide the hiring preference and its current version.")
+			return core.Bad("Provide the preference and its current version.")
 		}
-		e = i.svc.GuildHiring(p, *x.Enabled, *x.Version)
+		if op == "coordination" {
+			e = i.svc.GuildCoordination(p, *x.Enabled, *x.Version)
+		} else {
+			e = i.svc.GuildHiring(p, *x.Enabled, *x.Version)
+		}
 	case "hire":
 		var x core.GuildHireAction
 		if e = decodeBody(w, r, &x); e != nil {
