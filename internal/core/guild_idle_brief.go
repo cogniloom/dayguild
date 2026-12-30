@@ -89,6 +89,7 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 	count := 0
 	var checks []*GuildJob
 	checked := map[string]bool{}
+	assessed := map[attentionComment]bool{}
 	var reports, previous []*GuildJob
 	for _, j := range jobs {
 		if j.Owner != a.ID {
@@ -98,12 +99,19 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 			return nil
 		}
 		if j.Kind == "brief" {
+			if j.VerificationOf != "" {
+				for _, target := range j.BriefTargets {
+					assessed[target] = true
+				}
+			}
 			if j.LocalEvidence != "" {
 				continue
 			}
 			if j.VerificationOf != "" {
-				checked[j.VerificationOf] = true
-				if j.EvidenceFrom == "" && j.State == "done" && j.Runner == a.runner && j.InstallationID == options.Installation.ID && j.briefGrant(a) {
+				if !j.InterruptedAdvice {
+					checked[j.VerificationOf] = true
+				}
+				if !j.InterruptedAdvice && j.EvidenceFrom == "" && j.State == "done" && j.Runner == a.runner && j.InstallationID == options.Installation.ID && j.briefGrant(a) {
 					previous = append(previous, j)
 				}
 				if at, err := time.Parse(time.RFC3339Nano, j.At); err == nil && at.After(cutoff) {
@@ -199,7 +207,10 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 				}
 			}
 		}
-		return t.idleReverification(p, a, previous, latest, options, now)
+		if check := t.idleReverification(p, a, previous, latest, options, now); check != nil {
+			return check
+		}
+		return t.idleInterruptedAdvice(p, a, reports, latest, assessed, options, now)
 	}
 	j := newGuildJob(a.ID, "brief")
 	j.ID, j.ProjectID, j.BriefTargets = ID(), project, targets

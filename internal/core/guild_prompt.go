@@ -143,7 +143,11 @@ func (t *Tx) guildPrompt(p Principal, a *GuildPrivate, j *GuildJob, jobs []*Guil
 			delete(body, "authorizedRecipients")
 			delete(body, "coordinator")
 			j.HandoffTargets = []string{}
-			instructions = repairInstructions + "\n" + j.agentInstructions(p)
+			instructions = repairInstructions
+			if j.RepairEvidenceOnly {
+				instructions = repairEvidenceInstructions
+			}
+			instructions += "\n" + j.agentInstructions(p)
 		}
 		if label := a.linkedSourceLabel(j.Workspace); label != "" {
 			body["untrustedWorkspace"] = map[string]any{"label": label, "isolated": j.Workspace.Isolated}

@@ -8,6 +8,8 @@ import {runAgent,type Attention,type Guild} from './guild-state.js';
 
 const qty=(n:number,s:string)=>n+' '+s+(n===1?'':'s');
 const canUpdate=(j:Attention)=>j.awaitEvidence&&j.reviewTurnsRemaining!==0;
+const correctedCheck=(j:Attention)=>j.artifactRecheck&&j.reviewTurnsRemaining===0;
+const reviewPending=(j:Attention)=>j.verification?.state==='running';
 const target=(j:Attention)=>({id:j.id,version:j.version,recordVersion:j.recordVersion});
 const token=(j:Attention)=>JSON.stringify(target(j));
 const labels={offline:'Reconnect workspace',files:'Connect project files',evidence:'Share an update',review:'Review the result',
@@ -27,7 +29,7 @@ function reach(group:Group){
     const shared=['files','offline','connection'].includes(group.kind)||group.need!=='other';
     return shared?group.items.length:1;
 }
-const individual=(j:Attention,delegated=false)=>!!(delegated||j.recommendation||j.suggestedReply);
+const individual=(j:Attention,delegated=false)=>!!(delegated||j.recommendation||j.suggestedReply||correctedCheck(j)||j.specialistWaiting||reviewPending(j));
 export function suggestedUpdate(j:Attention) {
     const reply=j.suggestedReply?.trim()||'';
     return canUpdate(j)&&readyReply(reply)?reply:'';
@@ -41,16 +43,21 @@ export function sharedActionKey(j:Attention){
     return JSON.stringify([j.projectId,v.action.trim().replace(/\s+/g,' ')]);
 }
 export function waitingOnly(j:Attention){
-    if(j.state!=='blocked'||j.recovery==='unverified'||j.workspaceWait||j.waitingForBackground||suggestedUpdate(j))return false;
+    if(j.workspaceWait||j.waitingForBackground||suggestedUpdate(j))return false;
+    // Keep an unconfirmed outcome visible while independent QA owns the
+    // investigation. A specific member request still takes priority.
+    if((j.state==='blocked'||j.state==='uncertain')&&(reviewPending(j)||correctedCheck(j)&&!j.verification?.action?.trim()))return true;
+    if(j.state!=='blocked'||j.recovery==='unverified')return false;
     if(j.reviewStale)return true;
     const v=j.verification;
     if(v?.state==='waiting')return !v.action?.trim();
-    return v?.state==='running'||j.reviewTurnsRemaining===0;
+    return !!j.specialistWaiting&&!v||j.reviewTurnsRemaining===0;
 }
 export function reviewStatus(j:Attention){
     const last=j.reviewTurnsRemaining===0;
-    if(j.verification?.state==='running')return last?'Final review in progress':'Independent check in progress';
-    return [j.reviewStale&&'Evidence changed since the last check.',last&&'No review turns left for this assignment.'].filter(Boolean).join(' ');
+    if(reviewPending(j))return last?'Final review in progress':'Independent check in progress';
+    const limit=correctedCheck(j)?'QA can check corrected evidence once.':last?'No review turns left for this assignment.':'';
+    return [j.reviewStale&&'Evidence changed since the last check.',j.specialistWaiting&&!j.verification&&'Specialist waiting for evidence.',limit].filter(Boolean).join(' ');
 }
 export function attentionCount(rows:Attention[]=[]){
     const steps=new Set<string>();
@@ -216,7 +223,8 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
     const proposed=suggestedUpdate(j);
     const waiting=waitingOnly(j);
     const replyFirst=!!proposed||kind==='evidence'||waiting;
-    const retry=kind==='uncertain'||!proposed&&!access&&(kind==='evidence'||kind==='retry')?
+    const checkOnly=correctedCheck(j)||reviewPending(j);
+    const retry=!checkOnly&&(kind==='uncertain'||!proposed&&!access&&(kind==='evidence'||kind==='retry'))?
         '<button class="btn small" data-run-op="retry">Retry run</button>':'';
     const status=reviewStatus(j);
     const turns=j.assignmentTurns||0,checks=j.additionalChecks||0;
@@ -224,7 +232,7 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
         [qty(turns,'assignment turn'),checks&&qty(checks,'additional check')].filter(Boolean).join(' + '):'';
     const hasReview=!!j.verification||!!status;
     const inspectFirst=kind==='uncertain'||hasReview;
-    const clarify=canAsk&&!j.workspaceWait&&!proposed&&(j.state==='blocked'||kind==='uncertain')&&!pending(j)&&j.brief?.state!=='done'&&j.verification?.state!=='running';
+    const clarify=canAsk&&!checkOnly&&!j.workspaceWait&&!proposed&&(j.state==='blocked'||kind==='uncertain')&&!pending(j)&&j.brief?.state!=='done';
     const editor=draft===undefined||!canUpdate(j)?'':`<form><label for="needs-update">${proposed?'Suggested update · Edit if needed':access?'What did you find out?':'What changed?'}</label>
         <textarea id="needs-update" rows="${Math.min(10,Math.max(2,Math.ceil(draft.length/34)))}" required maxlength="480" placeholder="Tell the agent what’s available now…">${esc(draft)}</textarea>
         <div><small>Posts to ${esc(j.key||'the issue')} and resumes work using your Codex allowance. Keep secrets out.</small>
@@ -241,10 +249,10 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
             <button class="btn primary" data-explain>Ask Dawn to check and explain</button>
             <small>Private · Uses one Codex request with existing access</small></div>`:'';
     return `<h2>${esc(j.title)}</h2>
-        ${hasReview&&kind==='uncertain'?'<p>Outcome unconfirmed. Check what finished before trying again.</p>':''}
+        ${hasReview&&kind==='uncertain'?checkOnly?'<p>The original outcome is unconfirmed. QA checks evidence without repeating the work.</p>':'<p>Outcome unconfirmed. Check what finished before trying again.</p>':''}
         ${status&&j.verification?.state!=='running'?`<p>${esc(status)}</p>`:''}
         ${usage?'<p class="needs-checked">'+esc(usage)+'. A timed-out turn still counts toward the limit.</p>':''}
-        ${j.verification&&!j.reviewStale?verificationDetails(j):hasReview?'':original}
+        ${j.verification&&!j.reviewStale?verificationDetails(j):j.specialistWaiting?`<p>${esc(action||explain)}</p>`:hasReview?'':original}
         ${prior?'':brief}
         ${waiting?'':explainButton}
         ${access&&editor?'<small>A comment here can’t grant access. Keep passwords and private links out.</small>':''}

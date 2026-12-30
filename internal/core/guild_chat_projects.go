@@ -44,6 +44,7 @@ type dawnIssue struct {
 	MemberRun                  string `json:"memberRun,omitempty"`
 	MemberRunUpdated           string `json:"memberRunUpdated,omitempty"`
 	MemberReviewTurnsRemaining *int   `json:"memberReviewTurnsRemaining,omitempty"`
+	MemberArtifactRecheck      bool   `json:"memberArtifactRecheck,omitempty"`
 	MemberRunTurns             int    `json:"memberRunTurns,omitempty"`
 	MemberRunRole              string `json:"memberRunRole,omitempty"`
 	Blocker                    string `json:"blocker,omitempty"`
@@ -267,12 +268,17 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 			// Include reserved and spent private checks without conflating them
 			// with the turns on the immutable original assignment.
 			row.MemberReviewTurnsRemaining = nil
+			row.MemberArtifactRecheck = false
 			if run.State == "blocked" || run.State == "uncertain" {
-				if run.delegated(private.personal(view.reader.ID)) {
+				if a := private.personal(view.reader.ID); run.delegated(a) {
 					remaining := max(0, 8-private.localReviewTurns(run))
 					row.MemberReviewTurnsRemaining = &remaining
+					row.MemberArtifactRecheck = remaining == 0 && row.MemberRunNeeds != "decision" && private.visibleArtifactRecheck(*view.reader, run, latest)
 					if remaining == 0 && row.MemberRunNeeds == "" {
 						row.MemberRunNeeds = "turn limit"
+						if row.MemberArtifactRecheck {
+							row.MemberRunNeeds = "corrected evidence"
+						}
 					}
 				}
 			}

@@ -1,6 +1,9 @@
 package core
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // The inbox is a projection of current private work. Never publish raw
 // GuildJobs (worker credentials, private replies and recovery receipts).
@@ -9,6 +12,8 @@ type guildAttentionDetail struct {
 	AssignmentTurns      int                `json:"assignmentTurns,omitempty"`
 	AdditionalChecks     int                `json:"additionalChecks,omitempty"`
 	ReviewTurnsRemaining *int               `json:"reviewTurnsRemaining,omitempty"`
+	ArtifactRecheck      bool               `json:"artifactRecheck,omitempty"`
+	SpecialistWaiting    bool               `json:"specialistWaiting,omitempty"`
 	ReviewStale          bool               `json:"reviewStale,omitempty"`
 	Verification         *guildVerification `json:"verification,omitempty"`
 	Brief                *guildBrief        `json:"brief,omitempty"`
@@ -113,12 +118,11 @@ func (t *Tx) attentionDetail(p Principal, a *GuildPrivate, j *GuildJob, recovery
 	if !canUpdate {
 		advice.SuggestedReply = ""
 	}
-	var prior *guildVerification
-	if j.RepairFrom != "" && j.State == "blocked" && j.AwaitEvidence && advice.SuggestedReply == "" {
-		if _, finding := t.repairContext(p, j, r); finding != "" {
-			prior = &guildVerification{State: "waiting", Text: "Before the specialist pass: " + finding}
-		}
-	}
+	// A specialist's report supersedes the earlier QA request. Only an
+	// explicit new request needs attention. Never present the old finding
+	// as a review of work performed after it.
+	waiting := j.RepairFrom != "" && j.State == "blocked" && j.AwaitEvidence &&
+		j.delegated(a) && advice.SuggestedReply == "" && !specialistNeedsMember(j.Text)
 	var remaining *int
 	var turns, checks int
 	if (j.State == "blocked" || j.State == "uncertain") && j.delegated(a) {
@@ -130,11 +134,35 @@ func (t *Tx) attentionDetail(p Principal, a *GuildPrivate, j *GuildJob, recovery
 	return &guildAttentionDetail{
 		AssignmentTurns: turns, AdditionalChecks: checks,
 		ReviewTurnsRemaining: remaining,
-		Verification:         prior,
+		SpecialistWaiting:    waiting,
 		guildRecommendation:  advice,
 		WorkspaceWait:        wait, NeedsSource: j.needsSource(), Version: j.Version, RecordVersion: r.Version, Key: r.Key, Title: r.Title, AgentName: agent.Name,
 		AwaitEvidence: canUpdate,
 	}
+}
+
+// Project this only after checking the earlier receipt against today's
+// evidence. Rebuilding the receipt itself needs a plain attentionDetail.
+func (t *Tx) visibleArtifactRecheck(p Principal, src *GuildJob, latest map[decisionAssignment]*GuildJob) bool {
+	if p.TokenID != "" || p.TokenScope != "" || p.guildMCP != nil || src.Owner != p.ID ||
+		src.PriorTurns+src.Turns >= 8 || t.localReviewTurns(src) != 8 {
+		return false
+	}
+	prior := t.waitingArtifact(src, t.personal(p.ID))
+	return prior != nil && t.currentBrief(p, prior, latest) != ""
+}
+
+func specialistNeedsMember(report string) bool {
+	for i, line := range strings.SplitN(strings.TrimSpace(report), "\n", 7) {
+		if i == 6 {
+			break
+		}
+		key, value, ok := strings.Cut(line, ":")
+		if ok && (key == "Next step" || key == "Only you") && strings.TrimSpace(value) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // A retry can reuse a job ID. Compare both versions and recompute eligibility

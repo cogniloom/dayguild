@@ -21,7 +21,9 @@ type GuildJob struct {
 	RepairFrom                           string              `json:",omitempty"`
 	RepairAgent                          string              `json:",omitempty"`
 	RepairCheck                          string              `json:",omitempty"`
+	RepairEvidenceOnly                   bool                `json:",omitempty"`
 	VerificationInputs                   map[string]string   `json:",omitempty"`
+	InterruptedAdvice                    bool                `json:",omitempty"`
 	VerificationOf                       string              `json:",omitempty"`
 	Verifications                        []guildVerification `json:",omitempty"`
 	Discovery                            *runnerTarget       `json:",omitempty"`
@@ -598,6 +600,7 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				j.DelegationVersion, j.Deployment, j.CheckAfter, j.CheckCount = 0, nil, 0, 0
 				j.CorrectionFrom = ""
 				j.RepairFrom, j.RepairAgent, j.RepairCheck = "", "", ""
+				j.RepairEvidenceOnly = false
 				j.Activity = nil
 				j.State = "queued"
 				j.WaitingForBackground = false
@@ -1031,7 +1034,9 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				instructions = briefInstructions
 				if j.VerificationOf != "" {
 					instructions = verificationInstructions
-					if j.LocalEvidence != "" {
+					if j.InterruptedAdvice {
+						instructions = interruptedAdviceInstructions
+					} else if j.LocalEvidence != "" {
 						instructions = localReviewInstructions
 					} else if j.EvidenceFrom != "" {
 						instructions += t.checkRunHints(j)
@@ -1133,7 +1138,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			if j.ChatMCP || j.AgentMCP {
 				reply["chatMcpToken"] = j.newChatMCPToken(s.TenantID)
 			}
-			if j.readOnlyReview() || j.Kind == "brief" {
+			if j.readOnlyReview() || j.RepairEvidenceOnly || j.Kind == "brief" {
 				reply["reviewOnly"] = true
 			}
 			// A positive grant is required at both ends. A legacy gateway,

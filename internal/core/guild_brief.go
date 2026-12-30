@@ -126,6 +126,13 @@ func (t *Tx) currentBrief(p Principal, j *GuildJob, latest map[decisionAssignmen
 	if j.automaticBrief() && (!j.briefGrant(t.personal(p.ID)) || !t.canCoordinate(p)) {
 		return ""
 	}
+	if j.InterruptedAdvice {
+		prompt := t.interruptedPrompt(p, j, latest)
+		if prompt == "" || HashToken(j.verificationBinding(t.personal(p.ID))+prompt) != j.EvidenceDigest {
+			return ""
+		}
+		return prompt
+	}
 	if j.VerificationOf != "" {
 		prompt := t.verificationPrompt(p, j, latest)
 		if prompt == "" || HashToken(j.verificationBinding(t.personal(p.ID))+prompt) != j.EvidenceDigest {
@@ -183,9 +190,11 @@ func (t *Tx) attachBriefs(p Principal, jobs []*GuildJob, latest map[decisionAssi
 			}
 		}
 	}
-	for _, d := range current {
-		if d != nil && d.Verification != nil {
+	for _, src := range latest {
+		if d := current[src.ID]; d != nil && d.Verification != nil {
 			d.ReviewStale = false
+			d.ArtifactRecheck = d.Verification.State == "waiting" && d.ReviewTurnsRemaining != nil &&
+				*d.ReviewTurnsRemaining == 0 && t.visibleArtifactRecheck(p, src, latest)
 		}
 	}
 	checked := map[string]*guildBrief{}
@@ -221,6 +230,9 @@ func (t *Tx) briefEvent(p Principal, a *GuildPrivate, j *GuildJob, v codex.Event
 		}
 		if t.currentBrief(p, j, decisionCandidates(all[GuildJob](t, guildRun))) == "" {
 			return j.finish(t, "cancelled", "Assignments changed.")
+		}
+		if j.InterruptedAdvice {
+			return t.finishInterruptedAdvice(j, v)
 		}
 		if j.VerificationOf != "" {
 			if j.LocalEvidence != "" {

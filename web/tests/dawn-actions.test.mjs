@@ -219,3 +219,14 @@ test('the goal goes straight to one matching teammate, with a visible and overri
     assert.throws(()=>newAssignment(empty,group,'atlas','Test CSV','','one'),/changed/);
     assert.deepEqual(newAssignment({...empty,assistant:{...assistant,delegated:false}},group,'atlas','CSV').assignees,['dawn']);
 });
+
+test('Dawn distinguishes a possible evidence recheck from a task retry or a decision',()=>{
+    const item={...issue,key:'A-1',state:'uncertain',artifactRecheck:true,reviewTurnsRemaining:0,
+        verification:{state:'waiting',text:'No matching receipt.'}};
+    const html=homeQueue().render({...empty,attention:[item]});
+    assert.match(html,/No reply needed/);
+    assert.match(html,/QA can check corrected evidence once/);
+    assert.match(html,/1 unknown outcome/);
+    assert.match(html,/#attention\/confirm/);
+    assert.doesNotMatch(html,/data-op="suggestion"|No review turns left|to review/);
+});

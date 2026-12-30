@@ -40,10 +40,10 @@ func (t *Tx) idleReverification(p Principal, a *GuildPrivate, previous []*GuildJ
 	}
 	closed := map[string]time.Time{}
 	var lastClosure time.Time
-	blocked := map[string]*GuildJob{}
+	eligible := map[string]*GuildJob{}
 	for _, qa := range latest {
-		if qa.State == "blocked" && qa.Owner == a.ID && qa.Runner == a.runner && qa.InstallationID == o.Installation.ID && qa.needsBrief(a) && qa.delegated(a) {
-			blocked[qa.ID] = qa
+		if qa.Owner == a.ID && qa.Runner == a.runner && qa.InstallationID == o.Installation.ID && qa.needsBrief(a) && qa.delegated(a) {
+			eligible[qa.ID] = qa
 		}
 		if qa.State != "done" || qa.AutonomyRole != "qa" || !qa.NoReplay || !qa.delegated(a) || len(qa.Verifications) != 1 || !qa.visibleTo(t, p) {
 			continue
@@ -72,7 +72,7 @@ func (t *Tx) idleReverification(p Principal, a *GuildPrivate, previous []*GuildJ
 		}
 		newlyClosed := func(issue *guildRelatedIssue) bool { return closed[issue.id].After(at) }
 		for _, target := range old.BriefTargets {
-			candidate := blocked[target.ID]
+			candidate := eligible[target.ID]
 			if candidate == nil || candidate.Version != target.Version || candidate.SourceVersion != target.RecordVersion || candidate.DecisionFrom != "" || t.localReviewTurns(candidate) >= 8 {
 				continue
 			}

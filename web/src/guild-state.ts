@@ -36,6 +36,7 @@ export interface Attention extends Run {
     brief?:{id:string;state:string;text:string};
     verification?:{state:'running'|'waiting'|'verified'|'failed';text?:string;action?:string};
     assignmentTurns?:number; additionalChecks?:number; reviewTurnsRemaining?:number; reviewStale?:boolean;
+    artifactRecheck?:boolean; specialistWaiting?:boolean;
     version:number; recordVersion:number; key:string; title:string; agentName:string;
     projectId:string; awaitEvidence:boolean; needsSource?:boolean; workspaceWait?:string;
 }

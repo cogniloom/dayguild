@@ -134,7 +134,7 @@ func TestRepairDefersAndRespectsSingleLease(t *testing.T) {
 			runnerClaim(t, s, "worker", idleOptions(), "")
 			completeAutonomous(t, s, c, "continue", "The draft needs another row.")
 			runnerClaim(t, s, "worker", idleOptions(), "")
-			if rows := readAttention(t, s, admin, 1); rows[0].Verification == nil || rows[0].Verification.State != "waiting" {
+			if rows := readAttention(t, s, admin, 1); rows[0].Verification != nil || !rows[0].SpecialistWaiting || rows[0].Text != "The draft needs another row." {
 				t.Fatal("a partial result without a member request added to the review count")
 			}
 		})

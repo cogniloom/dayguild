@@ -70,3 +70,15 @@ test('a command, decision, review and suggested reply each remain actionable',()
     assert.match(feed,/Review suggested reply/);
     assert.doesNotMatch(feed,/private command/);
 });
+
+test('corrected evidence and running QA do not ask for a retry of an interrupted action',()=>{
+    const row={...task,state:'uncertain',recovery:'unverified',reviewTurnsRemaining:0};
+    const feed=notificationFeed({assistant:{delegated:true},attention:[
+        {...row,artifactRecheck:true,verification:{state:'waiting'}},
+        {...row,id:'in-progress',verification:{state:'running'}}
+    ],notifications:[update]});
+    assert.match(feed,/You’re all caught up/);
+    assert.match(feed,/QA can check corrected evidence once/);
+    assert.match(feed,/Final review in progress/);
+    assert.doesNotMatch(feed,/trying again|No review turns left|to review/);
+});

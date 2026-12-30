@@ -103,8 +103,12 @@ func (s *Service) GuildLocalReview(owner, token, installation string, v GuildLoc
 		if pending {
 			return Conflict()
 		}
-		if count >= dailyBriefLimit || t.localReviewTurns(src) >= 8 {
+		check.PriorTurns = t.localReviewTurns(src)
+		if count >= dailyBriefLimit || check.PriorTurns >= 8 && !t.canRecheckArtifact(src, a) {
 			return &Problem{429, "No review turns available."}
+		}
+		if check.PriorTurns == 8 && t.localReviewPrompt(p, check, latest) != prompt {
+			return Conflict()
 		}
 		// Reserving a turn removes this target from grouped verification.
 		// Preserve only still-current sibling inputs before that happens.
@@ -123,12 +127,40 @@ func (s *Service) GuildLocalReview(owner, token, installation string, v GuildLoc
 				}
 			}
 		}
-		check.PriorTurns = t.localReviewTurns(src)
 		state = check.State
 		t.silent = true
 		return t.put(guildRun, check)
 	})
 	return state, err
+}
+
+// A waiting receipt on the final turn may be superseded once by a corrected
+// artifact. This authorizes only an independent check. It cannot wake a task.
+func (t *Tx) canRecheckArtifact(src *GuildJob, a *GuildPrivate) bool {
+	return t.localReviewTurns(src) == 8 && t.waitingArtifact(src, a) != nil
+}
+
+func (t *Tx) waitingArtifact(src *GuildJob, a *GuildPrivate) *GuildJob {
+	if t.store.guild == nil || !t.store.guild.Unlimited || src.Owner != a.ID || !src.delegated(a) ||
+		src.PriorTurns+src.Turns >= 8 || src.State != "uncertain" && (src.State != "blocked" || !src.AwaitEvidence) ||
+		src.Lease != "" || src.InstallationID == "" || src.InstallationID != a.runnerInfo(src.Runner).Target.Installation.ID {
+		return nil
+	}
+	u, err := get[User](t, "user", src.Owner)
+	if err != nil || !activeUser(u) || !principal(u).IsAdmin() {
+		return nil
+	}
+	target := attentionComment{src.ID, src.Version, src.SourceVersion}
+	for _, prior := range all[GuildJob](t, guildRun) {
+		if prior.VerificationOf == src.ID && prior.PriorTurns == 7 && prior.Turns == 1 &&
+			prior.State == "done" && prior.RecordID == src.RecordID && prior.SourceVersion == src.SourceVersion &&
+			prior.Runner == src.Runner && prior.InstallationID == src.InstallationID && prior.briefGrant(a) &&
+			len(prior.BriefTargets) == 1 && prior.BriefTargets[0] == target && workspaceID.MatchString(prior.LocalEvidence) &&
+			len(prior.Verifications) == 1 && prior.Verifications[0].State == "waiting" && prior.Verifications[0].Version == src.SourceVersion {
+			return prior
+		}
+	}
+	return nil
 }
 
 // This check must still be a private read-only review at the moment of
@@ -180,6 +212,20 @@ func (t *Tx) localReviewPrompt(p Principal, j *GuildJob, latest map[decisionAssi
 	}
 	item["project"], item["context"] = b.Name, b.Description
 	item["interrupted"], item["manifestSHA256"] = src.State == "uncertain", j.LocalEvidence
+	if j.PriorTurns >= 8 {
+		// Recheck on enqueue, claim and acceptance. Apart from the manifest
+		// digest, the earlier reviewer must have seen exactly the same task.
+		prior := t.waitingArtifact(src, a)
+		if j.PriorTurns != 8 || prior == nil || prior.LocalEvidence == j.LocalEvidence ||
+			prior.Verifications[0].Key != r.Key || prior.ProjectID != j.ProjectID {
+			return ""
+		}
+		item["manifestSHA256"] = prior.LocalEvidence
+		if HashToken(binding+string(mustJSON(item))) != prior.EvidenceDigest {
+			return ""
+		}
+		item["manifestSHA256"] = j.LocalEvidence
+	}
 	return string(mustJSON(item))
 }
 

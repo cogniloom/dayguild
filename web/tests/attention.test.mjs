@@ -198,3 +198,35 @@ test('exhaustion and stale evidence explain a wait without implying a new questi
     assert.equal(attentionCount([manual,{...stale,state:'uncertain'},{...stale,state:'review'},{...stale,recovery:'unverified'}]),4);
     assert.match(exceptionDetail(manual,'',false),/Confirm the branch/);
 });
+
+test('a corrected artifact can be checked once without replaying an interrupted task',()=>{
+    const item={...row,state:'uncertain',recovery:'unverified',assignmentTurns:6,additionalChecks:2,
+        artifactRecheck:true,reviewTurnsRemaining:0,verification:{state:'waiting',text:'Tests must precede deployment.'}};
+    assert.equal(attentionCount([item]),0);
+    const html=exceptionDetail(item,'',false,'stale draft',[],true);
+    assert.match(html,/QA can check corrected evidence once/);
+    assert.match(html,/original outcome is unconfirmed/);
+    assert.match(html,/Tests must precede deployment/);
+    assert.doesNotMatch(html,/data-run-op="retry"|data-explain|trying again|stale draft|No review turns left/);
+    const live={...item,artifactRecheck:false,additionalChecks:3,verification:{state:'running'}};
+    assert.equal(attentionCount([live]),0);
+    const checking=exceptionDetail(live,'',false);
+    assert.match(checking,/Final review in progress/);
+    assert.doesNotMatch(checking,/data-run-op="retry"|corrected evidence once/);
+    assert.equal(attentionCount([{...item,artifactRecheck:false}]),1);
+    assert.equal(attentionCount([{...item,verification:{state:'waiting',action:'Approve access.'}}]),1);
+});
+
+test('specialist waits keep the current report visible without implying QA reviewed the repair',()=>{
+    const item={...row,specialistWaiting:true,text:'The <build> is still unavailable.'};
+    assert.equal(attentionCount([item]),0);
+    const [main]=exceptionDetail(item,'',false,'').split('Full report');
+    assert.match(main,/Specialist waiting for evidence/);
+    assert.match(main,/The &lt;build&gt; is still unavailable/);
+    assert.doesNotMatch(main,/Independent QA|<build>|Retry run/);
+    const followup={...item,verification:{state:'waiting',action:'Authorize access.',text:'Current QA report.'}};
+    assert.equal(attentionCount([followup]),1);
+    const [fresh]=exceptionDetail(followup,'',false).split('Full report');
+    assert.match(fresh,/Authorize access/);
+    assert.doesNotMatch(fresh,/Specialist waiting|still unavailable/);
+});
