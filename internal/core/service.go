@@ -111,9 +111,7 @@ func (s *Service) execute(p Principal, op string, data json.RawMessage, call *mu
 		e = s.Store.ReadAs(p, func(t *Tx) error { var e error; result, e = query(t, *q); return e })
 		return result, e
 	case "records.get":
-		a, e := input[struct {
-			ID string `json:"id"`
-		}](data)
+		a, e := input[TaskRead](data)
 		if e != nil {
 			return nil, e
 		}
@@ -202,7 +200,13 @@ func (s *Service) execute(p Principal, op string, data json.RawMessage, call *mu
 			}
 			g.profile.ElapsedMS = float64(time.Since(started).Microseconds()) / 1000
 			out = map[string]any{"record": r, "comments": comments, "dependencies": deps, "timeEntries": times, "diagnostics": g.profile}
-			return nil
+			if fieldHidden(r.FieldAccess, "description") {
+				if a.File != "" {
+					return Missing()
+				}
+				return nil
+			}
+			return t.readTaskFiles(a, r.Description, out)
 		})
 		if e != nil {
 			return nil, e
@@ -350,6 +354,19 @@ func (s *Service) execute(p Principal, op string, data json.RawMessage, call *mu
 	if e := requireWrite(p); e != nil {
 		return nil, e
 	}
+	var task *TaskSave
+	var uploads []preparedTaskFile
+	if op == "records.save" {
+		var err error
+		task, err = input[TaskSave](data)
+		if err != nil {
+			return nil, err
+		}
+		uploads, err = task.prepareUploads()
+		if err != nil {
+			return nil, err
+		}
+	}
 	var result any
 	err := s.writeRequest(p, call, &result, func(t *Tx) error {
 		switch op {
@@ -396,16 +413,19 @@ func (s *Service) execute(p Principal, op string, data json.RawMessage, call *mu
 			t.event("base.saved", b.ID, b.Name, nil)
 			result = b
 		case "records.save":
-			r, e := input[Record](data)
-			if e != nil {
-				return e
-			}
-			if e = t.restoreProjectedRecord(r); e != nil {
+			r := &task.Record
+			if e := t.restoreProjectedRecord(r); e != nil {
 				return e
 			}
 			saved, e := saveRecord(t, r)
 			if e != nil {
 				return e
+			}
+			if len(uploads) > 0 {
+				if !t.fieldAllowed(p, "record", "write", saved.BaseID, saved.ID, "description") {
+					return Forbidden()
+				}
+				t.uploads = map[string][]preparedTaskFile{saved.ID: uploads}
 			}
 			result = saved
 		case "records.import":

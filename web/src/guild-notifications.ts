@@ -1,8 +1,8 @@
-import {reviewStatus,sharedActionKey,suggestedUpdate,waitingOnly} from './attention.js';
+import {reviewStatus,sharedActionKey,suggestedUpdate,needsMember,teamInbox,teamStatus} from './attention.js';
 import {liveQuestions} from './decision-inbox.js';
 import {memberGuidance} from './member-guidance.js';
 import {esc,icon} from './ui.js';
-import {coordinationHint,type Guild} from './guild-state.js';
+import {coordinationHint,runAgent,type Guild} from './guild-state.js';
 
 type Notice=Guild['notifications'][number];
 type Update={title:string; label:string; project?:string; key?:string; agent?:string; at:string;
@@ -33,7 +33,7 @@ function requestItem(entry:Update|Update[]){
 // Actionability comes from the live inbox. A read receipt cannot create,
 // dismiss or approve a task. Link only by server-provided identifiers.
 export function notificationFeed(g:Guild) {
-    const seen=new Set<string>(), active:(Update|Update[])[]=[], updates:Update[]=[];
+    const seen=new Set<string>(), active:(Update|Update[])[]=[], updates:Update[]=[],team:Update[]=[];
     const shared=new Map<string,Update[]>();
     const byJob=new Map(g.notifications.filter(n=>n.jobId).map(n=>[n.jobId,n]));
     for(const j of liveQuestions(g)){
@@ -62,7 +62,13 @@ export function notificationFeed(g:Guild) {
             active.push({...task,label:'Specialist needed',message:coordinationHint(j),action:'View task'});
             continue;
         }
-        if(waitingOnly(j)){
+        if(!needsMember(j,g)){
+            if(teamInbox(g)){
+                team.push({...task,agent:runAgent(j,j.agentName)||'Assigned agent',label:teamStatus(j),
+                    message:uncertain?'Some work may have taken effect. Verify the outcome before any retry.':'',
+                    action:'View report'});
+                continue;
+            }
             updates.push({...task,label:'Waiting',message:status||'Waiting for evidence.',action:'View status'});
             continue;
         }
@@ -77,7 +83,7 @@ export function notificationFeed(g:Guild) {
             uncertain?[status,'Check what finished before trying again.'].filter(Boolean).join(' '):
             j.needsSource?'The team needs the project files before it can continue.':
             info.context||info.reason||info.action||'The team needs help to continue.';
-        active.push({...task,label:review?'Ready for review':uncertain?'Result unconfirmed':'Waiting for you',message,
+        active.push({...task,label:review?'Ready for review':uncertain?'Result unconfirmed':teamInbox(g)?'Next step':'Waiting for you',message,
             action:review?'Review result':suggestedUpdate(j)?'Review suggested reply':'See next step'});
     }
     for(const n of g.notifications){
@@ -94,10 +100,11 @@ export function notificationFeed(g:Guild) {
     const total=active.length;
     const more=active.slice(3);
     const heading=g.assistant?.delegated?total+(total===1?' item':' items')+' to review':total+' waiting for you';
-    return `<div class="g-update-bar"><h2>${total?heading:'You’re all caught up'}</h2>
+    return `<div class="g-update-bar"><h2>${total?heading:team.length?'No requests for you':'You’re all caught up'}</h2>
         ${unread?`<button data-guild-action="read" data-id="">Mark all as read (${unread})</button>`:''}</div>
         ${total?`<section class="g-updates" aria-label="${g.assistant?.delegated?'To review':'Waiting for you'}">${active.slice(0,3).map(requestItem).join('')}
         ${more.length?`<details data-notice-more><summary>Show ${more.length} more</summary>${more.map(requestItem).join('')}</details>`:''}</section>`:''}
+        ${team.length?`<h2>Team follow-up · ${team.length}</h2><section class="g-updates" aria-label="Team follow-up">${team.map(item).join('')}</section>`:''}
         ${updates.length?`<h2>Recent updates</h2><section class="g-updates" aria-label="Recent updates">${updates.map(item).join('')}</section>`:
         !total?'<p>New decisions and task results will appear here.</p>':''}`;
 }

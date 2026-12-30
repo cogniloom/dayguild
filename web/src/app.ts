@@ -1,4 +1,4 @@
-import { attentionCount, attentionCall, markAssignments, updateAttention } from './attention.js';
+import { inboxName, teamInbox, attentionCount, attentionCall, markAssignments, updateAttention } from './attention.js';
 import { activityPanel, mountWorkActivity, sessionLink } from './work-activity.js';
 import { activityFeed, mountOverviewActivity } from './overview-activity.js';
 import { productOptions, showImport } from './transfer-ui.js';
@@ -122,7 +122,7 @@ async function refresh(full = false, snapshot?: Boot): Promise<void> {
 }
 function setContext(): void { ctx = { boot: boot!, baseId: base?.id || '', records: queryResult?.records || [], getQuery, refresh, refreshNavigation: async () => { await loadBoot(); drawSidebar(); }, openRecord: async (id?: string) => { await openRecordEditor(ctx, id); } }; }
 function navigate(hash: string): void { location.hash = hash; closeNavigation(); }
-function nav(label: string, target: string, ico: string): string { return `<button type="button" class="nav-item ${routeKey === target || pageName === target ? 'active' : ''}" data-nav="${esc(target)}" ${routeKey === target || pageName === target ? 'aria-current="page"' : ''}>${icon(ico)}<span class="nav-text">${esc(label)}</span>${target==='attention'?`<span class="decision-count" data-needs-count ${attentionCount(guild?.attention)?'':'hidden'}>${attentionCount(guild?.attention)}</span>`:target==='decisions'?`<span class="decision-count" data-decision-count ${guild&&decisionCount(guild)?'':'hidden'}>${guild?decisionCount(guild):''}</span>`:''}</button>`; }
+function nav(label: string, target: string, ico: string): string { return `<button type="button" class="nav-item ${routeKey === target || pageName === target ? 'active' : ''}" data-nav="${esc(target)}" ${routeKey === target || pageName === target ? 'aria-current="page"' : ''}>${icon(ico)}<span class="nav-text">${esc(label)}</span>${target==='attention'?`<span class="decision-count" data-needs-count ${attentionCount(guild?.attention,guild)?'':'hidden'}>${attentionCount(guild?.attention,guild)}</span>`:target==='decisions'?`<span class="decision-count" data-decision-count ${guild&&decisionCount(guild)?'':'hidden'}>${guild?decisionCount(guild):''}</span>`:''}</button>`; }
 function homeRoute(): string { return guild ? 'dawn' : 'portfolio'; }
 function drawSidebar(): void {
     if (!boot || !root.querySelector('.sidebar'))
@@ -150,7 +150,7 @@ function drawSidebar(): void {
     sidebar.innerHTML = `<a class="brand" href="#${homeRoute()}" aria-label="Dayguild home"><span class="brand-mark"><img src="/assets/dayguild-mark.svg" alt=""></span><span class="brand-name">Dayguild</span><small>${esc(boot.version.split('.').slice(0, 2).join('.'))}</small></a><button type="button" class="workspace-switch" data-nav="${guild?'guild':boot.workspacesEnabled?'workspaces':'portfolio'}"><span class="workspace-logo">${esc(initials(guild?.name || boot.workspaceName || "Dayguild").slice(0, 1))}</span><span><strong data-guild-name>${esc(guild?.name||boot.workspaceName||'Your workspace')}</strong><small>${guild?'Switch guild':'Workspace'}</small></span>${icon('down')}</button>
     <nav class="sidebar-scroll" aria-label="Workspace navigation">
         <div class="nav-section">
-            ${guild ? nav('Dawn', 'dawn', 'dawn')+`<div class="nav-children">${nav('Chat','dawn/chat','chat')}</div>`+nav('Needs you','attention','flag')+nav('Decisions','decisions','decisions') : ''}
+            ${guild ? nav('Dawn', 'dawn', 'dawn')+`<div class="nav-children">${nav('Chat','dawn/chat','chat')}</div>`+nav(inboxName(guild),'attention','flag')+nav('Decisions','decisions','decisions') : ''}
             ${nav('Overview', 'portfolio', 'grid')}
             ${nav('My work', 'my-work', 'checkCircle')}
             ${nav('Inbox', 'inbox', 'archive')}
@@ -268,7 +268,9 @@ async function route(): Promise<void> {
     await renderData();
 }
 function drawHead(): void {
-    const page = pageTitles[pageName], title = base?.name || page?.name || (pageName === 'my-work' ? 'My work' : 'Workspace overview'), ico = base ? (base.kind === 'portfolio' ? 'layers' : base.kind === 'product' ? 'box' : 'folder') : page?.icon || (pageName === 'my-work' ? 'checkCircle' : 'grid');
+    const page = pageName==='attention'&&teamInbox(guild)?
+        {...pageTitles[pageName],name:inboxName(guild),description:'See requests for you and follow-ups for the team.'}:pageTitles[pageName];
+    const title = base?.name || page?.name || (pageName === 'my-work' ? 'My work' : 'Workspace overview'), ico = base ? (base.kind === 'portfolio' ? 'layers' : base.kind === 'product' ? 'box' : 'folder') : page?.icon || (pageName === 'my-work' ? 'checkCircle' : 'grid');
     const description = base?.paused ? '' : base?.description || page?.description || (pageName === 'my-work' ? 'Every item assigned to your linked resources, across the workspace.' : 'Portfolio, product and delivery. The same work, seen from every angle.');
     $('[data-breadcrumb]', root).textContent = base?.kind || page?.name || 'Overview';
     document.title = title + ' · Dayguild';

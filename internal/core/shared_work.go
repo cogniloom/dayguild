@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/cogniloom/dayguild/internal/integrations"
+	"github.com/cogniloom/dayguild/internal/sqlite"
 	"mime"
 	"strings"
 )
@@ -226,16 +227,10 @@ func (s *Service) sharedCommand(p Principal, op string, data json.RawMessage, ca
 				if len(revisionBytes) > SharedMaxRevisionBytes {
 					return Bad("Revision exceeds quota.")
 				}
-				total := 0
-				for _, r := range sharedList(t, a.BaseID, "assetRevision", "") {
-					var v struct {
-						Size int `json:"size"`
-					}
-					_ = json.Unmarshal(r.Payload, &v)
-					total += v.Size
-				}
-				if total+len(revisionBytes) > SharedMaxBaseAssetBytes {
-					return Bad("Base asset quota exceeded.")
+				if err := t.store.db.With(func(c *sqlite.Conn) error {
+					return t.checkBaseAssetQuota(c, a.BaseID, len(revisionBytes))
+				}); err != nil {
+					return err
 				}
 				i.Kind = "assetRevision"
 				i.Payload, _ = json.Marshal(map[string]any{"digest": fmt.Sprintf("%x", sha256.Sum256(revisionBytes)), "size": len(revisionBytes), "mimeType": mimeType})

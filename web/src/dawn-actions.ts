@@ -1,5 +1,5 @@
 import {command,request} from './api.js';
-import {attentionCount,sharedActionKey,attentionSummary,reviewStatus,suggestedUpdate} from './attention.js';
+import {attentionCount,needsMember,teamInbox,sharedActionKey,attentionSummary,reviewStatus,suggestedUpdate} from './attention.js';
 import {memberGuidance,decisionExplanation} from './member-guidance.js';
 import {readyReply} from './attention-guide.js';
 import {decisionCount,proposedAnswer} from './decision-inbox.js';
@@ -84,7 +84,7 @@ const taskLinks=(batch:Attention[])=>batch.map(j=>jump('attention/'+encodeURICom
 
 // Only an explicit waiting action can supply a next step. Matching text
 // within a project groups links for reading, never member replies.
-function checks(rows:Attention[]){
+function checks(rows:Attention[],g:Guild){
     const reports=privateReports(rows);
     const waits=new Map<string,Attention[]>();
     for(const j of rows){
@@ -108,7 +108,7 @@ function checks(rows:Attention[]){
         items.push(j);
         byState.set(state,items);
         const key=sharedActionKey(j);
-        if(!key)continue;
+        if(!key||teamInbox(g)&&!needsMember(j,g))continue;
         const batch=steps.get(key)??[];
         batch.push(j);
         steps.set(key,batch);
@@ -177,7 +177,8 @@ function dawnActions(g:Guild,first?:Prompt,urgent?:Guild['jobs'][number]) {
     if(!g.assistant.delegated)return '';
     const rows=g.attention||[];
     const decisions=decisionCount(g),tasks=rows.length;
-    const actionable=attentionCount(rows);
+    const actionable=attentionCount(rows,g);
+    const team=teamInbox(g)?rows.filter(j=>!needsMember(j,g)).length:0;
     const total=decisions+actionable;
     const followup=g.decisions?.find(d=>d.followup)||g.jobs.find(j=>j.followup&&j.question?.questions.length&&j.turnRef&&!j.pending&&j.state==='running');
     const liveLink=urgent?jump('decisions/'+encodeURIComponent(urgent.id),urgent.question?.approval?'Review command':'Answer now'):'';
@@ -196,7 +197,7 @@ function dawnActions(g:Guild,first?:Prompt,urgent?:Guild['jobs'][number]) {
               <div class="dawn-line"><small>${shared?'Posts to this task and resumes work.':'Sent to your agent only.'} Uses your Codex allowance.</small>
                <button type="submit" class="btn primary">${shared?'Share &amp; resume':'Send reply'}</button></div>
             </form>
-          </div>${checks(rows)}</article>`;
+          </div>${checks(rows,g)}</article>`;
     }
     const a=g.assistant;
     const ready=g.autonomousRunner??(a.autonomy&&a.recovery!=='unavailable');
@@ -204,20 +205,20 @@ function dawnActions(g:Guild,first?:Prompt,urgent?:Guild['jobs'][number]) {
     const projects=new Set(rows.map(j=>j.projectId)).size;
     const title=urgent?.question?.approval?'A command needs approval':urgent?'A live question is waiting':
         decisions?count(decisions,'decision')+' waiting':setup?'Delegated work is paused':
-        tasks&&actionable<tasks?(actionable?count(actionable,'item')+' to review':'No reply needed'):
+        team&&!actionable?'Team follow-up':tasks&&actionable<tasks?(actionable?count(actionable,'item')+' to review':'No reply needed'):
         tasks?count(tasks,'task')+(projects>1?' across '+count(projects,'project'):' in '+(rows[0].projectName||'this project')):
         followup?'No new decisions':'Nothing needs your attention';
     const detail=urgent?.question?.approval?'Review the exact command and working folder.':urgent?urgent.input:
         decisions?'Open Decisions to review the available choices.':!a.online?'Open Dayguild Connect on your paired computer.':
         !a.connected||!a.paired?'Sign in to your paired Codex account.':!a.background?'Enable background work to start assignments.':
         !ready?'Enable autonomous execution in Dayguild Connect on a paired computer.':
-        tasks?'':
+        team?count(team,'task')+' with the team. Open the inbox for reports and unconfirmed results.':tasks?'':
         followup?'A previous conversation has a follow-up.':'Dawn is handling eligible reviews and fixes.';
     const target=urgent?liveLink:decisions?nav:tasks?jump('attention',actionable<tasks?'View all '+count(tasks,'task')+(projects>1?' across '+count(projects,'project'):''):'View tasks'):setup?jump('codex','Check connection'):
         followup?jump('decisions/'+encodeURIComponent(followup.id),'View follow-up'):jump('codex/defaults','Delegation settings');
     return `<div class="g-card dawn-summary"><div class="dawn-line">${portrait(total?'question':setup?'concern':'welcome')}
         <div><h2>${esc(title)}</h2>${detail?`<p>${esc(detail)}</p>`:''}
-        ${tasks?`<p>${esc(attentionSummary(rows))}</p>`:''}</div>${target}</div>${checks(rows)}</div>`;
+        ${tasks?`<p>${esc(attentionSummary(rows))}</p>`:''}</div>${target}</div>${checks(rows,g)}</div>`;
 }
 
 // Offer the one-field path only where the normal task editor does not need

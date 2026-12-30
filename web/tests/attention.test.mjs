@@ -251,3 +251,73 @@ test('specialist waits keep the current report visible without implying QA revie
     assert.match(fresh,/Authorize access/);
     assert.doesNotMatch(fresh,/Specialist waiting|still unavailable/);
 });
+
+test('only coordinated delegation separates team follow-up from member requests',async()=>{
+    const {needsMember,inboxName}=await import('../public/assets/attention.js');
+    const {homeQueue}=await import('../public/assets/dawn-actions.js');
+    const stopped={...row,kind:'task',agentName:'<Leo>',title:'Prepare draft',text:'Checks stopped.',id:'draft',recordId:'r',version:1,recordVersion:2};
+    const unknown={...stopped,id:'unknown',state:'uncertain',recovery:'unverified',text:'Private result <missing>.'};
+    const attention=[stopped,unknown,{...stopped,id:'limit',reviewTurnsRemaining:0}];
+    const g={assistant:{delegated:true,paired:true,online:true,background:true,connected:true,autonomy:true},dawnCoordinates:true,
+        attention,jobs:[],notifications:[{id:'notice',jobId:'unknown',title:'Result',body:'Old notice.'}]};
+    for(const mode of [{...g,dawnCoordinates:false},{...g,assistant:{delegated:false}}]){
+        assert.equal(attentionCount(attention,mode),2);
+        assert.equal(inboxName(mode),'Needs you');
+        assert.doesNotMatch(notificationFeed(mode),/Team follow-up/);
+    }
+    assert.equal(inboxName(g),'Task inbox');
+    assert.equal(attentionCount(attention,g),0);
+    assert.ok(attention.every(j=>!needsMember(j,g)));
+    assert.match(attentionCall(g),/Team follow-up.*unknown outcome/);
+    const feed=notificationFeed(g);
+    assert.match(feed,/Team follow-up · 3/);
+    assert.match(feed,/Result unconfirmed.*&lt;Leo&gt;/);
+    assert.match(feed,/Mark all as read \(1\)/);
+    assert.doesNotMatch(feed,/Waiting for you|<Leo>|Old notice|automatic retry|will retry/i);
+    assert.match(homeQueue().render(g),/Team follow-up/);
+    for(const j of attention)assert.equal(feed.split('#attention/'+j.id).length,2);
+    const detail=exceptionDetail(unknown,'',false,undefined,attention,true,g);
+    assert.match(detail,/Team follow-up · &lt;Leo&gt;/);
+    assert.match(detail,/Result unconfirmed/);
+    assert.match(detail,/Full report[\s\S]*Private result &lt;missing&gt;/);
+    assert.match(detail,/Full report[\s\S]*data-run-op="retry"/);
+});
+
+test('team inbox keeps current evidence, access, decision, connection and approval requests actionable',async()=>{
+    const {needsMember}=await import('../public/assets/attention.js');
+    const base={...row,kind:'task',id:'base',title:'Draft',agentName:'Leo',text:'Stopped',version:1,recordVersion:2};
+    const g={assistant:{delegated:true},dawnCoordinates:true,jobs:[],notifications:[]};
+    const required=[{coordinationHeld:true},{recovery:'held'},{workspaceWait:'Missing workspace.'},{waitingForBackground:true},
+        {needsSource:true},{state:'review'},{text:'Next step: Grant access.'},{text:'Context: missing files.\nOnly you: Approve the grant.'},
+        {text:'Please provide the release receipt.'},{suggestedReply:'Use the first build.'}];
+    for(const extra of required)assert.ok(needsMember({...base,...extra},g),JSON.stringify(extra));
+    const action={state:'waiting',action:'Provide the build receipt.'};
+    const rows=[base,{...base,id:'a',verification:action},{...base,id:'b',state:'uncertain',verification:action},
+        {...base,id:'old',reviewStale:true,verification:action},{...base,id:'busy',verification:{state:'running'}}];
+    assert.equal(attentionCount(rows,g),1);
+    assert.equal(groups(rows,'',true,g)[0].items[0].id,'a');
+    const feed=notificationFeed({...g,attention:rows,decisions:[{...base,id:'decision',question:'Which revision?'}],
+        jobs:[{...base,id:'permit',state:'running',turnRef:'run',interactive:true,question:{approval:{command:'private'},questions:[{}]}}]});
+    assert.match(feed,/3 items to review/);
+    assert.match(feed,/#decisions\/decision/);
+    assert.match(feed,/#decisions\/permit/);
+    assert.equal(feed.match(/Provide the build receipt/g).length,1);
+    assert.match(feed,/Team follow-up · 3/);
+});
+
+test('passive next steps stay with the team while explicit approvals and sign-in stay in the member inbox',async()=>{
+    const {needsMember}=await import('../public/assets/attention.js');
+    const {homeQueue}=await import('../public/assets/dawn-actions.js');
+    const g={assistant:{delegated:true},dawnCoordinates:true,jobs:[],notifications:[]};
+    const waits=['Wait for the participant’s clarification in conversation 42.','Wait until tomorrow.','Please await QA.',
+        'On hold pending external approval.','Hold until the timer expires.','Waiting for a supplier.'];
+    const attention=waits.flatMap((step,i)=>[
+        {...row,id:'task'+i,text:'Next step: '+step},
+        {...row,id:'qa'+i,verification:{state:'waiting',action:step}}]);
+    assert.equal(attentionCount(attention,g),0);
+    assert.doesNotMatch(notificationFeed({...g,attention}),/Waiting for you|items to review/);
+    assert.doesNotMatch(homeQueue().render({...g,attention}),/aria-label="Next steps"/);
+    for(const step of ['Sign in to Codex.','Approve the command.','Waiting for your approval.','Wait until you sign in.\nOnly you: Sign in.']){
+        assert.ok(needsMember({...row,text:'Next step: '+step},g),step);
+    }
+});

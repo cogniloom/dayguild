@@ -61,11 +61,45 @@ export function reviewStatus(j:Attention){
     const limit=correctedCheck(j)?'QA can check corrected evidence once.':last?'No review turns left for this assignment.':'';
     return [j.reviewStale&&'Evidence changed since the last check.',j.specialistWaiting&&!j.verification&&'Specialist waiting for evidence.',limit].filter(Boolean).join(' ');
 }
-export function attentionCount(rows:Attention[]=[]){
+export const teamInbox=(g?:Guild)=>!!(g?.dawnCoordinates&&g.assistant?.delegated);
+export const inboxName=(g?:Guild)=>teamInbox(g)?'Task inbox':'Needs you';
+
+// A labelled next step can describe another person's action or a timer.
+// Check the imperative at the start, not words quoted later in a report.
+function memberRequest(text:string){
+    const step=text.trim().replace(/^(?:please\s+|(?:can|could|would) you\s+)?/i,'');
+    if(!step)return false;
+    if(/\b(?:your (?:approval|permission|decision|sign[- ]?in)|you (?:must|need to) (?:approve|authorize|sign in|reconnect))\b/i.test(step))return true;
+    return !/^(?:wait(?:ing)?\b|await(?:ing)?\b|on hold\b|hold (?:until|for|off)\b|pending\b|no (?:action|reply|input)\b)/i.test(step);
+}
+
+// Classify the current projection only. A task may accept comments or
+// retries without anyone having asked the member for either one.
+export function needsMember(j:Attention,g?:Guild){
+    if(!teamInbox(g))return !waitingOnly(j);
+    if(j.coordinationHeld||j.recovery==='held'||j.recovery==='limit'||j.state==='review'||j.question||j.workspaceWait||j.waitingForBackground||suggestedUpdate(j))return true;
+    if(j.reviewStale||reviewPending(j))return false;
+    if(j.verification?.state==='waiting')return memberRequest(j.verification.action||'');
+    if(j.specialistWaiting||correctedCheck(j))return false;
+    if(j.needsSource)return true;
+    // The first lines of a specialist report can carry an explicit request.
+    // Do not turn a generic blocker or an unconfirmed outcome into one.
+    const lead=(j.text||'').trim().split(/\r?\n/,6);
+    return lead.some(line=>memberRequest(line.match(/^(?:next step|only you):\s*(.*)$/i)?.[1]||''))||
+        /^(?:please\s+|(?:can|could|would) you\s+)?(?:grant|share|attach|provide|send|supply|upload|approve|authorize|reconnect|sign in|link)\s+\S/i.test(lead[0]||'');
+}
+
+export function teamStatus(j:Attention){
+    const uncertain=j.state==='uncertain'||j.recovery==='unverified';
+    const state=uncertain?'Result unconfirmed':j.state==='failed'?'Run failed':j.state==='queued'?'Queued':'Blocked';
+    return [state,reviewStatus(j)||(j.verification?.state==='waiting'?'Waiting for evidence':'')].filter(Boolean).join(' · ');
+}
+
+export function attentionCount(rows:Attention[]=[],g?:Guild){
     const steps=new Set<string>();
     let individual=0;
     for(const j of rows){
-        if(waitingOnly(j))continue;
+        if(!needsMember(j,g))continue;
         const key=sharedActionKey(j);
         if(key)steps.add(key);
         else individual++;
@@ -73,7 +107,7 @@ export function attentionCount(rows:Attention[]=[]){
     return steps.size+individual;
 }
 
-export function groups(rows:Attention[],combined='',delegated=false){
+export function groups(rows:Attention[],combined='',delegated=false,g?:Guild){
     // Escalations are individual exceptions. Never merge them on a guess
     // about shared evidence, or route one reply to several tasks.
     const groups=new Map<string,Group>();
@@ -92,7 +126,7 @@ export function groups(rows:Attention[],combined='',delegated=false){
     }
     const ready=(group:Group)=>{
         const j=group.items[0];
-        if(waitingOnly(j))return -1;
+        if(!needsMember(j,g))return -1;
         if(sharedActionKey(j))return 1;
         return delegated&&group.kind==='evidence'&&suggestedUpdate(j)?2:0;
     };
@@ -113,8 +147,10 @@ export function attentionSummary(rows:Attention[]){
 export function attentionCall(g:Guild,project=''){
     const rows=(g.attention||[]).filter(j=>!project||j.projectId===project);
     const top=g.assistant?.delegated?undefined:groups(rows)[0];
+    const count=attentionCount(rows,g);
+    const heading=teamInbox(g)?count?qty(count,'item')+' to review':'Team follow-up':count?'Needs you':'Waiting';
     return `<a class="needs-call" href="#attention${project?'/'+encodeURIComponent(project):''}" data-needs-call="${esc(project)}" ${rows.length?'':'hidden'}>
-        ${icon('flag')}<span><strong>${attentionCount(rows)?'Needs you':'Waiting'}</strong> ${esc(attentionSummary(rows))}
+        ${icon('flag')}<span><strong>${heading}</strong> ${esc(attentionSummary(rows))}
         ${top&&top.items.length>1?`<small>${esc(top.title)} · ${esc(top.project)} · ${qty(top.items.length,'assignment')}</small>`:''}</span>
         ${icon('arrow')}</a>`;
 }
@@ -134,24 +170,27 @@ export function markAssignments(root:ParentNode,g:Guild){
             link.draggable=false;
             button.after(link);
         }
-        const waiting=waitingOnly(j);
-        const label=waiting?'Waiting':coordinationHint(j)?labels.specialist:j.workspaceWait?'Reconnect':j.state==='review'?'Review result':j.state==='uncertain'?'Verify':j.needsSource?'Files needed':j.state==='failed'?'Failed':'Blocked';
+        const waiting=!needsMember(j,g);
+        const team=teamInbox(g)&&waiting;
+        const label=team?'Team follow-up':waiting?'Waiting':coordinationHint(j)?labels.specialist:j.workspaceWait?'Reconnect':j.state==='review'?'Review result':j.state==='uncertain'?'Verify':j.needsSource?'Files needed':j.state==='failed'?'Failed':'Blocked';
         if(link.textContent!==label)link.textContent=label;
         link.href='#attention/'+encodeURIComponent(j.id);
-        link.title=waiting?reviewStatus(j)||'Waiting for evidence':labels[nextStep(j)];
+        link.title=team?teamStatus(j):waiting?reviewStatus(j)||'Waiting for evidence':labels[nextStep(j)];
         link.setAttribute('aria-label',link.title+' · '+(j.key||j.title));
     }
 }
 
 export function updateAttention(g:Guild){
     markAssignments(document,g);
-    const count=attentionCount(g.attention);
+    const count=attentionCount(g.attention,g);
+    const sidebar=document.querySelector('[data-nav="attention"] .nav-text');
+    if(sidebar)sidebar.textContent=inboxName(g);
     for(const node of document.querySelectorAll<HTMLElement>('[data-needs-count]')){
         node.hidden=!count;
         node.textContent=String(count);
         if(node.parentElement?.matches('[data-mobile-needs]')){
             node.parentElement.hidden=!count;
-            node.parentElement.setAttribute('aria-label','Needs you, '+qty(count,'item'));
+            node.parentElement.setAttribute('aria-label',inboxName(g)+', '+qty(count,'item')+(teamInbox(g)?' to review':''));
         }
     }
     for(const node of document.querySelectorAll<HTMLElement>('[data-needs-call]')){
@@ -217,7 +256,7 @@ function verificationDetails(j:Attention){
         ${text&&text!==step?`<p>${esc(text)}</p>`:''}</div>`;
 }
 
-export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:string,rows:Attention[]=[j],canAsk=false) {
+export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:string,rows:Attention[]=[j],canAsk=false,g?:Guild) {
     const kind=nextStep(j);
     if(kind==='specialist')return `<h2>${esc(j.title)}</h2><p>${esc(coordinationHint(j))}</p>
         <div class="needs-actions"><a class="btn primary" href="#record/${encodeURIComponent(j.recordId)}" target="_blank" rel="noopener">Open issue ↗</a></div>
@@ -229,7 +268,8 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
     const explain=j.workspaceWait||j.text||'No report was returned.';
     const step=j.workspaceWait||(['evidence','retry','files'].includes(kind)?action||hint:hint);
     const proposed=suggestedUpdate(j);
-    const waiting=waitingOnly(j);
+    const waiting=!needsMember(j,g);
+    const team=teamInbox(g)&&waiting;
     const replyFirst=!!proposed||kind==='evidence'||waiting;
     const checkOnly=correctedCheck(j)||reviewPending(j);
     const retry=!checkOnly&&(kind==='uncertain'||!proposed&&!access&&(kind==='evidence'||kind==='retry'))?
@@ -239,7 +279,7 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
     const usage=turns&&j.reviewTurnsRemaining===0?
         [qty(turns,'assignment turn'),checks&&qty(checks,'additional check')].filter(Boolean).join(' + '):'';
     const hasReview=!!j.verification||!!status;
-    const inspectFirst=kind==='uncertain'||hasReview;
+    const inspectFirst=team||kind==='uncertain'||hasReview;
     const clarify=canAsk&&!checkOnly&&!j.workspaceWait&&!proposed&&(j.state==='blocked'||kind==='uncertain')&&!pending(j)&&j.brief?.state!=='done';
     const editor=draft===undefined||!canUpdate(j)?'':`<form><label for="needs-update">${proposed?'Suggested update · Edit if needed':access?'What did you find out?':'What changed?'}</label>
         <textarea id="needs-update" rows="${Math.min(10,Math.max(2,Math.ceil(draft.length/34)))}" required maxlength="480" placeholder="Tell the agent what’s available now…">${esc(draft)}</textarea>
@@ -257,14 +297,16 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
             <button class="btn primary" data-explain>Ask Dawn to check and explain</button>
             <small>Private · Uses one Codex request with existing access</small></div>`:'';
     return `<h2>${esc(j.title)}</h2>
-        ${hasReview&&kind==='uncertain'?checkOnly?'<p>The original outcome is unconfirmed. QA checks evidence without repeating the work.</p>':'<p>Outcome unconfirmed. Check what finished before trying again.</p>':''}
+        ${team?`<p><strong>Team follow-up · ${esc(runAgent(j,j.agentName)||'Assigned agent')}</strong></p>
+            <p>${kind==='uncertain'?'Result unconfirmed. Some work may have taken effect. Verify the outcome before any retry.':'No specific request for you was reported.'}</p>`:''}
+        ${!team&&hasReview&&kind==='uncertain'?checkOnly?'<p>The original outcome is unconfirmed. QA checks evidence without repeating the work.</p>':'<p>Outcome unconfirmed. Check what finished before trying again.</p>':''}
         ${status&&j.verification?.state!=='running'?`<p>${esc(status)}</p>`:''}
         ${usage?'<p class="needs-checked">'+esc(usage)+'. A timed-out turn still counts toward the limit.</p>':''}
-        ${j.verification&&!j.reviewStale?verificationDetails(j):j.specialistWaiting?`<p>${esc(action||explain)}</p>`:hasReview?'':original}
+        ${j.verification&&!j.reviewStale?verificationDetails(j):team?'':j.specialistWaiting?`<p>${esc(action||explain)}</p>`:hasReview?'':original}
         ${prior?'':brief}
         ${waiting?'':explainButton}
         ${access&&editor?'<small>A comment here can’t grant access. Keep passwords and private links out.</small>':''}
-        ${replyFirst&&(access||hasReview)&&!proposed&&editor?`<details data-update ${draft?'open':''}><summary><strong>Share an update</strong>${icon('down')}</summary>${editor}</details>`:replyFirst?editor:''}
+        ${replyFirst&&(access||hasReview||team)&&!proposed&&editor?`<details data-update ${draft?'open':''}><summary><strong>Share an update</strong>${icon('down')}</summary>${editor}</details>`:replyFirst?editor:''}
         <div class="needs-actions">
             ${waiting?'':shortcut}
             ${j.workspaceWait?`<a class="btn small" href="#dawn/run/${encodeURIComponent(j.id)}">Check or stop run</a>`:''}
@@ -272,7 +314,7 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
             <a class="btn small" href="#record/${encodeURIComponent(j.recordId)}" target="_blank" rel="noopener">Open issue ↗</a>
         </div>
         <details ${open||kind==='review'?'open':''}><summary><strong>${esc(runAgent(j,j.agentName))} · Full report</strong>${icon('down')}</summary>
-            ${hasReview?original:''}
+            ${hasReview||team?original:''}
             ${prior?brief:''}
             <div class="needs-report">${esc(explain)}</div>
             ${waiting?explainButton+shortcut:''}
@@ -299,7 +341,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
     const drafts=new Map<string,Draft>(),sent=new Set<string>();
     const expanded=new Set<string>(),unfolded=new Set<string>();
     const deepLink=initial.attention?.find(j=>j.id===route)||
-        groups((initial.attention||[]).filter(j=>j.projectId===route),'',initial.assistant.delegated)[0]?.items[0];
+        groups((initial.attention||[]).filter(j=>j.projectId===route),'',initial.assistant.delegated,initial)[0]?.items[0];
     if(deepLink){
         current=groups([deepLink],'',initial.assistant.delegated)[0].key;
         if(deepLink.id===route&&!individual(deepLink,initial.assistant.delegated)){
@@ -308,8 +350,8 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         }
     }
     const items=()=> (g.attention||[]).filter(j=>!sent.has(token(j)));
-    const visible=()=>groups(items().filter(j=>(filter==='all'||(filter==='review'?j.state==='review':j.state!=='review'))&&
-        [j.projectName,j.title,j.key,j.agentName,j.text,j.verification?.state==='waiting'?j.verification.action:''].join(' ').toLowerCase().includes(query)),combined,g.assistant.delegated);
+    const visible=()=>groups(items().filter(j=>(filter==='all'||(filter==='team'?!needsMember(j,g):filter==='member'?needsMember(j,g):filter==='review'?j.state==='review':j.state!=='review'))&&
+        [j.projectName,j.title,j.key,j.agentName,j.text,j.verification?.state==='waiting'?j.verification.action:''].join(' ').toLowerCase().includes(query)),combined,g.assistant.delegated,g);
     let all:Group[]=[],group:Group|undefined,eligible:Attention[]=[],draft:Draft|undefined;
     const checked=()=>eligible.filter(j=>draft?.selected.has(token(j)));
     const forDawn=()=>{
@@ -318,7 +360,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         const remaining=jobs.filter(j=>!j.brief||!pending(j)&&j.brief.state!=='done');
         return remaining.slice(0,briefLimit);
     };
-    root.innerHTML=`<section class="needs" aria-label="Needs you"><div data-needs-status role="status"></div>
+    root.innerHTML=`<section class="needs" aria-label="${inboxName(g)}"><div data-needs-status role="status"></div>
         <div class="needs-layout"><aside><label>${icon('search')}<input type="search" aria-label="Search assignments" placeholder="Search projects or issues"></label>
         <div data-needs-filters></div><div data-needs-list></div></aside><div class="needs-main" tabindex="-1"></div></div></section>`;
     root.scrollTop=0;
@@ -331,6 +373,9 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
     let order:string[]=[];
     function render(step:'open'|'advance'|'refresh'='refresh'){
         const rows=items(),decisions=decisionCount(g),delegated=g.assistant.delegated;
+        if(!teamInbox(g)&&(filter==='team'||filter==='member'))filter='all';
+        if(teamInbox(g)&&(filter==='review'||filter==='blocked'))filter='all';
+        el.setAttribute('aria-label',inboxName(g));
         all=visible();
         el.classList.toggle('delegated',!!delegated);
         if(delegated&&step==='open')order=all.map(b=>b.key);
@@ -339,18 +384,20 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         status.innerHTML=`${receipt?`<p>${icon('checkCircle')}${esc(receipt)}</p>`:''}${problem?`<p role="alert">${esc(problem)}</p>`:''}
             ${decisions?`<a href="#decisions">${icon('decisions')}${qty(decisions,'decision')} waiting · Answer now ${icon('arrow')}</a>`:''}
             ${settingsInList?'':delegationNotice(g)}`;
-        el.querySelector('[data-needs-filters]')!.innerHTML=[['all','All',rows.length],['blocked','Stopped',rows.filter(j=>j.state!=='review').length],
-            ['review','Review',rows.filter(j=>j.state==='review').length]].map(([key,title,n])=>
+        const team=teamInbox(g)?rows.filter(j=>!needsMember(j,g)).length:0;
+        const filters=teamInbox(g)?[['all','All',rows.length],['member','For you',rows.length-team],['team','Team',team]]:
+            [['all','All',rows.length],['blocked','Stopped',rows.filter(j=>j.state!=='review').length],['review','Review',rows.filter(j=>j.state==='review').length]];
+        el.querySelector('[data-needs-filters]')!.innerHTML=filters.map(([key,title,n])=>
                 `<button data-filter="${key}" aria-pressed="${filter===key}">${title} ${n}</button>`).join('')+(settingsInList?delegationNotice(g):'');
         group=all.find(b=>b.key===current)||(!delegated||step==='open'?all[0]:undefined);
         current=group?.key||'';
         list.innerHTML=all.map((b,i)=>{
             if(individual(b.items[0],delegated)){
                 const j=b.items[0];
-                const note=reviewStatus(j)||(j.verification?verificationLabels[j.verification.state]:delegated&&suggestedUpdate(j)?'Suggested reply':
+                const note=teamInbox(g)&&!needsMember(j,g)?'Team · '+(runAgent(j,j.agentName)||'Assigned agent')+' · '+teamStatus(j):reviewStatus(j)||(j.verification?verificationLabels[j.verification.state]:delegated&&suggestedUpdate(j)?'Suggested reply':
                     pending(j)?'Preparing brief':j.brief?.state==='done'?'Brief ready':'');
                 return `<button data-needs-group="${esc(b.key)}" aria-current="${current===b.key}">
-                    <span><em>${esc(b.project)} · ${esc(j.key)}</em><strong>${esc(j.title)}</strong>${note?`<small>${note}</small>`:''}</span></button>`;
+                    <span><em>${esc(b.project)} · ${esc(j.key)}</em><strong>${esc(j.title)}</strong>${note?`<small>${esc(note)}</small>`:''}</span></button>`;
             }
             const note=b.items.some(pending)?'Preparing brief':b.items.some(j=>j.brief?.state==='done')?'Brief ready':
                 !i&&all.length>1&&reach(b)>1?'Suggested first':'';
@@ -391,7 +438,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         const canAsk=g.assistant.paired&&g.assistant.connected&&kind!=='connection';
         if(singleTask){
             const j=jobs[0];
-            main.innerHTML=nav+`<section data-job="${esc(j.id)}">${exceptionDetail(j,shortcut,expanded.has(token(j)),draft?.body,rows,canAsk)}</section>`;
+            main.innerHTML=nav+`<section data-job="${esc(j.id)}">${exceptionDetail(j,shortcut,expanded.has(token(j)),draft?.body,rows,canAsk,g)}</section>`;
             sync();
             return;
         }
@@ -610,7 +657,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         if(signal.aborted)return;
         const same=JSON.stringify(next.attention)===JSON.stringify(g.attention)&&decisionCount(next)===decisionCount(g)&&
             next.assistant.connected===g.assistant.connected&&next.assistant.paired===g.assistant.paired&&
-            next.assistant.delegated===g.assistant.delegated&&next.assistant.mode===g.assistant.mode;
+            next.dawnCoordinates===g.dawnCoordinates&&next.assistant.delegated===g.assistant.delegated&&next.assistant.mode===g.assistant.mode;
         g=next;
         if(same||busy)return;
         const active=document.activeElement,writing=active instanceof HTMLTextAreaElement&&main.contains(active);

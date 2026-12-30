@@ -35,6 +35,8 @@ func TestBrowserDecisions(t *testing.T) { runBrowserFixture(t, "decisions") }
 
 func TestBrowserLinkedReview(t *testing.T) { runBrowserFixture(t, "linked-review") }
 
+func TestBrowserTaskFiles(t *testing.T) { runBrowserFixture(t, "task-files") }
+
 func TestBrowserDecisionInbox(t *testing.T) { runBrowserFixture(t, "decision-inbox") }
 
 func TestBrowserSpecialistHiring(t *testing.T) { runBrowserFixture(t, "specialist-hiring") }
@@ -143,7 +145,9 @@ func runBrowserFixture(t *testing.T, flow string) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), deadline)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, "node", "-e", browserScript, module, origin, viewport, screenshots, flow)
+			// A single script argument can exceed the platform's argument size limit.
+			cmd := exec.CommandContext(ctx, "node", "-", module, origin, viewport, screenshots, flow)
+			cmd.Stdin = strings.NewReader(browserScript)
 			out, e := cmd.CombinedOutput()
 			t.Logf("%s", out)
 			if e != nil {
@@ -154,7 +158,7 @@ func runBrowserFixture(t *testing.T, flow string) {
 }
 
 const browserScript = `
-const [mod,base,viewport,shots,flow]=process.argv.slice(1)
+const [mod,base,viewport,shots,flow]=process.argv.slice(2)
 const {chromium,request}=require(mod)
 const assert=require('node:assert/strict')
 const mobile=viewport==='mobile'
@@ -1507,6 +1511,171 @@ const mobile=viewport==='mobile'
    await snapshot('resumed-decisions')
    assert.deepEqual(errors,[])
  }
+ const taskFiles=async()=>{
+   const fs=require('node:fs'),path=require('node:path')
+   await connectStudio()
+   const {id}=await page.evaluate(async()=>{
+     const {command}=await import('/assets/api.js')
+     const boot=await fetch('/api/v1/bootstrap').then(r=>r.json())
+     const baseId=boot.bases.find(b=>b.name==='Atlas').id
+     return command('records.save',{baseId,kind:'task',title:'Review color samples',status:'backlog',priority:'normal'})
+   })
+   const editor=page.locator('dialog[open]:has(textarea[name=description])')
+   const area=editor.locator('textarea[name=description]')
+   const button=name=>editor.getByRole('button',{name,exact:true})
+   const open=async()=>{
+     await page.goto(base+'/#portfolio')
+     await page.reload()
+     await page.locator('[data-nav=dawn]').first().waitFor({state:'attached'})
+     await page.goto(base+'/#record/'+id)
+     await area.waitFor()
+   }
+   await open()
+   const ticks=String.fromCharCode(96)
+   const literal='<b id="untrusted">example</b> [javascript:void(0)]'
+   const link='https://example.invalid/sample'
+   const text=['# Color review','- Unit: *mm*','- '+ticks+'metric'+ticks,'['+link+']',literal,''].join('\n')
+   await area.fill(text)
+   await area.evaluate(el=>el.setSelectionRange(el.value.indexOf('Unit'),el.value.indexOf('Unit')+4))
+   await button('Bold').click()
+   const formatted=text.replace('Unit','**Unit**')
+   assert.equal(await area.inputValue(),formatted)
+   await area.evaluate(el=>el.setSelectionRange(el.value.length,el.value.length))
+   const pictures=await page.evaluate(()=>['red','green','blue'].map(color=>{
+     const canvas=document.createElement('canvas')
+     canvas.width=720
+     canvas.height=90
+     const c=canvas.getContext('2d')
+     const fill=c.createLinearGradient(0,0,720,0)
+     fill.addColorStop(0,color)
+     fill.addColorStop(1,'white')
+     c.fillStyle=fill
+     c.fillRect(0,0,720,90)
+     return {name:'synthetic-'+color+'.png',alt:color+' gradient',data:canvas.toDataURL('image/png').split(',')[1]}
+   }))
+   const notes={name:'Review notes – 01.txt',data:Buffer.from('Sizes in mm.\r\nBlue & green.\n').toString('base64')}
+   const place=async(file,method,skip=false)=>{
+     if(file.alt)page.once('dialog',d=>skip?d.dismiss():d.accept(file.alt))
+     if(method==='picker'){
+       const event=page.waitForEvent('filechooser')
+       await button('Attach files').click()
+       await (await event).setFiles({name:file.name,mimeType:file.alt?'image/png':'text/plain',buffer:Buffer.from(file.data,'base64')})
+     }else{
+       assert.ok(await area.evaluate((el,{method,file})=>{
+         const dt=new DataTransfer()
+         dt.items.add(new File([Uint8Array.from(atob(file.data),b=>b.charCodeAt(0))],file.name,{type:'image/png'}))
+         const opts={bubbles:true,cancelable:true}
+         const e=method==='paste'?new ClipboardEvent(method,{...opts,clipboardData:dt}):new DragEvent(method,{...opts,dataTransfer:dt})
+         return !el.dispatchEvent(e)
+       },{method,file}))
+     }
+     if(skip)await editor.getByText(/Alt text is required/).waitFor()
+     else await button('Download '+file.name).waitFor()
+   }
+   await place(pictures[0],'paste',true)
+   assert.equal(await area.inputValue(),formatted)
+   await place(pictures[0],'paste')
+   await place(pictures[1],'drop')
+   await place(pictures[2],'picker')
+   await place(notes,'picker')
+   const expected=await area.inputValue()
+   assert.equal(expected.replace(/\[\[asset:[a-f0-9]{16}\]\]/g,''),formatted)
+   const checkPreview=async()=>{
+     await editor.getByRole('heading',{name:'Color review',exact:true}).waitFor()
+     assert.equal(await editor.locator('li strong').innerText(),'Unit')
+     assert.equal(await editor.locator('li em').innerText(),'mm')
+     assert.equal(await editor.locator('li code').innerText(),'metric')
+     assert.equal(await editor.locator('a[href="'+link+'"]').getAttribute('rel'),'noreferrer noopener')
+     assert.equal(await editor.locator('#untrusted,a[href^="javascript:"]').count(),0)
+     assert.ok((await editor.innerText()).includes(literal))
+     await editor.locator('img[src^="data:image/png;base64,"]').nth(2).waitFor()
+     for(const file of pictures){
+       const img=editor.getByRole('img',{name:file.alt,exact:true})
+       await img.waitFor()
+       assert.ok(await img.evaluate(async (el,data)=>{
+         await el.decode()
+         const box=el.getBoundingClientRect()
+         return el.naturalWidth===720 && box.width>0 && box.x>=0 && box.right<=innerWidth+1 &&
+           el.src==='data:image/png;base64,'+data
+       },file.data))
+     }
+     assert.ok(await editor.locator('.dialog-body').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+   }
+   await checkPreview()
+   const save=page.waitForResponse(r=>r.url().endsWith('/commands/requests.execute')&&r.request().postDataJSON().operation==='records.save')
+   await editor.locator('[data-save]').click()
+   const reply=await save
+   assert.equal(reply.status(),200)
+   const {result:saved}=await reply.json()
+   await editor.waitFor({state:'detached'})
+   await open()
+   assert.equal(await area.inputValue(),expected)
+   if(mobile)await page.setViewportSize({width:360,height:740})
+   await checkPreview()
+   await button('Download '+pictures[1].name).scrollIntoViewIfNeeded()
+   await snapshot('task-files')
+   let downloads=0
+   page.on('download',()=>downloads++)
+   for(const file of [...pictures,notes]){
+     const event=page.waitForEvent('download')
+     const control=button('Download '+file.name)
+     if(mobile)await control.tap()
+     else await control.click()
+     const download=await event
+     assert.equal(download.suggestedFilename(),file.name)
+     const dir=fs.mkdtempSync(path.join(shots,'download-'))
+     const target=path.join(dir,download.suggestedFilename())
+     await download.saveAs(target)
+     assert.deepEqual(fs.readdirSync(dir),[file.name])
+     assert.ok(fs.lstatSync(target).isFile())
+     assert.equal(fs.readFileSync(target).toString('base64'),file.data)
+     fs.unlinkSync(target)
+     fs.rmdirSync(dir)
+   }
+   assert.equal(downloads,4)
+   // Existing attachments count towards the quota even after a hard reload.
+   const picker=page.waitForEvent('filechooser')
+   await button('Attach files').click()
+   await (await picker).setFiles({name:'one-mib.bin',mimeType:'application/octet-stream',buffer:Buffer.alloc(1024*1024)})
+   await editor.getByText(/Files exceed 1 MiB/).waitFor()
+   assert.equal(await area.inputValue(),expected)
+   // A concurrent edit invalidates the displayed version for fresh downloads.
+   await page.evaluate(async record=>(await import('/assets/api.js')).command('records.save',
+     {...record,title:'Updated color samples'}),saved)
+   await button('Download '+notes.name).click()
+   await editor.getByText(/File unavailable/).waitFor()
+   assert.equal(downloads,4)
+   // A large synthetic image can only become a smaller JPEG after confirmation.
+   const prompts=[]
+   const resize=async d=>{
+     prompts.push(d.type())
+     if(d.type()==='prompt')await d.accept('Noise sample')
+     else await d.accept()
+   }
+   page.on('dialog',resize)
+   const original=await area.evaluate(async el=>{
+     const canvas=document.createElement('canvas')
+     canvas.width=800
+     canvas.height=600
+     const c=canvas.getContext('2d')
+     const pixels=c.createImageData(800,600)
+     for(let i=0;i<pixels.data.length;i+=65536)crypto.getRandomValues(pixels.data.subarray(i,i+65536))
+     c.putImageData(pixels,0,0)
+     const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
+     const dt=new DataTransfer()
+     dt.items.add(new File([png],'noise.png',{type:'image/png'}))
+     el.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}))
+     return png.size
+   })
+   assert.ok(original>1024*1024)
+   await button('Download noise-review.jpg').waitFor()
+   page.off('dialog',resize)
+   assert.deepEqual(prompts,['prompt','confirm'])
+   const resized=await editor.getByRole('img',{name:'Noise sample'}).getAttribute('src')
+   assert.match(resized,/^data:image\/jpeg;base64,/)
+   assert.ok(Buffer.from(resized.split(',')[1],'base64').length<1024*1024/3)
+   assert.deepEqual(errors,[])
+ }
  const linkedReview=async()=>{
    const {claim,state,finish}=await connectStudio()
    const boot=await page.evaluate(()=>fetch('/api/v1/bootstrap').then(r=>r.json()))
@@ -2102,6 +2271,7 @@ const mobile=viewport==='mobile'
    if(flow==='delegation')return await delegation()
    if(flow==='attention')return await attention()
    if(flow==='work-activity')return await workActivity()
+   if(flow==='task-files')return await taskFiles()
    if(flow==='linked-review')return await linkedReview()
    if(flow==='decision-inbox')return await decisionInbox()
    if(flow==='dawn')return await dawnProject()

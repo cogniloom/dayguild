@@ -263,7 +263,7 @@ function idleHint(g:Guild) {
     if(recovery)return recoveryHint(recovery);
     const counts=g.assignmentCounts;
     if(!counts)return '';
-    if(g.attention?.length)return 'Open Needs you to see what’s still missing.';
+    if(g.attention?.length)return g.dawnCoordinates&&a.delegated?'Open the task inbox for requests and team follow-ups.':'Open Needs you to see what’s still missing.';
     if(a.delegated)return autonomyReady(g)?'Dawn handles eligible blockers and independent reviews.':'Delegated reviews require autonomy on a connected runner.';
     if(counts.blocked)return 'If an agent needs evidence, add the missing details in a task comment.';
     if(counts.uncertain||counts.failed)return 'Check the last result before retrying a task.';
@@ -302,7 +302,7 @@ export function runOverview(g:Guild){
     const item=current||next;
     const focus=item?.kind==='task';
     const text=focus?item.input:item?.kind;
-    const hint=current?.activity?.message||current?.text||(current?'':next?queueReason(g,next):checks?'See Needs you for each report.':idleHint(g));
+    const hint=current?.activity?.message||current?.text||(current?'':next?queueReason(g,next):checks?(g.dawnCoordinates&&g.assistant.delegated?'See the task inbox for each report.':'See Needs you for each report.'):idleHint(g));
     const summary=!item&&assignmentSummary(g);
     const steps=current?.activity?.plan||[];
     const complete=steps.filter(step=>step.status==='completed').length;

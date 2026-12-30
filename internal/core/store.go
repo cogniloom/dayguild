@@ -30,6 +30,7 @@ type Store struct {
 	subs            map[chan int64]struct{}
 }
 type Tx struct {
+	uploads          map[string][]preparedTaskFile
 	reviewCharges    map[localReviewSource]int
 	verificationOnly bool // A read-only QA result must not wake writable follow-ups.
 
@@ -82,6 +83,8 @@ func openStore(path string, key []byte) (*Store, error) {
 			`CREATE INDEX IF NOT EXISTS jobs_owner_state ON background_jobs(actor,state,seq DESC)`,
 			`CREATE INDEX IF NOT EXISTS jobs_due ON background_jobs(state,due_at,seq)`,
 			`CREATE INDEX IF NOT EXISTS jobs_lease ON background_jobs(state,lease_until)`,
+			`CREATE TABLE IF NOT EXISTS task_files (base TEXT NOT NULL, record TEXT NOT NULL, token TEXT NOT NULL, name TEXT NOT NULL, alt TEXT NOT NULL, media TEXT NOT NULL, size INTEGER NOT NULL, pixels INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(record,token))`,
+			`CREATE INDEX IF NOT EXISTS task_file_sizes ON task_files(base,size)`,
 			`CREATE TABLE IF NOT EXISTS entities (kind TEXT NOT NULL,id TEXT NOT NULL,json TEXT NOT NULL CHECK(json_valid(json)),PRIMARY KEY(kind,id))`,
 			`CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY,value TEXT NOT NULL)`,
 			`CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY,entity_id TEXT NOT NULL,at TEXT NOT NULL,json TEXT NOT NULL)`,
@@ -245,6 +248,11 @@ func (s *Store) Write(p Principal, fn func(*Tx) error) error {
 		for _, k := range keys {
 			kind, id := splitKey(k)
 			v := tx.changes[k]
+			if kind == "record" {
+				if err := tx.syncTaskFiles(c, id, v); err != nil {
+					return err
+				}
+			}
 			if v == nil {
 				if e := c.Exec(`DELETE FROM entities WHERE kind=? AND id=?`, kind, id); e != nil {
 					return e

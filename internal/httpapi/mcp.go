@@ -89,8 +89,8 @@ var operations = []operation{
 	}{}, []string{"kind", "name", "prefix"}},
 	{"bases.save", "Create or update an entire base schema. Existing records prevent unsafe field, status or type deletion. Preserve id, version and paused when editing. Change paused only at the user’s request.", "write", core.Base{}, []string{"name", "kind", "prefix", "color", "currency", "statuses", "types", "fields"}},
 	{"records.list", "Query the same underlying records used by all views. Supports typed filters, search, sorting and pagination (maximum 2000). Summary totals cover all matches; record rows are paginated.", "read", core.Query{}, nil},
-	{"records.get", "Get a record with calculated fields, dependencies, comments, time entries and audit activity.", "read", byID{}, []string{"id"}},
-	{"records.save", "Create or replace a record. Read first, preserve all fields, and include its current version for updates. Estimate leaf tasks only; parent effort rolls up. No update is silently merged.", "write", core.Record{}, []string{"baseId", "title", "kind", "status", "priority"}},
+	{"records.get", "Get a record with calculated fields, dependencies, comments, time entries and audit activity. files lists description attachments. Supply file token to include base64 data.", "read", core.TaskRead{}, []string{"id"}},
+	{"records.save", "Create or replace a record. Read first, preserve all fields, and include its current version for updates. Estimate leaf tasks only; parent effort rolls up. For attachments put [[asset:TOKEN]] in description and supply uploads with matching token (16 lowercase hex digits), name and base64 data. Add alt for inline JPEG/PNG. Use one reference per file. Max 12 files, 1 MiB and 12 megapixels total per task. Keep tokens to retain files. Use # heading, - list, **bold**, *italic*, backtick code and [https://example.org] links.", "write", core.TaskSave{}, []string{"baseId", "title", "kind", "status", "priority"}},
 	{"records.archive", "Archive or restore a record and its descendants without deleting data. Requires its current version.", "write", struct {
 		ID       string `json:"id"`
 		Version  int64  `json:"version"`
