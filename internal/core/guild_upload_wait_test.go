@@ -34,7 +34,7 @@ func waitUpload(r Record, token string) TaskSave {
 func checkUploadWait(t *testing.T, s *Service, r *Record, src *GuildJob, ready bool) *GuildJob {
 	t.Helper()
 	row := readAttention(t, s, admin, 1)[0]
-	if row.ID == src.ID || row.RecordVersion != r.Version || row.State != "blocked" || row.Key != r.Key || row.Text == "" {
+	if row.ID == src.ID || row.RecordVersion != r.Version || row.State != src.State || row.Key != r.Key || row.Text == "" {
 		t.Fatal("lost the wait on the new revision")
 	}
 	next := readAutonomous(t, s, row.ID)
@@ -173,6 +173,57 @@ func TestUploadWaitNoNewAuthority(t *testing.T) {
 				t.Fatal("new wait disappeared")
 			}
 			runnerClaim(t, s, "worker", idleOptions(), "")
+		})
+	}
+}
+
+func TestUploadAfterInterruption(t *testing.T) {
+	for _, mode := range []string{"evidence", "internal", "legacy", "hold", "reply", "spent", "changed", "revoked", "during review"} {
+		t.Run(mode, func(t *testing.T) {
+			f := checkoutReviewFixture(t, "interrupted")
+			changeRecovery(t, f.s, f.src.ID, func(j *GuildJob) {
+				switch mode {
+				case "internal":
+					j.InternalRequest = "Prior private question."
+				case "legacy":
+					j.DelegationVersion = 0
+				case "hold":
+					j.Text = "Do not review."
+				case "reply":
+					j.DecisionFrom = "earlier"
+				case "spent":
+					j.PriorTurns = 8 - j.Turns
+				}
+			})
+			original := readAutonomous(t, f.s, f.src.ID)
+			first := waitUpload(*f.r, "fedcba9876543210")
+			if mode == "changed" {
+				first.Title += " with a new goal"
+			}
+			if mode == "revoked" {
+				setHiringDelegation(t, f.s, false, 1)
+			}
+			ready := mode == "evidence" || mode == "during review"
+			saved := call(t, f.s, "records.save", first).(*Record)
+			next := checkUploadWait(t, f.s, saved, original, ready)
+			saved = call(t, f.s, "records.save", waitUpload(*saved, "0123456789abcdef")).(*Record)
+			next = checkUploadWait(t, f.s, saved, next, ready)
+			if next.State != "uncertain" || next.InternalRequest != "" || next.DecisionFrom != "" || next.Activity != nil || next.ThreadID != "" {
+				t.Fatal("lost the interruption or imported private work")
+			}
+			if ready {
+				job := runnerClaim(t, f.s, "worker", f.proof(), "chat")
+				verifyInterruptedFiles(t, f, saved, job, mode == "during review")
+			} else if next.DelegationVersion != 0 && mode != "spent" {
+				t.Fatal("unexpected grant")
+			}
+			runnerClaim(t, f.s, "worker", f.proof(), "")
+			if !reflect.DeepEqual(original, readAutonomous(t, f.s, original.ID)) {
+				t.Fatal("modified original run")
+			}
+			if (detail(t, f.s, saved.ID).Progress == 100) != (mode == "evidence") {
+				t.Fatal("unexpected closure")
+			}
 		})
 	}
 }

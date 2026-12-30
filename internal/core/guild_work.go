@@ -31,6 +31,7 @@ type GuildJob struct {
 	RepairCheck                          string              `json:",omitempty"`
 	RepairEvidenceOnly                   bool                `json:",omitempty"`
 	VerificationInputs                   map[string]string   `json:",omitempty"`
+	VerificationDisplay                  map[string]string   `json:",omitempty"`
 	InterruptedAdvice                    bool                `json:",omitempty"`
 	VerificationOf                       string              `json:",omitempty"`
 	Verifications                        []guildVerification `json:",omitempty"`

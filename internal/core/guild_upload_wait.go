@@ -33,18 +33,24 @@ func (t *Tx) retainUploadWait(old, r *Record, files []preparedTaskFile) error {
 	}
 	jobs := all[GuildJob](t, guildRun)
 	src := decisionCandidates(jobs)[decisionAssignment{r.ID, r.Assignees[0]}]
-	if src == nil || src.State != "blocked" || src.SourceVersion != old.Version || !src.AwaitEvidence ||
+	if src == nil || src.SourceVersion != old.Version ||
+		src.State != "uncertain" && (src.State != "blocked" || !src.AwaitEvidence) ||
 		src.Turns == 0 && src.UploadFrom == "" || src.Lease != "" || src.WaitingForBackground ||
 		src.Question != nil || src.Pending != nil || src.Decision != nil || src.Hire != nil ||
 		decisionForRecord(src, old) != nil || src.TokenID != "" || src.TokenScope != "" {
 		return nil
 	}
 	next := assignmentJob(src.Owner, r, src.AgentID)
-	next.State, next.UploadFrom = "blocked", src.ID
+	// Keep an interruption visible across successive uploads. QA must still
+	// reconcile possible effects and a comment must never replay the work.
+	next.State, next.UploadFrom = src.State, src.ID
 	next.PriorTurns, next.RequireReview = t.localReviewTurns(src), src.RequireReview
 	next.AwaitEvidence, next.NoReplay = true, true
 	next.Trail = slices.Clone(src.Trail)
 	next.Text = "Files added. Review the current task before starting any new work."
+	if src.State == "uncertain" {
+		next.Text = "Files added after an interruption. Check what already happened before starting any new work."
+	}
 	p, err := next.actor(t)
 	if err != nil {
 		return nil
@@ -55,7 +61,8 @@ func (t *Tx) retainUploadWait(old, r *Record, files []preparedTaskFile) error {
 	a := t.personal(src.Owner)
 	if t.actor.ID == src.Owner && t.actor.TokenID == "" && t.actor.TokenScope == "" && t.actor.guildMCP == nil &&
 		src.delegated(a) && src.InstallationID != "" && src.InstallationID == a.runnerInfo(src.Runner).Target.Installation.ID &&
-		src.AgentID != "dawn" && src.Deployment == nil && !src.releaseStage() &&
+		src.AgentID != "dawn" && src.Deployment == nil && !src.releaseStage() && !src.ReleaseReview &&
+		next.PriorTurns > 0 && next.PriorTurns < 8 && t.uploadParentAllowed(src) &&
 		src.Recovery == "" && (src.RecoveryPair == "" || src.RecoveryPair == a.recoveryPairFor(src.Runner)) &&
 		src.InternalRequest == "" && src.CorrectionFrom == "" && !t.isDecisionFollowup(src) &&
 		src.CheckAfter == 0 && src.CheckCount == 0 && !src.WorkspaceChanged && t.canCoordinate(p) &&
@@ -68,14 +75,25 @@ func (t *Tx) retainUploadWait(old, r *Record, files []preparedTaskFile) error {
 		next.AutonomyEnabled, next.Runner, next.InstallationID, next.Workspace = true, src.Runner, src.InstallationID, src.Workspace
 		next.RecoveryPair = a.recoveryPairFor(src.Runner)
 		next.Text = "Files added. This version needs an independent evidence check."
+		if src.State == "uncertain" {
+			next.Text = "Files added after an interruption. Independent QA needs to check the files and reconcile any previous effects."
+		}
 	}
 	return t.put(guildRun, next)
+}
+
+func (t *Tx) uploadParentAllowed(src *GuildJob) bool {
+	if src.AutonomyFrom == "" {
+		return true
+	}
+	prev := t.autonomySource(src)
+	return prev != nil && prev.Deployment == nil && !prev.releaseStage()
 }
 
 // Check the live grant again on every read-only admission. The caller also
 // validates the current task, route, holds, existing checks and turn budget.
 func (j *GuildJob) uploadReviewReady(a *GuildPrivate) bool {
-	return j.UploadFrom != "" && j.Kind == "task" && j.State == "blocked" && j.NoReplay && j.AwaitEvidence &&
+	return j.UploadFrom != "" && j.Kind == "task" && (j.State == "blocked" || j.State == "uncertain") && j.NoReplay && j.AwaitEvidence &&
 		j.Turns == 0 && j.PriorTurns > 0 && j.PriorTurns < 8 && j.Lease == "" &&
 		j.delegated(a) && a.workspaceConnected(j.Runner) && a.runnerRecovery(j.Runner) == "ready" &&
 		j.InstallationID != "" && j.InstallationID == a.runnerInfo(j.Runner).Target.Installation.ID &&

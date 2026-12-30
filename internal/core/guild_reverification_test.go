@@ -136,3 +136,75 @@ func TestReverificationExclusions(t *testing.T) {
 		})
 	}
 }
+
+// A single QA result can satisfy an interrupted task's prerequisite while
+// the reviewer still sees it as open. Keep other waiting requests intact.
+func TestReverificationWithinMixedResult(t *testing.T) {
+	for _, scenario := range []string{"waiting", "verified", "blocked", "unrelated", "revoked"} {
+		t.Run(scenario, func(t *testing.T) {
+			s, first := hiringFixture(t, false)
+			setHiringDelegation(t, s, true, 0)
+			idleBlock(t, s)
+			desc := "Inspect the result of " + first.Key
+			if scenario == "unrelated" {
+				desc = "Inspect an unrelated result"
+			}
+			dependent := call(t, s, "records.save", Record{BaseID: first.BaseID, Kind: "task", Title: "Check downstream work", Description: desc, Status: "backlog", Priority: "normal", Assignees: []string{"writer"}}).(*Record)
+			var src *GuildJob
+			if scenario == "blocked" {
+				src = idleBlock(t, s)
+			} else {
+				job := runnerClaim(t, s, "worker", idleOptions(), "task")
+				recoveryEvent(t, s, job, codex.Event{Type: "error", Uncertain: true, Error: "interrupted"})
+				src = readAutonomous(t, s, job["id"].(string))
+			}
+			manual := parallelTask(t, s, first.BaseID)
+			idleBlock(t, s)
+			action := repairGap(manual, "Private missing document.")
+			action.Action = "Grant access to the document."
+			gap := repairGap(dependent, "Private receipt is still missing.")
+			sendVerification(t, s, verificationClaim(t, s), gap, action, verifiedFixture(first))
+			checkAdvice := func(count int) {
+				t.Helper()
+				for _, row := range readAttention(t, s, admin, count) {
+					if row.Key == manual.Key && row.Verification != nil && *row.Verification == action {
+						return
+					}
+				}
+				t.Fatal("lost the unrelated member request")
+			}
+			checkAdvice(2)
+			if scenario == "revoked" {
+				setHiringDelegation(t, s, false, 1)
+			}
+			if scenario == "unrelated" || scenario == "revoked" {
+				runnerClaim(t, s, "worker", idleOptions(), "")
+				return
+			}
+			claim := runnerClaim(t, s, "worker", idleOptions(), "chat")
+			check := readAutonomous(t, s, claim["id"].(string))
+			prompt := claim["prompt"].(string)
+			if claim["reviewOnly"] != true || claim["executionAllowed"] != nil || claim["threadId"] != "" ||
+				check.EvidenceFrom != src.ID || !check.NoReplay || len(check.BriefTargets) != 1 ||
+				!strings.Contains(prompt, dependent.Key) || strings.Contains(prompt, manual.Key) ||
+				strings.Contains(prompt, gap.Text) || strings.Contains(prompt, "private-receipt-9072") {
+				t.Fatal("expected a fresh read-only check of the dependent alone")
+			}
+			checkAdvice(2)
+			if scenario == "verified" {
+				sendVerification(t, s, claim, verifiedFixture(dependent))
+				checkAdvice(1)
+			} else {
+				sendVerification(t, s, claim, repairGap(dependent, "Still missing the receipt."))
+				checkAdvice(2)
+			}
+			if cur := readAutonomous(t, s, src.ID); cur.Version != src.Version || cur.State != src.State || cur.Turns != src.Turns {
+				t.Fatal("original task was repeated")
+			}
+			if (detail(t, s, dependent.ID).Progress == 100) != (scenario == "verified") {
+				t.Fatal("incorrect dependent outcome")
+			}
+			runnerClaim(t, s, "worker", idleOptions(), "")
+		})
+	}
+}

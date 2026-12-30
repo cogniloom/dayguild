@@ -157,6 +157,13 @@ func (t *Tx) verificationPrompt(p Principal, j *GuildJob, latest map[decisionAss
 // A closed sibling makes the original grouped report stale. Retain the
 // remaining per-issue advice only while its own inputs and access still match.
 func (t *Tx) attachVerification(p Principal, j *GuildJob, latest map[decisionAssignment]*GuildJob, current map[string]*guildAttentionDetail) {
+	// A mixed result can close a prerequisite of a waiting issue. Preserve
+	// the remaining advice against that committed state for display only.
+	if len(j.VerificationDisplay) > 0 {
+		display := *j
+		display.VerificationInputs = j.VerificationDisplay
+		j = &display
+	}
 	if !slices.ContainsFunc(j.BriefTargets, func(v attentionComment) bool { return current[v.ID] != nil }) || len(j.VerificationInputs) == 0 && t.currentBrief(p, j, latest) == "" {
 		return
 	}
@@ -322,6 +329,20 @@ func (t *Tx) finishVerification(p Principal, j *GuildJob, event codex.Event) err
 		if err != nil {
 			return err
 		}
+		// Rows follow BriefTargets, independent of the worker's result order.
+		// Capture what QA actually saw before a sibling can change its inputs.
+		waitingInputs := func(latest map[decisionAssignment]*GuildJob) map[string]string {
+			inputs := map[string]string{}
+			for i, target := range j.BriefTargets {
+				if rows[i].State == "waiting" {
+					inputs[target.ID] = t.verificationInput(p, j, target, latest)
+				}
+			}
+			return inputs
+		}
+		if len(accepted) < len(rows) {
+			j.VerificationInputs = waitingInputs(decisionCandidates(all[GuildJob](t, guildRun)))
+		}
 		t.silent = false
 		t.verificationOnly = true
 		for _, c := range accepted {
@@ -347,7 +368,9 @@ func (t *Tx) finishVerification(p Principal, j *GuildJob, event codex.Event) err
 		}
 		if len(accepted) < len(rows) {
 			j.State = "done"
-			prompt := t.verificationPrompt(p, j, decisionCandidates(all[GuildJob](t, guildRun)))
+			latest := decisionCandidates(all[GuildJob](t, guildRun))
+			j.VerificationDisplay = waitingInputs(latest)
+			prompt := t.verificationPrompt(p, j, latest)
 			j.EvidenceDigest = HashToken(j.verificationBinding(t.personal(p.ID)) + prompt)
 		}
 	}

@@ -28,7 +28,11 @@ func verifiedFixture(r *Record) guildVerification {
 
 func sendVerification(t *testing.T, s *Service, job map[string]any, results ...guildVerification) {
 	t.Helper()
-	recoveryEvent(t, s, job, codex.Event{Type: "result", ThreadID: "thread", TurnID: "checked", Activity: &codex.Activity{Status: "completed", Items: []codex.ActivityItem{{ID: "probe", Type: "mcpToolCall", Label: "artifact lookup", Status: "completed"}}}, Text: string(mustJSON(map[string]any{"results": results}))})
+	recoveryEvent(t, s, job, verificationEvent(results...))
+}
+
+func verificationEvent(results ...guildVerification) codex.Event {
+	return codex.Event{Type: "result", ThreadID: "thread", TurnID: "checked", Activity: &codex.Activity{Status: "completed", Items: []codex.ActivityItem{{ID: "probe", Type: "mcpToolCall", Label: "artifact lookup", Status: "completed"}}}, Text: string(mustJSON(map[string]any{"results": results}))}
 }
 
 func TestIndependentVerificationMixedResults(t *testing.T) {

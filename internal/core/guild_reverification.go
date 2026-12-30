@@ -76,6 +76,8 @@ func (t *Tx) idleReverification(p Principal, a *GuildPrivate, previous []*GuildJ
 			if candidate == nil || candidate.Version != target.Version || candidate.SourceVersion != target.RecordVersion || candidate.DecisionFrom != "" || t.localReviewTurns(candidate) >= 8 {
 				continue
 			}
+			// A prerequisite may have closed in this same QA response.
+			// The display snapshot was taken after applying that closure.
 			digest := old.VerificationInputs[target.ID]
 			if len(old.BriefTargets) == 1 {
 				digest = old.EvidenceDigest

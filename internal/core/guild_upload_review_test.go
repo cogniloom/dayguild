@@ -56,3 +56,37 @@ func TestUploadReviewReadsEveryNewFile(t *testing.T) {
 		})
 	}
 }
+
+func verifyInterruptedFiles(t *testing.T, f checkoutReviewCase, saved *Record, job map[string]any, revoke bool) {
+	t.Helper()
+	prompt := job["prompt"].(string)
+	if job["reviewOnly"] != true || job["executionAllowed"] == true || job["threadId"] != "" || !strings.Contains(prompt, `"interrupted":true`) || strings.Contains(prompt, "private activity") || strings.Contains(prompt, "private interrupted operation") {
+		t.Fatal("review must reconcile effects in a fresh read-only context")
+	}
+	actor, err := f.s.GuildMCPActor(job["chatMcpToken"].(string))
+	if err != nil || actor.GuildMCPWritable() {
+		t.Fatal("file reader", err)
+	}
+	var receipts []string
+	for _, token := range []string{"fedcba9876543210", "0123456789abcdef"} {
+		result, err := f.s.Execute(actor, "records.get", mustJSON(TaskRead{saved.ID, token}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		receipts = append(receipts, result.(map[string]any)["reviewReceipt"].(string))
+	}
+	if revoke {
+		setHiringDelegation(t, f.s, false, 1)
+	}
+	event := verificationEvent(guildVerification{Key: saved.Key, Version: saved.Version, State: "verified", AllCriteria: true, Text: "I inspected both reports and reconciled all prior effects.", Reference: strings.Join(receipts, ",")})
+
+	event.ID, event.Lease = job["id"].(string), job["lease"].(string)
+	if err := f.s.GuildEvent(admin.ID, "worker", event); err != nil && (!revoke || StatusOf(err) != 409) {
+		t.Fatal(err)
+	}
+	if revoke {
+		if j := readAutonomous(t, f.s, event.ID); j.State == "done" || len(j.Verifications) != 0 {
+			t.Fatal("stale upload accepted")
+		}
+	}
+}
