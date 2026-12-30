@@ -21,12 +21,12 @@ func checkTaskMetrics(t *testing.T, s *Service, p Principal, minutes, created, w
 func TestGuildTaskMetricsWorkerLifecycle(t *testing.T) {
 	s, _ := queueFixture(t, true)
 	checkTaskMetrics(t, s, admin, 1, 1, 0, 0)
-	submitQueueResult(t, s, "handoff", "reviewer")
+	recoveryEvent(t, s, claimQueueTask(t, s), codex.Event{Type: "result", Outcome: "handoff", Handoff: "reviewer", Text: queueResult})
 	checkTaskMetrics(t, s, admin, 1, 1, 1, 0)
-	submitQueueResult(t, s, "complete", "")
+	completeAutonomous(t, s, claimQueueTask(t, s), "complete", queueResult)
 	job := queueJob(t, s, "reviewer")
 	if job.LastWorkedAt == "" {
-		t.Fatal("claim did not record work")
+		t.Fatal("worker result did not record work")
 	}
 	checkTaskMetrics(t, s, admin, 1, 1, 1, 0)
 	if _, err := s.GuildAction(admin, "job", GuildAction{ID: job.ID, Action: "approve"}); err != nil {
@@ -56,7 +56,9 @@ func TestGuildTaskMetricsWaitingAndRetry(t *testing.T) {
 		checkTaskMetrics(t, s, admin, 1, 1, 0, 0)
 		checkTaskMetrics(t, s, admin, 5, 1, 1, 0)
 	}
-	claimQueueTask(t, s)
+	retry := claimQueueTask(t, s)
+	checkTaskMetrics(t, s, admin, 1, 1, 0, 0)
+	recoveryEvent(t, s, retry, codex.Event{Type: "progress", ThreadID: "fresh", TurnID: "new-turn"})
 	checkTaskMetrics(t, s, admin, 1, 1, 1, 0)
 }
 

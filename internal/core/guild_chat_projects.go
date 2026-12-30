@@ -29,6 +29,8 @@ type dawnProject struct {
 }
 
 type dawnIssue struct {
+	MemberPickup *guildPickup `json:"memberPickup,omitempty"`
+
 	Version                    int64  `json:"version,omitempty"`
 	MemberToolsCompleted       int    `json:"memberToolsCompleted,omitempty"`
 	MemberQAReceipt            bool   `json:"memberQAReceipt,omitempty"`
@@ -254,12 +256,18 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 				continue
 			}
 			row.MemberRun = run.State
+			row.MemberPickup = run.visiblePickup()
 			row.MemberToolsCompleted = run.completedTools()
 			row.MemberQAReceipt = run.State == "done" && run.AutonomyRole == "qa" && len(run.Verifications) > 0
 			row.MemberRunNeeds = ""
 			switch {
 			case run.Question != nil || run.State == "blocked" && decisionForRecord(run, r) != nil:
 				row.MemberRunNeeds = "decision"
+			case run.State == "running" && (row.MemberPickup == nil || row.MemberPickup.TurnStartedAt == ""):
+				row.MemberRunNeeds = "worker confirmation"
+				if row.MemberPickup != nil && row.MemberPickup.ReadyAt != "" {
+					row.MemberRunNeeds = "turn start"
+				}
 			case run.State == "queued" && run.InstallationID != "" && run.pinnedOffline(view.unrestricted().personal(view.reader.ID)):
 				row.MemberRunNeeds = "offline"
 			case run.State == "failed" || run.State == "uncertain":

@@ -149,7 +149,18 @@ func (s *Service) GuildActivity(p Principal) (guildActivity, error) {
 				continue
 			}
 			if j.AutonomyRole == "" && j.RepairFrom == "" && j.RecoveryFrom == "" && j.EvidenceFrom == "" && j.DecisionFrom == "" {
-				add(*base, "assigned-"+j.ID, j.CreatedAt, actor, "received an assignment", "assignment")
+				add(*base, "assigned-"+j.ID, j.CreatedAt, actor, "was assigned the task", "assignment")
+			}
+			if pickup := j.visiblePickup(); pickup != nil {
+				// Keep the latest pickup stage separate from completed work.
+				switch {
+				case pickup.TurnStartedAt != "":
+					add(*base, "started-"+j.ID, pickup.TurnStartedAt, actor, "started a Codex turn", "update")
+				case pickup.ReadyAt != "":
+					add(*base, "ready-"+j.ID, pickup.ReadyAt, actor, "confirmed the worker was ready", "update")
+				default:
+					add(*base, "claimed-"+j.ID, pickup.ClaimedAt, "Dayguild", "reserved a worker for "+actor, "update")
+				}
 			}
 			if len(j.Verifications) > 0 && j.AutonomyRole == "qa" && j.State == "done" {
 				add(*base, "verified-"+j.ID, j.CreatedAt, actor, "verified the result", "work")

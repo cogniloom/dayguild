@@ -24,11 +24,16 @@ func guildTaskKind(kind string) bool {
 }
 
 func (j *GuildJob) workedDuring(start, end time.Time) bool {
-	if j.activelyWorking(end.Unix()) {
+	if j.confirmedWorking(end.Unix()) {
 		return true
 	}
 	stamp := j.LastWorkedAt
 	if stamp == "" {
+		// New claims have explicit pickup evidence. Do not fall back to
+		// inferring work from the lease deadline for these assignments.
+		if j.Pickup != nil {
+			return false
+		}
 		// Before LastWorkedAt, the 920-second deadline was set only on
 		// claim. A cancellation, retry or approval could update UpdatedAt
 		// without a worker ever touching the task again.

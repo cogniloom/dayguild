@@ -1,6 +1,7 @@
 import { openDecision } from './decisions.js';
 import { guild } from './guild.js';
 import { guideCoordinator } from './guild-delegation.js';
+import { addInactivityControl } from './guild-inactivity.js';
 import { runLabel, queueReason } from './guild-runs.js';
 import { coordinationHint, runAgent } from './guild-state.js';
 import { command } from './api.js';
@@ -158,6 +159,8 @@ export async function openRecordEditor(ctx: UIContext, id?: string, defaults: Pa
             summary.textContent = 'Project visibility changed. Reopen the picker to see available items.';
     });
     applyFieldControls(form, detail?.record.fieldAccess);
+    if (detail && !readonly && guild?.owner && base.statuses.some(s => s.id === r.status && s.category !== 'done'))
+        addInactivityControl(form, r, ctx.boot.resources);
     if (!readonly && guild?.dawnCoordinates)
         guideCoordinator(form, !!detail && r.kind !== 'decision' && !!r.assignees?.includes('dawn'));
     if(detail && guild){

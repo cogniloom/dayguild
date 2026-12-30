@@ -208,10 +208,13 @@ function jobCard(g:Guild, ctx:UIContext, job:Guild['jobs'][number]) {
     const retry = !job.coordinationHeld&&!recovering&&!job.superseded&&!decision&&['failed','blocked','cancelled','uncertain'].includes(job.state);
     const thread=g.threads?.find(t=>t.id===job.conversationId);
     const reason=queueReason(g,job);
+    const pickup=job.pickup;
+    const stages=pickup?[['Claimed',pickup.claimedAt],['Worker ready',pickup.readyAt],['Codex started',pickup.turnStartedAt]]:[];
     return `<article class="g-card" data-run="${esc(job.id)}" tabindex="-1">
         <div class="g-line">${job.autonomyRole==='dawn'||!job.autonomyRole&&(job.agentId==='dawn'||job.kind==='chat')?portrait(jobExpression(job)):''}<strong>${esc(runAgent(job,agent?.name||job.kind))}</strong>
         ${thread?`<span class="g-tag">${esc(thread.name||'Untitled chat')}${thread.active?' · Current':''}</span>`:''}
         <span class="g-tag g-state-${esc(job.state)}">${esc(runLabel(job))}</span><small>Updated ${when(job.updatedAt||job.at)}</small></div>
+        ${pickup?`<small>${stages.map(([label,at])=>at?`${label} <time datetime="${esc(at)}">${esc(new Date(at).toLocaleTimeString())}</time>`:'').filter(Boolean).join(' · ')}</small>`:''}
         ${job.model?`<small>${esc(job.model)}${job.effort?' · '+esc(job.effort)+' reasoning':''}</small>`:''}
         ${job.input&&!waiting(job)?`<p class="g-input">${esc(job.input)}</p>`:''}
         ${job.recoveryCount?`<small>Recovery attempt ${esc(job.recoveryCount)} of 3</small>`:''}

@@ -39,6 +39,8 @@ func TestBrowserDecisionInbox(t *testing.T) { runBrowserFixture(t, "decision-inb
 
 func TestBrowserSpecialistHiring(t *testing.T) { runBrowserFixture(t, "specialist-hiring") }
 
+func TestBrowserInactivity(t *testing.T) { runBrowserFixture(t, "inactivity") }
+
 func TestBrowserAutomaticRecovery(t *testing.T) { runBrowserFixture(t, "recovery") }
 
 func TestBrowserAttentionVolume(t *testing.T) { runBrowserFixture(t, "attention-volume") }
@@ -617,6 +619,54 @@ const mobile=viewport==='mobile'
    assert.equal(resume.threadId,threadId)
    await post('worker/event',{id:resume.id,lease:resume.lease,type:'thread',threadId},token)
    await history()
+   assert.deepEqual(errors,[])
+ }
+ const inactivity=async()=>{
+   await connectStudio()
+   const {id,owner,target}=await page.evaluate(async()=>{
+     const {command}=await import('/assets/api.js')
+     const boot=await fetch('/api/v1/bootstrap').then(r=>r.json())
+     const agent=name=>boot.resources.find(r=>r.name===name).id
+     const row=await command('records.save',{baseId:boot.bases.find(b=>b.kind==='project').id,kind:'task',
+       status:'backlog',priority:'normal',title:'Review a draft',assignees:[agent('Leo')]})
+     return {id:row.id,owner:agent('Leo'),target:agent('Iris')}
+   })
+   await page.reload()
+   await page.goto(base+'/#record/'+id)
+   const button=page.getByRole('button',{name:'Inactivity reassignment'})
+   const editor=page.locator('dialog[open]').filter({has:page.locator('select[name=target]')})
+   const open=async()=>{
+     await button.click()
+     await editor.waitFor()
+     assert.equal(await editor.locator('option[value=dawn],option[value="'+owner+'"]').count(),0)
+   }
+   const save=async()=>{
+     const response=page.waitForResponse(r=>r.url()===base+'/guild/inactivity')
+     await editor.getByRole('button',{name:'Save rule'}).click()
+     assert.equal((await response).status(),200)
+     await editor.waitFor({state:'detached'})
+   }
+   await open()
+   await editor.getByText('Rule disabled').waitFor()
+   await editor.locator('select[name=target]').selectOption(target)
+   await editor.locator('input[name=count]').fill('2')
+   await editor.locator('select[name=unit]').selectOption('hours')
+   await save()
+   await open()
+   assert.match(await editor.innerText(),/Next reassignment/)
+   assert.equal(await editor.locator('input[name=count]').inputValue(),'2')
+   assert.equal(await editor.locator('select[name=unit]').inputValue(),'hours')
+   assert.equal(await editor.locator('select[name=target]').inputValue(),target)
+   await editor.evaluate(el=>Promise.all(el.getAnimations().map(anim=>anim.finished)))
+   await snapshot('inactivity')
+   await editor.locator('select[name=unit]').selectOption('days')
+   await save()
+   await open()
+   assert.equal(await editor.locator('select[name=unit]').inputValue(),'days')
+   await editor.locator('select[name=target]').selectOption('')
+   await save()
+   await open()
+   await editor.getByText('Rule disabled').waitFor()
    assert.deepEqual(errors,[])
  }
  const specialistHiring=async()=>{
@@ -1283,6 +1333,16 @@ const mobile=viewport==='mobile'
    await counts(0,0)
    const worker=await claim()
    assert.equal(JSON.parse(worker.prompt).agent,'Leo')
+   const ids={id:worker.id,lease:worker.lease,threadId:'fixture-thread',turnId:'fixture-turn'}
+   const progress=data=>post('worker/event',{...ids,type:'progress',interactive:true,...data},token)
+   await post('worker/event',{id:worker.id,lease:worker.lease,type:'heartbeat'},token)
+   await panel.getByText('Waiting for worker confirmation').waitFor()
+   await counts(0,0)
+   await metrics(2,0,0)
+   await progress({turnId:'',interactive:false})
+   await panel.getByText('Worker ready · waiting for Codex').waitFor()
+   await counts(0,0)
+   await progress({})
    await counts(1,1)
    await metrics(2,1,0)
    assert.equal(await active.getAttribute('data-active-run'),worker.id)
@@ -1306,8 +1366,6 @@ const mobile=viewport==='mobile'
    await page.waitForURL(base+'/#dawn/activity')
    await counts(1,1)
    // Paused for input is still state=running on the worker, but not active work.
-   const ids={id:worker.id,lease:worker.lease,threadId:'fixture-thread',turnId:'fixture-turn'}
-   const progress=data=>post('worker/event',{...ids,type:'progress',interactive:true,...data},token)
    await progress({question:{requestId:'shift',questions:[{id:'slot',header:'Schedule',question:'Tried: Checked the rota.\nOnly you: Your availability is private.\nQuestion: Which shift?',isOther:true}]}})
    await counts(0,0)
    const waiting=(await state()).jobs.find(j=>j.id===worker.id)
@@ -1327,6 +1385,7 @@ const mobile=viewport==='mobile'
    await call('chat',{text:'Help with the event plans'})
    const chat=await claim()
    assert.equal(chat.kind,'chat')
+   await post('worker/event',{id:chat.id,lease:chat.lease,type:'progress',threadId:'chat-thread',turnId:'chat-turn'},token)
    await counts(1,0)
    await metrics(2,1,1)
    assert.match(await active.innerText(),/Dawn/)
@@ -2032,6 +2091,7 @@ const mobile=viewport==='mobile'
    if(flow==='paused-prerequisite')return await pausedPrerequisite()
    if(flow==='project-pause')return await projectPause()
    if(flow==='specialist-hiring')return await specialistHiring()
+   if(flow==='inactivity')return await inactivity()
    if(flow==='recovery')return await automaticRecovery()
    if(flow==='attention-volume')return await attentionVolume()
    if(flow==='first-goal')return await firstGoal()
@@ -2158,6 +2218,7 @@ const mobile=viewport==='mobile'
      assert.equal((await submitted).status(),200)
      const turn=await post('worker/claim',{mode:'byos'},token)
      assert.equal(turn.kind,'chat')
+     await send({id:turn.id,lease:turn.lease,type:'progress',threadId:'fixture-thread',turnId:'fixture-turn'})
      await page.locator('[data-live-dawn] [data-expression=working]').waitFor()
      if(kind==='result'){
        await snapshot('working')

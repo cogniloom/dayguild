@@ -1,6 +1,6 @@
 import {request} from './api.js';
 import {esc,icon,num,option} from './ui.js';
-import {assignmentSummary,privateCheckStatus,runAgent,usageWait,type Guild} from './guild-state.js';
+import {assignmentSummary,pickupWait,privateCheckStatus,runAgent,usageWait,type Guild} from './guild-state.js';
 import type {UIContext} from './types.js';
 
 type TaskCounts={created:number;worked:number;completed:number;asOf:string};
@@ -9,9 +9,9 @@ export const validMinutes=(n:number)=>Number.isInteger(n)&&n>=1&&n<=1440;
 const plural=(n:number,label:string)=>label+(n===1?'':'s');
 
 export function liveWork(g:Guild){
-    // Only the server knows whether a worker still holds a current lease.
+    // The server checks the current lease and the worker's turn report.
     const runs=g.jobs.filter(j=>j.kind==='task'||j.kind==='chat');
-    const active=runs.filter(j=>j.state==='running'&&j.working&&!j.question);
+    const active=runs.filter(j=>j.state==='running'&&j.working&&!j.question&&!pickupWait(j));
     const tasks=new Set(active.filter(j=>j.kind==='task'&&j.recordId).map(j=>j.recordId)).size;
     const queued=runs.filter(j=>j.state==='queued'&&!j.coordinationHeld).length;
     const waiting=runs.find(j=>j.state==='running'&&j.question);
@@ -59,7 +59,7 @@ export function nowMarkup(g:Guild,ctx:UIContext){
     else if(!g.assistant.paired)idle='Connect Codex to start work';
     else if(!g.assistant.online)idle='Runner offline';
     else if(!g.assistant.connected)idle='Waiting for Codex sign-in';
-    else if(current)idle='Waiting for the runner to confirm progress';
+    else if(current)idle=pickupWait(current)||'Waiting for the runner to confirm progress';
     else if(queued)idle=usageWait(g)||'Waiting for the runner to start';
     else if(g.assistant.background===false)idle='Background work is off in Codex settings';
     const target=waiting?(waiting.pending?'#dawn/run/':'#decisions/')+encodeURIComponent(waiting.id):held?'#dawn/run/'+encodeURIComponent(held.id):
@@ -164,9 +164,11 @@ export function mountWorkActivity(root:HTMLElement,g:Guild,ctx:UIContext,signal:
         const markup=current?nowMarkup(current,ctx):'<h2>Your Codex</h2><span class="work-idle">Reconnecting to your runner…</span>';
         if(markup!==previous){now.innerHTML=markup;previous=markup;}
         if(!current)return;
-        // A claim, reply or review can change the totals between timer ticks.
-        // Ignore heartbeat-only changes and do not request history on other pages.
-        const next=JSON.stringify(current.jobCounts?.task);
+        // A confirmed start changes the worked total without changing the
+        // running count. Ignore heartbeats and changes in display order.
+        const starts=current.jobs.filter(j=>j.kind==='task'&&j.state==='running'&&j.pickup?.turnStartedAt)
+            .map(j=>j.pickup!.turnStartedAt).sort();
+        const next=JSON.stringify([current.jobCounts?.task,starts]);
         if(states&&states!==next)schedule(Math.max(0,lastRead+1000-Date.now()));
         states=next;
     }

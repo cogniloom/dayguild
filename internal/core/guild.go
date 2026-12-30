@@ -396,6 +396,9 @@ func (t *Tx) guildCommit() error {
 	for _, id := range records {
 		old, _ := decode[Record](t.store.docs["record"][id])
 		r, _ := get[Record](tx, "record", id)
+		if err := tx.trackIdle(id, old, r); err != nil {
+			return err
+		}
 		if r == nil {
 			continue
 		}
@@ -812,6 +815,7 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 			CoordinationHeld     bool            `json:"coordinationHeld,omitempty"`
 			Superseded           bool            `json:"superseded,omitempty"`
 			Working              bool            `json:"working"`
+			Pickup               *guildPickup    `json:"pickup,omitempty"`
 			Model                string          `json:"model,omitempty"`
 			Effort               string          `json:"effort,omitempty"`
 			ProjectCreated       bool            `json:"projectCreated,omitempty"`
@@ -938,7 +942,7 @@ func (s *Service) GuildView(p Principal) (map[string]any, error) {
 			job := publicJob{
 				CoordinationHeld: coordinationHeld[j.ID],
 				Recovery:         recovery, RecoveryCount: j.RecoveryCount, RecoverAt: j.RecoverAt,
-				AutonomyRole: j.AutonomyRole, Superseded: superseded[j.ID], Working: j.activelyWorking(now),
+				AutonomyRole: j.AutonomyRole, Superseded: superseded[j.ID], Working: j.confirmedWorking(now), Pickup: j.visiblePickup(),
 				Model: j.Model, Effort: j.Effort, ProjectID: projectID, ProjectName: projectName, ProjectCreated: j.ProjectCreated, HandoffName: handoff, WaitingForBackground: j.waitingForConnection(), UpdatedAt: j.UpdatedAt, QueuePosition: positions[j.ID],
 				Followup: j.Question != nil && t.isDecisionFollowup(j), TurnRef: j.TurnRef, Activity: j.Activity, Question: j.Question, Interactive: j.Interactive, Pending: pending, ConversationID: j.ConversationID, ID: j.ID, Kind: j.Kind, State: j.State, AgentID: j.AgentID, RecordID: j.RecordID, Input: j.Input, Text: j.Text, At: j.At}
 			if j.RepairFrom != "" && t.canEntity(p, "resource", t.raw("resource", j.RepairAgent), false) {

@@ -9,6 +9,7 @@ export interface Preference {model: string; effort: string}
 export interface MemoryNote {project:string;topic:string;revision:number;body:string}
 export interface MemoryPreview extends MemoryNote {guildId:string;previewId:string}
 export interface Run {
+    pickup?:{claimedAt:string;readyAt?:string;turnStartedAt?:string};
     id:string; kind:string; state:string; agentId:string; recordId:string; input:string; text:string; at:string;
     recovery?:'checking'|'waiting'|'held'|'limit'|'unverified'|'stopped'; recoveryCount?:number; recoverAt?:number;
     autonomyRole?:'qa'|'dawn'|'releaseReview'|'release'; working?:boolean; followup?:boolean; superseded?:boolean; handoffName?:string; waitingForBackground?:boolean;
@@ -22,6 +23,11 @@ export interface Run {
         items?:{id:string;type:string;status:string;label:string}[];
     };
     question?:{requestId:string;approval?:{command:string;cwd:string;reason?:string;environmentId?:string};questions:{id:string;header:string;question:string;isOther:boolean;options?:{label:string;description:string}[]}[]};
+}
+export function pickupWait(j:Run){
+    if(j.state!=='running'||j.question||(j.kind!=='task'&&j.kind!=='chat'))return '';
+    if(j.pickup&&!j.pickup.turnStartedAt)return j.pickup.readyAt?'Worker ready · waiting for Codex':'Waiting for worker confirmation';
+    return j.working===false?'Waiting for runner confirmation':'';
 }
 export interface Decision {
     recommendation?:string; suggestedReply?:string;

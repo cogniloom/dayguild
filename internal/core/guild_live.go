@@ -311,6 +311,13 @@ func (j *GuildJob) updateLive(t *Tx, v codex.Event) error {
 		if len(v.Activity.Items) > 24 || len(v.Activity.Plan) > 16 || len(v.Activity.Message) > 12288 || len(v.Activity.Diff) > 8192 || len(mustJSON(v.Activity)) > 96<<10 {
 			return Bad("Oversized turn update.")
 		}
+		// Only a changed work product counts. Status, token usage and repeated
+		// snapshots also arrive on periodic worker updates.
+		if j.Kind == "task" && v.Type == "progress" && v.Activity.Diff != "" && (j.Activity == nil || v.Activity.Diff != j.Activity.Diff) {
+			if err := t.idleProgress(j, v.Activity.Diff); err != nil {
+				return err
+			}
+		}
 		j.Activity = v.Activity
 	}
 	// A repeated acknowledgement without a new prompt must not clear a

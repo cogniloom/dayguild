@@ -45,17 +45,19 @@ type Config struct {
 	TrustedProxy                                                                      *net.IPNet
 }
 type instance struct {
-	svc     *core.Service
-	handler http.Handler
-	refs    int
-	used    time.Time
-	cancel  context.CancelFunc
+	inactivity sync.Mutex
+	svc        *core.Service
+	handler    http.Handler
+	refs       int
+	used       time.Time
+	cancel     context.CancelFunc
 }
 type limit struct {
 	at   time.Time
 	used int
 }
 type Server struct {
+	timerWG      sync.WaitGroup
 	coordination *core.CoordinationRollout
 	connectCache connectReleaseCache
 
@@ -124,6 +126,8 @@ func New(c Config) (*Server, error) {
 			"CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, sub TEXT UNIQUE NOT NULL, email TEXT NOT NULL, name TEXT NOT NULL)",
 			"CREATE TABLE IF NOT EXISTS memory_choice (account TEXT PRIMARY KEY REFERENCES accounts(id), choice TEXT NOT NULL CHECK(choice IN ('skipped','connected')))",
 			"CREATE TABLE IF NOT EXISTS guilds (id TEXT PRIMARY KEY, owner TEXT UNIQUE NOT NULL REFERENCES accounts(id), name TEXT NOT NULL)",
+			"CREATE TABLE IF NOT EXISTS inactivity_watch (guild TEXT PRIMARY KEY REFERENCES guilds(id) ON DELETE CASCADE, due INTEGER NOT NULL, skipped INTEGER NOT NULL DEFAULT 0)",
+			"CREATE INDEX IF NOT EXISTS inactivity_due ON inactivity_watch(due)",
 			"CREATE TABLE IF NOT EXISTS members (guild TEXT REFERENCES guilds(id), account TEXT REFERENCES accounts(id), PRIMARY KEY(guild,account))",
 			"CREATE INDEX IF NOT EXISTS member_lookup ON members(account)",
 			"CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY,guild TEXT REFERENCES guilds(id), email TEXT NOT NULL, expires INTEGER NOT NULL, UNIQUE(guild,email))",
@@ -172,6 +176,8 @@ func New(c Config) (*Server, error) {
 	s.auth = &OAuth{Origin: c.Origin, Accounts: c.Accounts, Ledger: c.Ledger, Connected: func(sub string) error {
 		return s.exec("INSERT INTO memory_choice(account,choice) SELECT id,'connected' FROM accounts WHERE sub=? ON CONFLICT(account) DO UPDATE SET choice='connected'", sub)
 	}, Client: c.Client, Login: s.login, Current: s.current}
+	s.timerWG.Add(1)
+	go s.watchInactivity()
 	go func() {
 		tick := time.NewTicker(30 * time.Second)
 		defer tick.Stop()
@@ -190,6 +196,7 @@ func New(c Config) (*Server, error) {
 }
 func (s *Server) Close() {
 	s.cancel()
+	s.timerWG.Wait()
 	if s.insights != nil {
 		s.insights.http.Close()
 		s.insights.wg.Wait()

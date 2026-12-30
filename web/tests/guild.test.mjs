@@ -684,6 +684,33 @@ test('queued tasks explain exhausted usage windows and ignore expired limits',as
     assert.doesNotMatch(runOverview(g),/usage limit/);
 });
 
+test('a reservation and a ready thread are separate from a confirmed turn',async()=>{
+    const {nowMarkup,liveWork}=await import('../public/assets/work-activity.js');
+    const {runLabel}=await import('../public/assets/guild-runs.js');
+    const {presence}=await import('../public/assets/dawn.js');
+    const run={kind:'task',agentId:'dawn',id:'one',recordId:'task',state:'running',working:false,input:'Check dates',
+        pickup:{claimedAt:'2026-01-02T03:04:05Z'}};
+    const g={jobs:[run],assistant:{paired:true,online:true,connected:true}};
+    for(const label of ['Waiting for worker confirmation','Worker ready · waiting for Codex']){
+        assert.equal(runLabel(run),label);
+        assert.equal(liveWork(g).active.length,0);
+        assert.ok(nowMarkup(g,{}).includes(label));
+        assert.equal(presence(g)[0],'welcome');
+        run.pickup.readyAt='2026-01-02T03:04:06Z';
+    }
+    run.pickup.turnStartedAt='2026-01-02T03:04:07Z';
+    run.working=true;
+    assert.equal(liveWork(g).active.length,1);
+    assert.equal(runLabel(run),'Running');
+    assert.equal(presence(g)[0],'working');
+    run.working=false;
+    assert.equal(presence(g)[0],'welcome');
+    delete run.pickup;
+    assert.equal(liveWork(g).active.length,0);
+    assert.equal(presence(g)[0],'welcome');
+    assert.equal(runLabel(run),'Waiting for runner confirmation');
+});
+
 test('live activity separates sessions, distinct tasks, chats, waits and queued runs',async()=>{
     const {liveWork,nowMarkup,validMinutes}=await import('../public/assets/work-activity.js');
     const task={id:'a',kind:'task',agentId:'agent',recordId:'record',input:'<script>title</script>',working:true,state:'running'};

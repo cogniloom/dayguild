@@ -1,4 +1,4 @@
-import type {Guild} from './guild-state.js';
+import {pickupWait,type Guild} from './guild-state.js';
 
 export type Expression = 'welcome'|'question'|'working'|'review'|'celebrate'|'concern';
 type Job=Guild['jobs'][number];
@@ -12,7 +12,7 @@ export function portrait(state:Expression) {
 
 export function jobExpression(j:Job):Expression {
     switch(j.state) {
-        case 'running':return j.question&&!j.pending?'question':'working';
+        case 'running':return j.question&&!j.pending?'question':pickupWait(j)?'welcome':'working';
         case 'review':return 'review';
         case 'uncertain':case 'failed':return 'concern';
         case 'blocked':return j.kind==='task'?'welcome':'concern';
@@ -23,10 +23,12 @@ export function jobExpression(j:Job):Expression {
     }
 }
 
-// Stay truthful about a queued assignment. Only a live lease means work has begun.
+// Worker readiness and actual turn start are separate progress events.
 export function presence(g:Guild):[Expression,string] {
     const own=g.jobs.filter(j=>j.kind==='chat'||j.kind==='task'&&j.agentId==='dawn');
     if(own.some(j=>j.state==='running'&&j.question&&!j.pending))return ['question','I need your input below before I can continue.'];
+    const starting=own.find(pickupWait);
+    if(starting&&g.assistant.online&&!own.some(j=>j.state==='running'&&!pickupWait(j)))return ['welcome',pickupWait(starting)];
     if(own.some(j=>j.state==='running'))return g.assistant.online
         ?['working','I’m working on it. I’ll put my notes here.']
         :['concern','I lost contact with your computer. Let’s check the last update.'];

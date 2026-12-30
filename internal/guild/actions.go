@@ -28,6 +28,12 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, i *instance, p c
 			return busy()
 		}
 		e = i.svc.GuildLive(p, c)
+	case "inactivity":
+		var x core.InactivityInput
+		if e = decodeBody(w, r, &x); e != nil {
+			return e
+		}
+		result, e = s.inactivityRule(i, p, x)
 	case "hiring", "coordination":
 		var x struct {
 			Enabled *bool

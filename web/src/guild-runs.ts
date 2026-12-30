@@ -1,4 +1,4 @@
-import { assignmentSummary, coordinationHint, privateCheckStatus, recommendedChoice, usageWait, type Guild, type Run } from './guild-state.js';
+import { assignmentSummary, coordinationHint, pickupWait, privateCheckStatus, recommendedChoice, usageWait, type Guild, type Run } from './guild-state.js';
 import { autonomyReady, discovery, executionStatus } from './guild-runners.js';
 import { esc, icon } from './ui.js';
 
@@ -217,7 +217,8 @@ export function runLabel(job:Run) {
     if(job.recovery==='held'||job.recovery==='limit')return 'Recovery paused';
     if(job.state==='running'&&job.question&&!job.pending)return 'Waiting for you';
     if(job.state==='running'&&job.question&&job.pending)return 'Delivering your reply';
-    if(job.state==='running'&&job.working===false&&(job.kind==='task'||job.kind==='chat'))return 'Waiting for runner confirmation';
+    const pickup=pickupWait(job);
+    if(pickup)return pickup;
     if(job.waitingForBackground)return 'Waiting for connection';
     if(job.state==='handed_off'&&job.handoffName)return 'Handed off to '+job.handoffName;
     if(job.state==='queued'&&job.queuePosition)return 'Queued · #'+job.queuePosition;
@@ -307,7 +308,7 @@ export function runOverview(g:Guild){
     const complete=steps.filter(step=>step.status==='completed').length;
     const stage=steps.find(step=>['inProgress','in_progress'].includes(step.status))?.step;
     const running=tasks.filter(j=>j.state==='running');
-    const paused=running.filter(j=>j.question||j.working===false).length;
+    const paused=running.filter(j=>j.question||j.working===false||pickupWait(j)).length;
     const rows=[['Running',running.length-paused],['Queued',queued],['Specialist needed',held],['Waiting',paused],['For review',total('review')],['Blocked',total('blocked')],
         ['Uncertain',total('uncertain')],['Failed',total('failed')],['Submitted for QA',total('submitted')],['Handed off',total('handed_off')],['Cancelled',total('cancelled')],['Answered',total('answered')],['Hire declined',total('declined')],['Done',total('done')]];
     const count=counts?Object.values(counts).reduce((a,b)=>a+b,0):tasks.length;

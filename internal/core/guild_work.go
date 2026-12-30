@@ -66,6 +66,7 @@ type GuildJob struct {
 	RequireReason                    bool                 `json:"requireReason,omitempty"`
 	InternalRequest                  string               `json:"internalRequest,omitempty"`
 	LastWorkedAt                     string               `json:"lastWorkedAt,omitempty"`
+	Pickup                           *guildPickup         `json:"pickup,omitempty"`
 	LiveReplies                      []guildDecisionReply `json:"liveReplies,omitempty"`
 	Decision                         *guildDecisionReply  `json:"decision,omitempty"`
 	DecisionFrom                     string               `json:"decisionFrom,omitempty"`
@@ -590,6 +591,9 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 					if j.AgentID == "dawn" && r.Kind != "decision" && t.dawnCoordinates() {
 						return Bad(dawnAssignmentMessage)
 					}
+					if e := t.disableIdleOnRetry(r.ID); e != nil {
+						return e
+					}
 					if j.AutonomyRole != "" {
 						// Explicit retries return to the assignee on a fresh context.
 						j.AutonomyRole, j.AutonomyFrom = "", ""
@@ -989,6 +993,10 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				}
 			}
 			checked++
+			// A reconnect can add jobs to the queue after the first scan.
+			if t.idleTransferPending(j, time.Now()) {
+				continue
+			}
 			if j.RecoveryFrom != "" && j.Turns == 0 {
 				j.At = Now()
 			}
@@ -1108,7 +1116,9 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			j.State = "running"
 			if j.Kind == "task" {
 				j.RequireReason = true
-				j.LastWorkedAt = Now()
+			}
+			if j.Kind == "task" || j.Kind == "chat" {
+				j.Pickup = &guildPickup{ClaimedAt: Now()}
 			}
 			j.Turns++
 			j.Runner = a.runner
@@ -1256,8 +1266,9 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 		}
 		// Record work up to a question or result, and from the acknowledgement
 		// that resumes a turn. Waiting heartbeats and human edits do not count.
-		wasWorking := j.activelyWorking(now)
-		if j.Kind == "task" && wasWorking {
+		j.recordPickup(v)
+		wasWorking := j.confirmedWorking(now)
+		if j.Kind == "task" && (wasWorking || v.Type == "result") {
 			j.LastWorkedAt = Now()
 		}
 		// Preserve evidence of activity even after a later snapshot rolls it off.
@@ -1274,7 +1285,7 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 		if err := j.updateLive(t, v); err != nil {
 			return err
 		}
-		if j.Kind == "task" && !wasWorking && j.activelyWorking(now) {
+		if j.Kind == "task" && !wasWorking && j.confirmedWorking(now) {
 			j.LastWorkedAt = Now()
 		}
 		// A confirmed interrupt may already have ended or requeued the turn.
