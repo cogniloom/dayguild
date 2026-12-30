@@ -1,8 +1,8 @@
-import {reviewStatus,sharedActionKey,suggestedUpdate,needsMember,teamInbox,teamStatus} from './attention.js';
+import {followUp,responsible,reviewStatus,sharedActionKey,suggestedUpdate,needsMember,teamInbox,teamStatus} from './attention.js';
 import {liveQuestions} from './decision-inbox.js';
 import {memberGuidance} from './member-guidance.js';
 import {esc,icon} from './ui.js';
-import {coordinationHint,runAgent,type Guild} from './guild-state.js';
+import {coordinationHint,type Guild} from './guild-state.js';
 
 type Notice=Guild['notifications'][number];
 type Update={title:string; label:string; project?:string; key?:string; agent?:string; at:string;
@@ -64,8 +64,8 @@ export function notificationFeed(g:Guild) {
         }
         if(!needsMember(j,g)){
             if(teamInbox(g)){
-                team.push({...task,agent:runAgent(j,j.agentName)||'Assigned agent',label:teamStatus(j),
-                    message:uncertain?'Some work may have taken effect. Verify the outcome before any retry.':'',
+                team.push({...task,agent:responsible(j),label:teamStatus(j),
+                    message:followUp(j),
                     action:'View report'});
                 continue;
             }
@@ -80,6 +80,7 @@ export function notificationFeed(g:Guild) {
             continue;
         }
         const message=review?byJob.get(j.id)?.body||'The work is ready. Check the result before closing the task.':
+            j.workspaceWait?j.workspaceWait:
             uncertain?[status,'Check what finished before trying again.'].filter(Boolean).join(' '):
             j.needsSource?'The team needs the project files before it can continue.':
             info.context||info.reason||info.action||'The team needs help to continue.';

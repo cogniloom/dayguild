@@ -48,6 +48,10 @@ func reportWorkspaces(w http.ResponseWriter, r *http.Request, i *instance, id, t
 	if e != nil {
 		return e
 	}
-	output(w, 200, map[string]any{"links": links})
+	out := map[string]any{"links": links}
+	if len(r.Header.Values("X-Dayguild-Review-Candidates")) == 1 && r.Header.Get("X-Dayguild-Review-Candidates") == "1" {
+		out["reviews"] = i.svc.ReviewCandidates(id, token, o)
+	}
+	output(w, 200, out)
 	return nil
 }

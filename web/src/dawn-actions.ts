@@ -1,5 +1,5 @@
 import {command,request} from './api.js';
-import {attentionCount,needsMember,teamInbox,sharedActionKey,attentionSummary,reviewStatus,suggestedUpdate} from './attention.js';
+import {attentionCount,needsMember,pendingCheck,teamInbox,sharedActionKey,attentionSummary,reviewStatus,suggestedUpdate} from './attention.js';
 import {memberGuidance,decisionExplanation} from './member-guidance.js';
 import {readyReply} from './attention-guide.js';
 import {decisionCount,proposedAnswer} from './decision-inbox.js';
@@ -100,7 +100,7 @@ function checks(rows:Attention[],g:Guild){
     if(!inspected.length)return reasons+reports;
     const steps=new Map<string,Attention[]>();
     type State=NonNullable<Attention['verification']>['state'];
-    const states={running:'in progress',waiting:'waiting',verified:'verified',failed:'inconclusive'};
+    const states={running:'pending',waiting:'waiting',verified:'verified',failed:'inconclusive'};
     const byState=new Map<State,Attention[]>();
     for(const j of inspected){
         const {state}=j.verification!;
@@ -178,7 +178,8 @@ function dawnActions(g:Guild,first?:Prompt,urgent?:Guild['jobs'][number]) {
     const rows=g.attention||[];
     const decisions=decisionCount(g),tasks=rows.length;
     const actionable=attentionCount(rows,g);
-    const team=teamInbox(g)?rows.filter(j=>!needsMember(j,g)).length:0;
+    const team=teamInbox(g)?rows.filter(j=>!needsMember(j,g)):[];
+    const checking=team.filter(pendingCheck).length;
     const total=decisions+actionable;
     const followup=g.decisions?.find(d=>d.followup)||g.jobs.find(j=>j.followup&&j.question?.questions.length&&j.turnRef&&!j.pending&&j.state==='running');
     const liveLink=urgent?jump('decisions/'+encodeURIComponent(urgent.id),urgent.question?.approval?'Review command':'Answer now'):'';
@@ -205,14 +206,14 @@ function dawnActions(g:Guild,first?:Prompt,urgent?:Guild['jobs'][number]) {
     const projects=new Set(rows.map(j=>j.projectId)).size;
     const title=urgent?.question?.approval?'A command needs approval':urgent?'A live question is waiting':
         decisions?count(decisions,'decision')+' waiting':setup?'Delegated work is paused':
-        team&&!actionable?'Team follow-up':tasks&&actionable<tasks?(actionable?count(actionable,'item')+' to review':'No reply needed'):
+        team.length&&!actionable?'Team follow-up':tasks&&actionable<tasks?(actionable?count(actionable,'item')+' to review':'No reply needed'):
         tasks?count(tasks,'task')+(projects>1?' across '+count(projects,'project'):' in '+(rows[0].projectName||'this project')):
         followup?'No new decisions':'Nothing needs your attention';
     const detail=urgent?.question?.approval?'Review the exact command and working folder.':urgent?urgent.input:
         decisions?'Open Decisions to review the available choices.':!a.online?'Open Dayguild Connect on your paired computer.':
         !a.connected||!a.paired?'Sign in to your paired Codex account.':!a.background?'Enable background work to start assignments.':
         !ready?'Enable autonomous execution in Dayguild Connect on a paired computer.':
-        team?count(team,'task')+' with the team. Open the inbox for reports and unconfirmed results.':tasks?'':
+        team.length?count(team.length,'task')+' with the team. '+(checking?count(checking,'task')+' pending a check.':'No check queued for these tasks. Open the inbox to see what can restart them.'):tasks?'':
         followup?'A previous conversation has a follow-up.':'Dawn is handling eligible reviews and fixes.';
     const target=urgent?liveLink:decisions?nav:tasks?jump('attention',actionable<tasks?'View all '+count(tasks,'task')+(projects>1?' across '+count(projects,'project'):''):'View tasks'):setup?jump('codex','Check connection'):
         followup?jump('decisions/'+encodeURIComponent(followup.id),'View follow-up'):jump('codex/defaults','Delegation settings');

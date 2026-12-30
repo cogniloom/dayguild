@@ -261,7 +261,8 @@ var idleHold = regexp.MustCompile(`(?im)(?:^|[.!?:]\s+)[ \t]*(?:please )?(?:on[ 
 var idleReview = regexp.MustCompile(`(?i)(?:^|[ _-])(?:hold|held|approval|approve|review|decision|blocked|paused|waiting|deferred)(?:$|[ _-])`)
 
 func idleStop(text string) bool {
-	return coordinationHold.MatchString(text) || deferredRepair.MatchString(text) || idleHold.MatchString(text)
+	// A timer can move writable work. Never use a history-based exception.
+	return coordinationHold.MatchString(text) || reviewWait(text) || idleHold.MatchString(text)
 }
 
 // On reconnect, a claim can beat the next timer pass. Reserve only the

@@ -1,13 +1,38 @@
 package core
 
 import (
-	"github.com/cogniloom/dayguild/internal/codex"
 	"strings"
 	"testing"
+
+	"github.com/cogniloom/dayguild/internal/codex"
 )
 
+func TestNeedsSourceDistinguishesMissingArtifact(t *testing.T) {
+	for _, msg := range []string{
+		"The checkout is missing a receipt.",
+		"The repository contains no exported artifacts.",
+		"The report is missing from this checkout.",
+		"The repository lacks the receipt.",
+		"Next step: Verify publishing at the next separately authorized post.\nThe issue history and checkout contain no matching receipt.",
+	} {
+		if (&GuildJob{State: "blocked", Text: msg}).needsSource() {
+			t.Errorf("mistook a missing artifact for a missing checkout in %q", msg)
+		}
+	}
+	for _, msg := range []string{
+		"The checkout and captures are missing.",
+		"Git repository unavailable in this workspace.",
+		"The project files are missing from the workspace.",
+		"Next step: Reconnect the original operator checkout and registered installation.",
+	} {
+		if !(&GuildJob{State: "blocked", Text: msg}).needsSource() {
+			t.Errorf("missed a source wait in %q", msg)
+		}
+	}
+}
+
 func TestWorkspaceReadyResumesOnlySourceWaits(t *testing.T) {
-	for _, msg := range []string{"Workspace lacks the application checkout.", "No usable Git checkout was found.", "Waiting for a device test.", "Repository found. No device available."} {
+	for _, msg := range []string{"Workspace lacks the application checkout.", "No usable Git checkout was found.", "Waiting for a device test.", "Repository found. No device available.", "I confirmed the issue history and checkout contain no matching mug-post receipt.", "There is no receipt in the checkout."} {
 		t.Run(msg, func(t *testing.T) {
 			s, r := queueFixture(t, true)
 			c := claimQueueTask(t, s)
@@ -35,7 +60,7 @@ func TestWorkspaceReadyResumesOnlySourceWaits(t *testing.T) {
 			idleEvidenceWorker(t, s)
 			wake(r.BaseID)
 			wake(r.BaseID)
-			if strings.Contains(msg, "device") {
+			if strings.Contains(msg, "device") || strings.Contains(msg, "receipt") {
 				idleEvidenceWorker(t, s)
 				return
 			}

@@ -232,7 +232,7 @@ test('a corrected artifact can be checked once without replaying an interrupted 
     const live={...item,artifactRecheck:false,additionalChecks:3,verification:{state:'running'}};
     assert.equal(attentionCount([live]),0);
     const checking=exceptionDetail(live,'',false);
-    assert.match(checking,/Final review in progress/);
+    assert.match(checking,/Final review pending/);
     assert.doesNotMatch(checking,/data-run-op="retry"|corrected evidence once/);
     assert.equal(attentionCount([{...item,artifactRecheck:false}]),1);
     assert.equal(attentionCount([{...item,verification:{state:'waiting',action:'Approve access.'}}]),1);

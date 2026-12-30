@@ -235,6 +235,9 @@ func (t *Tx) briefEvent(p Principal, a *GuildPrivate, j *GuildJob, v codex.Event
 			return t.finishInterruptedAdvice(j, v)
 		}
 		if j.VerificationOf != "" {
+			if j.CheckoutDigest != "" {
+				return t.finishHashedReview(p, j, v, v.CheckoutDigest, strings.TrimSpace(v.Text), j.CheckoutDigest)
+			}
 			if j.LocalEvidence != "" {
 				return t.finishLocalReview(p, j, v)
 			}
@@ -252,7 +255,7 @@ func (t *Tx) briefEvent(p Principal, a *GuildPrivate, j *GuildJob, v codex.Event
 // kind separate so chat history, controls and approvals cannot reach it.
 func (j *GuildJob) workerKind() string {
 	if j.Kind == "brief" {
-		if j.LocalEvidence != "" {
+		if j.LocalEvidence != "" || j.CheckoutDigest != "" {
 			return "task"
 		}
 		return "chat"

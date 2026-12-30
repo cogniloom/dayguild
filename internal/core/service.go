@@ -206,7 +206,16 @@ func (s *Service) execute(p Principal, op string, data json.RawMessage, call *mu
 				}
 				return nil
 			}
-			return t.readTaskFiles(a, r.Description, out)
+			if err := t.readTaskFiles(a, r.Description, out); err != nil {
+				return err
+			}
+			if a.File != "" && p.guildMCP != nil && out["data"] != nil {
+				j, err := get[GuildJob](t.unrestricted(), guildRun, p.guildMCP.id)
+				if err == nil && j.CheckoutReview && j.CheckoutDigest == "" && j.RecordID == a.ID {
+					out["reviewReceipt"] = j.fileReceipt(a.File)
+				}
+			}
+			return nil
 		})
 		if e != nil {
 			return nil, e

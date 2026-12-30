@@ -149,7 +149,7 @@ test('independent QA combines only matching waiting steps within a project, with
     assert.equal(html.split('data-panel="step-').length-1,3);
     assert.match(html,/Connect &lt;Atlas&gt; safely\.<small>Atlas · 2 tasks/);
     assert.match(html,/Connect &lt;Atlas&gt; safely\.<small>&lt;Harbor&gt; · 1 task/);
-    assert.match(html,/5 waiting.*1 in progress.*1 inconclusive.*1 verified/);
+    assert.match(html,/5 waiting.*1 pending.*1 inconclusive.*1 verified/);
     assert.match(html,/1 more step/);
     assert.ok(html.indexOf('Atlas · 2 tasks')<html.indexOf('Confirm the branch.'));
     assert.ok(html.indexOf('Independent QA')<html.indexOf('Previous investigation.'));
@@ -168,7 +168,7 @@ test('a verification update cannot replace a decision draft or mark an uncertain
     const html=page.render(checking);
     assert.equal(key(html),id);
     assert.ok(html.indexOf('Private answer')<html.indexOf('Independent QA'));
-    assert.match(nowMarkup(checking,{}),/Independent QA is checking/);
+    assert.match(nowMarkup(checking,{}),/Independent check pending/);
     const verified={...checking,attention:[{...checking.attention[0],verification:{state:'verified',action:'Untrusted reply'}}]};
     assert.match(page.render(verified),/1 verified/);
     assert.deepEqual(suggestions(verified),suggestions(checking));
@@ -193,7 +193,7 @@ test('changed evidence and spent review turns stay visible without becoming new 
     assert.match(page.render({...g,attention:[uncertain,stale]}),/1 item to review/);
     const running={...exhausted,verification:{state:'running'}};
     const checking=page.render({...empty,attention:[running]});
-    assert.match(checking,/in progress/);
+    assert.match(checking,/1 pending/);
     assert.doesNotMatch(checking,/No review turns left/);
 });
 

@@ -8,9 +8,16 @@ import (
 // A hint from the agent's report, never a permission or a path. Avoid
 // classifying generic "workspace" mentions or unrelated access failures.
 const sourceNoun = `\b(?:checkout|source (?:code|files|tree|repository)|repository|repo|project files|application source|git working tree)\b`
-const missingVerb = `\b(?:no|missing|absent|unavailable|lacks?|without|inaccessible|cannot access|could not find|not (?:available|present|found|mounted))\b`
 
-var sourceBlock = regexp.MustCompile(`(?i)(?:` + missingVerb + `[^.!?\n]{0,80}` + sourceNoun + `|` + sourceNoun + `[^.!?\n]{0,50}` + missingVerb + `)`)
+// A source can be present while a receipt, recording or other item in
+// it is missing. Require the missing predicate to refer to the source.
+const missingSource = `(?:missing|absent|unavailable|inaccessible|not (?:available|present|found|mounted))\b`
+
+var sourceBlock = regexp.MustCompile(`(?i)(?:\b(?:no|lacks?|without|cannot access|could not find|` + missingSource + `) (?:[\pL0-9_-]+ ){0,6}` + sourceNoun +
+	`|` + sourceNoun + ` (?:and (?:\w+ ){1,3})?(?:(?:is|are|was|were|remains?) )?(?:still )?` + missingSource +
+	`(?:$|[.!?;,:\n]| (?:here|locally|in|on|from|for|to)\b))`)
+var missingInSource = regexp.MustCompile(`(?i)\b(?:in|inside|from|within|under|of|using|on) `)
+var sourceNounFirst = regexp.MustCompile(`(?i)^` + sourceNoun)
 
 // Agents also request the actual checkout directly, without saying it is
 // missing. Match only a leading request for source, never instructions
@@ -18,7 +25,18 @@ var sourceBlock = regexp.MustCompile(`(?i)(?:` + missingVerb + `[^.!?\n]{0,80}` 
 var sourceRequest = regexp.MustCompile(`(?i)^next step:[ \t]+(?:please[ \t]+)?(?:(?:mount|link|connect|reconnect|supply|provide) [^.!?\r\n]{0,80}` + sourceNoun + `|make [^.!?\r\n]{0,80}(?:` + sourceNoun + `|\bsource\b)[^.!?\r\n]{0,48}\b(?:available|accessible)\b)`)
 
 func (j *GuildJob) needsSource() bool {
-	return j.State == "blocked" && (sourceBlock.MatchString(j.Text) || sourceRequest.MatchString(j.Text))
+	if j.State != "blocked" {
+		return false
+	}
+	if sourceRequest.MatchString(j.Text) {
+		return true
+	}
+	for _, mention := range sourceBlock.FindAllString(j.Text, -1) {
+		if sourceNounFirst.MatchString(mention) || !missingInSource.MatchString(mention) {
+			return true
+		}
+	}
+	return false
 }
 
 // Called on the paired computer's first acknowledgement of a member's

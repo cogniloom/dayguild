@@ -149,7 +149,12 @@ func (w *Worker) startSession(input bool, workspace string, job Job) (*server, e
 			key, _ := json.Marshal(binary)
 			grants += ", " + string(key) + `="read"`
 		}
-		args = append(args, "-c", `web_search="live"`, "-c", `default_permissions="`+profile+`"`,
+		if job.CheckoutDigest != "" {
+			args = append(args, "-c", `web_search="disabled"`, "-c", "mcp_servers={}", "--disable", "apps", "--disable", "plugins", "--disable", "hooks")
+		} else {
+			args = append(args, "-c", `web_search="live"`)
+		}
+		args = append(args, "-c", `default_permissions="`+profile+`"`,
 			"-c", "permissions."+profile+".filesystem={ "+grants+" }")
 	}
 	if input {

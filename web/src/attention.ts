@@ -57,12 +57,44 @@ export function waitingOnly(j:Attention){
 export function reviewStatus(j:Attention){
     if(coordinationHint(j))return labels.specialist;
     const last=j.reviewTurnsRemaining===0;
-    if(reviewPending(j))return last?'Final review in progress':'Independent check in progress';
+    // Both queued checks and leased checks arrive as "running".
+    if(reviewPending(j))return last?'Final review pending':'Independent check pending';
     const limit=correctedCheck(j)?'QA can check corrected evidence once.':last?'No review turns left for this assignment.':'';
     return [j.reviewStale&&'Evidence changed since the last check.',j.specialistWaiting&&!j.verification&&'Specialist waiting for evidence.',limit].filter(Boolean).join(' ');
 }
 export const teamInbox=(g?:Guild)=>!!(g?.dawnCoordinates&&g.assistant?.delegated);
 export const inboxName=(g?:Guild)=>teamInbox(g)?'Task inbox':'Needs you';
+
+// The previous speaker may be Dawn or QA. The record's assignee is the
+// person or agent responsible for the next step.
+export const responsible=(j:Attention)=>j.agentName||'Assigned agent';
+const pending=(j:Attention)=>j.brief?.state==='queued'||j.brief?.state==='running';
+export const pendingCheck=(j:Attention)=>reviewPending(j)||pending(j);
+
+// Only report controls and checks present in the member projection. A
+// waiting verdict, an assignment and an available turn are not scheduled work.
+export function followUp(j:Attention){
+    if(j.coordinationHeld||j.workspaceWait||j.waitingForBackground||!['blocked','uncertain'].includes(j.state))return '';
+    if(reviewPending(j))return 'QA can check existing evidence without repeating the task. The result will appear in the task inbox.';
+    if(pending(j))return 'Dawn’s private check can explain the blocker. It cannot restart or close the task.';
+    if(correctedCheck(j))return 'The paired computer can submit a corrected evidence package for one final check.';
+    if(j.reviewTurnsRemaining===0)return 'The team has used this assignment’s turn allowance. A fresh attempt requires checking the previous result first.';
+    if(j.state==='uncertain'||j.recovery==='unverified'){
+        const why=j.resumeReason==='internal'?'An internal request was interrupted. ':
+            j.resumeReason==='legacy'?'This run predates delegation. Its earlier permissions cannot be reused. ':'';
+        return why+'The team needs to verify what already happened before starting another attempt.';
+    }
+    if(j.resumeReason==='uploadStopped')return 'Files were added. The team must check the current task and permissions before starting a new review.';
+    if(j.resumeReason==='upload'&&!j.verification)return 'Files were added. QA can check this version when the paired computer, access and review allowance permit.';
+    if(j.resumeReason==='upload')return 'The team needs to check the latest finding. Adding new evidence can qualify this task for a fresh review.';
+    const why=j.resumeReason==='transfer'?'The handoff kept the earlier blocker. ':
+        j.resumeReason==='specialist'?'The specialist finished this attempt. ':'';
+    if(canUpdate(j)){
+        if(j.needsSource&&!j.verification&&!j.reviewStale)return why+'A project member can link the missing checkout. Connect must confirm the link before work can resume.';
+        return why+'A new finding shared through the task inbox can resume the assigned agent’s work.';
+    }
+    return why+'The team needs a fresh review of the blocker before another attempt.';
+}
 
 // A labelled next step can describe another person's action or a timer.
 // Check the imperative at the start, not words quoted later in a report.
@@ -92,7 +124,7 @@ export function needsMember(j:Attention,g?:Guild){
 export function teamStatus(j:Attention){
     const uncertain=j.state==='uncertain'||j.recovery==='unverified';
     const state=uncertain?'Result unconfirmed':j.state==='failed'?'Run failed':j.state==='queued'?'Queued':'Blocked';
-    return [state,reviewStatus(j)||(j.verification?.state==='waiting'?'Waiting for evidence':'')].filter(Boolean).join(' · ');
+    return [state,reviewStatus(j)||(pendingCheck(j)?'Private check pending':j.verification?.state==='waiting'?'Waiting for evidence':'')].filter(Boolean).join(' · ');
 }
 
 export function attentionCount(rows:Attention[]=[],g?:Guild){
@@ -216,7 +248,6 @@ function guidance(group:Group){
     }[kind];
 }
 
-const pending=(j:Attention)=>j.brief?.state==='queued'||j.brief?.state==='running';
 const names=(jobs:Attention[])=>jobs.map(j=>j.key||j.title).join(', ');
 function advice(jobs:Attention[],all:Attention[]){
     // Searching by one key must retain the full scope of a multi-task brief.
@@ -244,7 +275,7 @@ function row(j:Attention,kind:Kind,selected:boolean,open:boolean){
             kind!=='connection'&&kind!=='offline'?'<button class="btn small" data-run-op="retry">Retry run</button>':''}</div></details></article>`;
 }
 
-const verificationLabels={running:'Independent check in progress',waiting:'Waiting for evidence',verified:'Evidence verified',failed:'Independent check failed'};
+const verificationLabels={running:'Independent check pending',waiting:'Waiting for evidence',verified:'Evidence verified',failed:'Independent check failed'};
 function verificationDetails(j:Attention){
     const v=j.verification;
     if(!v)return '';
@@ -270,6 +301,7 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
     const proposed=suggestedUpdate(j);
     const waiting=!needsMember(j,g);
     const team=teamInbox(g)&&waiting;
+    const resume=g?.assistant?.delegated?followUp(j):'';
     const replyFirst=!!proposed||kind==='evidence'||waiting;
     const checkOnly=correctedCheck(j)||reviewPending(j);
     const retry=!checkOnly&&(kind==='uncertain'||!proposed&&!access&&(kind==='evidence'||kind==='retry'))?
@@ -293,16 +325,21 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
         ${recommendation?`<div class="dg-recommendation"><strong>Dawn recommends</strong><p>${esc(recommendation)}</p></div>`:''}`;
     const brief=j.brief?advice([j],rows):'';
     const prior=hasReview&&j.brief?.state==='done';
+    const showReport=j.state==='blocked'&&!j.reviewStale&&!pendingCheck(j)&&j.resumeReason!=='upload'&&j.resumeReason!=='uploadStopped';
+    const finding=j.verification&&!j.reviewStale?verificationDetails(j):
+        showReport&&(team||j.specialistWaiting)?`<p>${esc(action||explain)}</p>`:team||hasReview?'':original;
     const explainButton=clarify?`<div class="needs-actions needs-explain">
             <button class="btn primary" data-explain>Ask Dawn to check and explain</button>
             <small>Private · Uses one Codex request with existing access</small></div>`:'';
     return `<h2>${esc(j.title)}</h2>
-        ${team?`<p><strong>Team follow-up · ${esc(runAgent(j,j.agentName)||'Assigned agent')}</strong></p>
-            <p>${kind==='uncertain'?'Result unconfirmed. Some work may have taken effect. Verify the outcome before any retry.':'No specific request for you was reported.'}</p>`:''}
+        ${team?`<p><strong>Team follow-up · ${esc(responsible(j))}</strong></p>
+            <p>${kind==='uncertain'?'Result unconfirmed. Some work may have taken effect.':'No specific request for you was reported.'}</p>`:''}
         ${!team&&hasReview&&kind==='uncertain'?checkOnly?'<p>The original outcome is unconfirmed. QA checks evidence without repeating the work.</p>':'<p>Outcome unconfirmed. Check what finished before trying again.</p>':''}
         ${status&&j.verification?.state!=='running'?`<p>${esc(status)}</p>`:''}
         ${usage?'<p class="needs-checked">'+esc(usage)+'. A timed-out turn still counts toward the limit.</p>':''}
-        ${j.verification&&!j.reviewStale?verificationDetails(j):team?'':j.specialistWaiting?`<p>${esc(action||explain)}</p>`:hasReview?'':original}
+        ${finding}
+        ${resume?`<div class="needs-brief" data-resume><strong>${pendingCheck(j)?'Next result':'No follow-up queued'}</strong>
+            ${team?'':`<small>Assigned to ${esc(responsible(j))}</small>`}<p>${esc(resume)}</p></div>`:''}
         ${prior?'':brief}
         ${waiting?'':explainButton}
         ${access&&editor?'<small>A comment here can’t grant access. Keep passwords and private links out.</small>':''}
@@ -394,7 +431,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         list.innerHTML=all.map((b,i)=>{
             if(individual(b.items[0],delegated)){
                 const j=b.items[0];
-                const note=teamInbox(g)&&!needsMember(j,g)?'Team · '+(runAgent(j,j.agentName)||'Assigned agent')+' · '+teamStatus(j):reviewStatus(j)||(j.verification?verificationLabels[j.verification.state]:delegated&&suggestedUpdate(j)?'Suggested reply':
+                const note=teamInbox(g)&&!needsMember(j,g)?'Team · '+responsible(j)+' · '+teamStatus(j):reviewStatus(j)||(j.verification?verificationLabels[j.verification.state]:delegated&&suggestedUpdate(j)?'Suggested reply':
                     pending(j)?'Preparing brief':j.brief?.state==='done'?'Brief ready':'');
                 return `<button data-needs-group="${esc(b.key)}" aria-current="${current===b.key}">
                     <span><em>${esc(b.project)} · ${esc(j.key)}</em><strong>${esc(j.title)}</strong>${note?`<small>${esc(note)}</small>`:''}</span></button>`;
@@ -429,7 +466,7 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
                 drafts.set(key,draft);
             }
         }
-        const shortcut=kind==='offline'&&jobs[0].workspaceWait?.includes('autonomous execution')?
+        const shortcut=kind==='offline'&&(jobs[0].resumeReason==='signin'||jobs[0].workspaceWait?.includes('autonomous execution'))?
             '<a class="btn primary" href="#codex">Open Codex settings</a>':kind==='files'||kind==='offline'?`<a class="btn primary" href="#sources/${projectId}">${icon('folder')} Set up workspace</a>`:
             kind==='connection'?'<a class="btn primary" href="#codex">Open Codex settings</a>':'';
         const nav=`<div class="needs-nav"><button class="needs-back" data-list>${icon('back')} ${delegated?'All tasks':'All groups'}</button>

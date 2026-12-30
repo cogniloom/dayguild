@@ -38,7 +38,7 @@ test('waiting and changed checks stay accessible without asking for old evidence
     assert.match(feed,/Recent updates/);
     assert.match(feed,/Evidence changed/);
     assert.match(feed,/No review turns left/);
-    assert.match(feed,/Final review in progress/);
+    assert.match(feed,/Final review pending/);
     assert.match(feed,/Mark as read/);
     for(const j of attention)assert.ok(feed.includes('#attention/'+encodeURIComponent(j.id)));
     assert.doesNotMatch(feed,/waiting for you|outdated|Private finding|Partial output|project files|next step/i);
@@ -79,6 +79,6 @@ test('corrected evidence and running QA do not ask for a retry of an interrupted
     ],notifications:[update]});
     assert.match(feed,/You’re all caught up/);
     assert.match(feed,/QA can check corrected evidence once/);
-    assert.match(feed,/Final review in progress/);
+    assert.match(feed,/Final review pending/);
     assert.doesNotMatch(feed,/trying again|No review turns left|to review/);
 });

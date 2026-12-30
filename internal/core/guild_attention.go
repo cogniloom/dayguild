@@ -18,6 +18,7 @@ type guildAttentionDetail struct {
 	Verification         *guildVerification `json:"verification,omitempty"`
 	Brief                *guildBrief        `json:"brief,omitempty"`
 	WorkspaceWait        string             `json:"workspaceWait,omitempty"`
+	ResumeReason         string             `json:"resumeReason,omitempty"`
 	NeedsSource          bool               `json:"needsSource,omitempty"`
 	Version              int64              `json:"version"`
 	RecordVersion        int64              `json:"recordVersion"`
@@ -25,6 +26,44 @@ type guildAttentionDetail struct {
 	Title                string             `json:"title"`
 	AgentName            string             `json:"agentName"`
 	AwaitEvidence        bool               `json:"awaitEvidence"`
+}
+
+// Describe the stopped attempt, never its private request, job references,
+// original prompt or authorization. A status cannot authorize a follow-up.
+func (j *GuildJob) resumeReason(p Principal, a *GuildPrivate) string {
+	if !a.Config.Delegated || j.Owner != p.ID || p.TokenID != "" || p.TokenScope != "" || p.guildMCP != nil {
+		return ""
+	}
+	if j.State == "uncertain" {
+		switch {
+		case j.DelegationVersion == 0:
+			return "legacy"
+		case j.InternalRequest != "":
+			return "internal"
+		default:
+			return "interrupted"
+		}
+	}
+	if j.State == "blocked" {
+		switch {
+		case j.UploadFrom != "" && j.uploadReviewReady(a):
+			return "upload"
+		case j.UploadFrom != "":
+			return "uploadStopped"
+		case j.CoordinationTransfer:
+			return "transfer"
+		case j.RepairCheck != "":
+			return "specialist"
+		}
+	}
+	return ""
+}
+
+func (a *GuildPrivate) linkedSignIn(h workspaceCatalog, now int64) bool {
+	slot := h.Runner
+	return a.Config.Mode == "byos" && a.Config.Paired && slot >= 0 && slot < max(1, len(a.Runners)) &&
+		h.InstallationID != "" && a.runnerInfo(slot).Target.Installation.ID == h.InstallationID &&
+		a.runnerOnline(slot, now) && !a.workspaceConnected(slot)
 }
 
 // In a multi-runner account the last worker to poll may have autonomy off
@@ -42,6 +81,7 @@ func (a *GuildPrivate) hasAutonomousRunner(now int64) bool {
 // across all owners, before any history truncation.
 func (t *Tx) attentionDetail(p Principal, a *GuildPrivate, j *GuildJob, recovery string, now int64) *guildAttentionDetail {
 	var wait string
+	reason := j.resumeReason(p, a)
 	switch j.State {
 	case "queued":
 		if j.heldDawnAssignment(t) {
@@ -67,6 +107,9 @@ func (t *Tx) attentionDetail(p Principal, a *GuildPrivate, j *GuildJob, recovery
 					wait = ""
 				}
 				switch {
+				case p.TokenID == "" && p.TokenScope == "" && p.guildMCP == nil && a.linkedSignIn(h, now):
+					wait = "The computer linked to this project is online. Sign in to Codex on that computer to allow pickup."
+					reason = "signin"
 				case !a.workspaceConnected(h.Runner) || now-h.Seen > workspaceFresh:
 					wait = "Start Dayguild Connect on the computer linked to this project."
 				case h.Isolation != link.Isolated:
@@ -136,6 +179,7 @@ func (t *Tx) attentionDetail(p Principal, a *GuildPrivate, j *GuildJob, recovery
 		remaining = &n
 	}
 	return &guildAttentionDetail{
+		ResumeReason:    reason,
 		AssignmentTurns: turns, AdditionalChecks: checks,
 		ReviewTurnsRemaining: remaining,
 		SpecialistWaiting:    waiting,

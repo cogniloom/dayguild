@@ -17,7 +17,7 @@ var errIssueCheckout = errors.New("Check that Git is installed and the linked so
 
 // Git receives only OS necessities, never the worker's inherited repository,
 // credentials, SSH agent, config or template directory. Local transfer only.
-func checkoutGit(ctx context.Context, dir string, args ...string) (string, error) {
+func localGit(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	git := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "credential.helper="}, args...)...)
 	git.Dir = dir
 	git.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1",
@@ -25,6 +25,11 @@ func checkoutGit(ctx context.Context, dir string, args ...string) (string, error
 	if runtime.GOOS == "windows" {
 		git.Env = append(git.Env, "SystemRoot="+os.Getenv("SystemRoot"))
 	}
+	return git
+}
+
+func checkoutGit(ctx context.Context, dir string, args ...string) (string, error) {
+	git := localGit(ctx, dir, args...)
 	out, err := git.Output()
 	if err != nil {
 		return "", errIssueCheckout
@@ -34,15 +39,22 @@ func checkoutGit(ctx context.Context, dir string, args ...string) (string, error
 
 // Refuse linked worktrees, shared object stores and repositories with
 // executable filters. Never initialize submodules or fetch on the owner's behalf.
-func cleanIssueSource(ctx context.Context, source string) (string, error) {
+func standaloneRepository(source string) bool {
 	meta := filepath.Join(source, ".git")
 	if !realWorkspace(meta) || !realWorkspace(filepath.Join(meta, "objects")) {
-		return "", errIssueCheckout
+		return false
 	}
 	for _, name := range []string{"objects/info/alternates", "commondir", "shallow", "config.worktree"} {
 		if _, err := os.Lstat(filepath.Join(meta, name)); !os.IsNotExist(err) {
-			return "", errIssueCheckout
+			return false
 		}
+	}
+	return true
+}
+
+func cleanIssueSource(ctx context.Context, source string) (string, error) {
+	if !standaloneRepository(source) {
+		return "", errIssueCheckout
 	}
 	keys, err := checkoutGit(ctx, source, "config", "--local", "--no-includes", "--name-only", "--list")
 	if err != nil {

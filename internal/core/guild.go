@@ -474,6 +474,11 @@ func (t *Tx) guildCommit() error {
 		if closed || projectPaused(tx, r.BaseID) {
 			continue
 		}
+		if files := t.uploads[id]; len(files) > 0 && t.job == nil && !t.verificationOnly {
+			if err := tx.retainUploadWait(old, r, files); err != nil {
+				return err
+			}
+		}
 		for _, id := range r.Assignees {
 			if oldIDs[id] {
 				continue

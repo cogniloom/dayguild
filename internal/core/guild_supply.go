@@ -2,7 +2,6 @@ package core
 
 import (
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -20,19 +19,12 @@ func (t *Tx) sourceRecipient(p Principal, a *GuildPrivate, src *GuildJob, r *Rec
 		src.DecisionFrom != "" || src.InternalRequest != "" || src.Recovery != "" || len(src.LiveReplies) > 0 ||
 		a.runnerInfo(src.Runner).Target.Installation.ID != src.InstallationID || a.runnerRecovery(src.Runner) != "ready" ||
 		src.InstallationID == "" || src.SourceVersion != r.Version || r.Kind != "task" || r.NotBefore > time.Now().UTC().Format(time.DateOnly) ||
-		t.pausedPrerequisite(p, r.ID) || deferredRepair.MatchString(strings.Join([]string{r.Title, r.Description, src.Text}, "\n")) {
+		t.pausedPrerequisite(p, r.ID) || t.repairHeld(p, r, false, src.Text) {
 		return false
 	}
 	for _, h := range a.Workspaces {
 		for _, l := range h.Links {
 			if l.ProjectID == r.BaseID {
-				return false
-			}
-		}
-	}
-	if ev := t.taskEvidence(p, r); ev != nil {
-		for _, c := range ev.Comments {
-			if deferredRepair.MatchString(c) {
 				return false
 			}
 		}

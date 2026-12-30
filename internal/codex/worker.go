@@ -19,6 +19,7 @@ import (
 )
 
 type Worker struct {
+	checkoutProofs string // refreshed only while idle, never persisted
 	// Native Connect selects the matching local account. An API request
 	// can never set a home directory or enroll a hosted runner.
 	UseCodexProfile                          bool
@@ -133,6 +134,13 @@ func (w *Worker) workerRequest(ctx context.Context, path string, v any) (*http.R
 				req.Header.Set("X-Dayguild-Autonomy", "1")
 				if mode := w.recoveryMode(); mode != "" {
 					req.Header.Set("X-Dayguild-Recovery", mode)
+					if mode == "ready" && w.Execution.Isolated && w.installationID != "" {
+						if path == "workspaces" {
+							req.Header.Set("X-Dayguild-Review-Candidates", "1")
+						} else if w.catalogReady && w.checkoutProofs != "" {
+							req.Header.Set("X-Dayguild-Checkout-Proofs", w.checkoutProofs)
+						}
+					}
 				}
 			}
 		}
@@ -162,7 +170,7 @@ func (w *Worker) post(ctx context.Context, path string, v any, j *Job) error {
 			return errGateway
 		}
 		if len(j.ReceiptChecks) > 0 {
-			if path != "claim" || j.ID != "" || j.Lease != "" || j.Kind != "" {
+			if path != "claim" || j.ID != "" || j.Lease != "" || j.Kind != "" || j.CheckoutDigest != "" {
 				return errGateway
 			}
 			if err := w.reportReceipts(ctx, j.ReceiptChecks); err != nil {
@@ -171,6 +179,9 @@ func (w *Worker) post(ctx context.Context, path string, v any, j *Job) error {
 			return nil
 		}
 		if j.ID == "" || j.Lease == "" {
+			return errGateway
+		}
+		if j.CheckoutDigest != "" && (path != "claim" || !w.offeredCheckout(*j)) {
 			return errGateway
 		}
 	} else {
@@ -268,7 +279,7 @@ func (w *Worker) handle(parent context.Context, j Job) {
 		e.Error = err.Error()
 		// turn/start is the point of no return. A worker transport fault
 		// is retryable without a native receipt only before that boundary.
-		e.RuntimeFailure = j.RecoveryEnabled && (errors.Is(err, errServer) || errors.Is(err, errTimeout) || errors.Is(err, errGateway))
+		e.RuntimeFailure = j.CheckoutDigest == "" && j.RecoveryEnabled && (errors.Is(err, errServer) || errors.Is(err, errTimeout) || errors.Is(err, errGateway))
 	}
 	// A transient outage may outlast one event delivery. Resend only the
 	// same terminal receipt, under the same lease, never the model turn.

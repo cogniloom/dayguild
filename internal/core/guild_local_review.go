@@ -136,28 +136,35 @@ func (s *Service) GuildLocalReview(owner, token, installation string, v GuildLoc
 		if check.PriorTurns == 8 && t.localReviewPrompt(p, check, latest) != prompt {
 			return Conflict()
 		}
-		// Reserving a turn removes this target from grouped verification.
-		// Preserve only still-current sibling inputs before that happens.
-		for _, group := range jobs {
-			if group.Owner != owner || group.LocalEvidence != "" || group.VerificationOf == "" ||
-				len(group.VerificationInputs) != 0 || !slices.Contains(group.BriefTargets, check.BriefTargets[0]) ||
-				t.currentBrief(p, group, latest) == "" {
-				continue
-			}
-			if group.live() {
-				return Conflict()
-			}
-			if group.State == "done" && len(group.BriefTargets) > 1 {
-				if err := t.bindVerificationInputs(p, group, latest); err != nil {
-					return err
-				}
-			}
+		if err := t.preserveVerificationSiblings(p, check, jobs, latest); err != nil {
+			return err
 		}
 		state = check.State
 		t.silent = true
 		return t.put(guildRun, check)
 	})
 	return state, err
+}
+
+// Reserving a turn removes this target from grouped verification.
+// Preserve only still-current sibling inputs before that happens.
+func (t *Tx) preserveVerificationSiblings(p Principal, check *GuildJob, jobs []*GuildJob, latest map[decisionAssignment]*GuildJob) error {
+	for _, group := range jobs {
+		if group.Owner != p.ID || group.LocalEvidence != "" || group.VerificationOf == "" ||
+			len(group.VerificationInputs) != 0 || !slices.Contains(group.BriefTargets, check.BriefTargets[0]) ||
+			t.currentBrief(p, group, latest) == "" {
+			continue
+		}
+		if group.live() {
+			return Conflict()
+		}
+		if group.State == "done" && len(group.BriefTargets) > 1 {
+			if err := t.bindVerificationInputs(p, group, latest); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // A waiting receipt on the final turn may be superseded once by a corrected
@@ -264,7 +271,12 @@ func (t *Tx) localReviewPrompt(p Principal, j *GuildJob, latest map[decisionAssi
 
 func (t *Tx) finishLocalReview(p Principal, j *GuildJob, v codex.Event) error {
 	digest, report, found := strings.Cut(strings.TrimSpace(v.Text), "\n")
-	report = strings.TrimSpace(report)
+	if !found {
+		digest = ""
+	}
+	return t.finishHashedReview(p, j, v, strings.TrimSpace(digest), strings.TrimSpace(report), j.LocalEvidence)
+}
+func (t *Tx) finishHashedReview(p Principal, j *GuildJob, v codex.Event, digest, report, expected string) error {
 	accepted := v.Outcome == "complete"
 	if v.Uncertain || v.Error != "" || v.RuntimeFailure || v.Handoff != "" || !accepted && v.Outcome != "block" {
 		return j.finish(t, "failed", "The artifact review did not finish.")
@@ -273,7 +285,7 @@ func (t *Tx) finishLocalReview(p Principal, j *GuildJob, v codex.Event) error {
 	if err != nil {
 		return Conflict()
 	}
-	if !found || strings.TrimSpace(digest) != j.LocalEvidence || len(strings.Fields(report)) < 5 || len(report) > 4096 || !checkedCommand(v) {
+	if expected == "" || digest != expected || len(strings.Fields(report)) < 5 || len(report) > 4096 || !checkedCommand(v) {
 		return j.finish(t, "failed", "The artifact check lacked a matching digest, observations or local command evidence.")
 	}
 	if len(report) > 640 {
@@ -285,7 +297,7 @@ func (t *Tx) finishLocalReview(p Principal, j *GuildJob, v codex.Event) error {
 	}
 	result := guildVerification{Key: r.Key, Version: r.Version, State: "waiting", Text: report}
 	if accepted {
-		result.State, result.AllCriteria, result.Reference = "verified", true, "sha256:"+j.LocalEvidence
+		result.State, result.AllCriteria, result.Reference = "verified", true, "sha256:"+expected
 	}
 	// Reuse the same final validation, private receipt and transactional close
 	// as remote checks. Only the server constructs the verification envelope.

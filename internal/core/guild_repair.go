@@ -124,6 +124,11 @@ func (t *Tx) repairAgent(p Principal, src *GuildJob, r *Record) string {
 }
 
 func repairRequest(check *GuildJob, r *Record) *guildVerification {
+	// A checkout inspection can verify a result or explain an outstanding
+	// gap. Its receipt never authorizes another specialist turn.
+	if check.CheckoutReview {
+		return nil
+	}
 	for i := range check.Verifications {
 		v := &check.Verifications[i]
 		if v.Key == r.Key && v.Version == r.Version && v.State == "waiting" {
@@ -190,7 +195,7 @@ func (t *Tx) idleRepair(a *GuildPrivate, jobs []*GuildJob, o GuildClaimOptions, 
 				count++
 			}
 		}
-		if j.LocalEvidence == "" && j.VerificationOf != "" && j.State == "done" && j.Runner == a.runner && j.InstallationID == o.Installation.ID && j.briefGrant(a) {
+		if !j.CheckoutReview && j.LocalEvidence == "" && j.VerificationOf != "" && j.State == "done" && j.Runner == a.runner && j.InstallationID == o.Installation.ID && j.briefGrant(a) {
 			checks = append(checks, j)
 		}
 	}
@@ -220,7 +225,7 @@ func (t *Tx) idleRepair(a *GuildPrivate, jobs []*GuildJob, o GuildClaimOptions, 
 				continue
 			}
 			finding, evidenceOnly := specialistFinding(check, r)
-			if finding == "" || r.NotBefore > time.Unix(now, 0).UTC().Format(time.DateOnly) || deferredRepair.MatchString(strings.Join([]string{strings.TrimSpace(r.Title), r.Description, src.Text, finding}, "\n")) {
+			if finding == "" || r.NotBefore > time.Unix(now, 0).UTC().Format(time.DateOnly) || t.repairHeld(p, r, evidenceOnly, src.Text, finding) {
 				continue
 			}
 			if len(check.VerificationInputs) > 0 {
@@ -299,7 +304,7 @@ func (t *Tx) repairContext(p Principal, j *GuildJob, r *Record) (*GuildJob, stri
 		latest := map[decisionAssignment]*GuildJob{{src.RecordID, src.AgentID}: src}
 		if t.currentVerificationInput(p, check, target, latest) {
 			finding, evidenceOnly := specialistFinding(check, r)
-			if evidenceOnly == j.RepairEvidenceOnly && finding != "" {
+			if evidenceOnly == j.RepairEvidenceOnly && finding != "" && !t.repairHeld(p, r, evidenceOnly, src.Text, finding) {
 				return src, finding
 			}
 		}

@@ -73,22 +73,23 @@ func (w *Worker) workspaceReport() workspaceReport {
 	return report
 }
 
-func (w *Worker) workspaceLinks(ctx context.Context) (map[string]string, error) {
+func (w *Worker) workspaceLinks(ctx context.Context) (map[string]string, []reviewCandidate, error) {
 	report := w.workspaceReport()
 	res, err := w.workerRequest(ctx, "workspaces", report)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, errGateway
+		return nil, nil, errGateway
 	}
 	var reply struct {
-		Links []workspaceBinding `json:"links"`
+		Reviews []reviewCandidate  `json:"reviews"`
+		Links   []workspaceBinding `json:"links"`
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, 128<<10))
 	if err != nil || len(data) >= 128<<10 || json.Unmarshal(data, &reply) != nil || reply.Links == nil || len(reply.Links)+len(w.Execution.Projects) > 256 {
-		return nil, errGateway
+		return nil, nil, errGateway
 	}
 	available := make(map[string]bool, len(report.Sources))
 	for _, s := range report.Sources {
@@ -97,12 +98,12 @@ func (w *Worker) workspaceLinks(ctx context.Context) (map[string]string, error) 
 	links := map[string]string{}
 	for _, link := range reply.Links {
 		if link.Isolated != w.Execution.Isolated || !identifier.MatchString(link.ProjectID) || w.Execution.Projects[link.ProjectID] != "" || !available[link.SourceID] || links[link.ProjectID] != "" {
-			return nil, errGateway
+			return nil, nil, errGateway
 		}
 		links[link.ProjectID] = link.SourceID
 		delete(available, link.SourceID)
 	}
-	return links, nil
+	return links, reply.Reviews, nil
 }
 
 // Only the dispatch loop changes bindings and only after all running workers
@@ -111,13 +112,14 @@ func (w *Worker) workspaceLinks(ctx context.Context) (map[string]string, error) 
 func (w *Worker) syncWorkspaces(parent context.Context, idle bool) {
 	if idle {
 		w.catalogReady = false
+		w.checkoutProofs = ""
 	}
 	if w.Mode != "byos" || w.Execution.Mode != "auto_review" || w.installationID == "" || w.ValidateExecution() != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	next, err := w.workspaceLinks(ctx)
+	next, candidates, err := w.workspaceLinks(ctx)
 	if err != nil || !idle {
 		return
 	}
@@ -126,10 +128,12 @@ func (w *Worker) syncWorkspaces(parent context.Context, idle bool) {
 	if changed {
 		// An unlink or replacement can race the acknowledgement. A stale
 		// snapshot must not advertise managed work on the next claim.
-		confirmed, err := w.workspaceLinks(ctx)
+		confirmed, reviews, err := w.workspaceLinks(ctx)
 		if err != nil || !maps.Equal(confirmed, next) {
 			return
 		}
+		candidates = reviews
 	}
 	w.catalogReady = true
+	w.checkoutProofs = w.reviewable(parent, candidates)
 }

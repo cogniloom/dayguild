@@ -144,9 +144,34 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 		return nil
 	}
 	latest := decisionCandidates(jobs)
+	used := map[string]bool{}
+	allowReview := len(checks) < dailyVerificationLimit
+	if len(checks) >= sharedVerificationLimit {
+		if t.store.guild == nil || !t.store.guild.Unlimited || !p.IsAdmin() ||
+			options.Parallelism < 1 || options.Installation.ID == "" || !a.runnerOnline(a.runner, now) ||
+			a.runnerInfo(a.runner).Target.Installation.ID != options.Installation.ID {
+			allowReview = false
+		} else {
+			// Count every attempt, including failures and revoked grants on
+			// other runners. Recompute the shared slots as old checks expire.
+			sort.Slice(checks, func(i, k int) bool { return guildQueueLess(checks[i], checks[k]) })
+			for _, check := range checks[sharedVerificationLimit:] {
+				used[check.ProjectID] = true
+			}
+			spent := func(j *GuildJob) bool { return j.ProjectID == "" || used[j.ProjectID] }
+			reports = slices.DeleteFunc(reports, spent)
+			previous = slices.DeleteFunc(previous, spent)
+		}
+	}
+
+	if allowReview {
+		if j := t.idleCheckoutReview(p, a, jobs, latest, options, used, now); j != nil {
+			return j
+		}
+	}
 	var candidates []*GuildJob
 	for _, j := range latest {
-		if count < dailyBriefLimit && j.needsBrief(a) && !covered[attentionComment{j.ID, j.Version, j.SourceVersion}] &&
+		if count < dailyBriefLimit && j.needsBrief(a) && !assessed[attentionComment{j.ID, j.Version, j.SourceVersion}] && !covered[attentionComment{j.ID, j.Version, j.SourceVersion}] &&
 			j.Runner == a.runner && (j.InstallationID == "" || j.InstallationID == options.Installation.ID) {
 			candidates = append(candidates, j)
 		}
@@ -179,25 +204,8 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 		}
 	}
 	if len(targets) == 0 {
-		if len(checks) >= dailyVerificationLimit {
+		if !allowReview {
 			return nil
-		}
-		if len(checks) >= sharedVerificationLimit {
-			if t.store.guild == nil || !t.store.guild.Unlimited || !p.IsAdmin() ||
-				options.Parallelism < 1 || options.Installation.ID == "" || !a.runnerOnline(a.runner, now) ||
-				a.runnerInfo(a.runner).Target.Installation.ID != options.Installation.ID {
-				return nil
-			}
-			// Count every attempt, including failures and revoked grants on
-			// other runners. Recompute the shared slots as old checks expire.
-			sort.Slice(checks, func(i, k int) bool { return guildQueueLess(checks[i], checks[k]) })
-			used := map[string]bool{}
-			for _, check := range checks[sharedVerificationLimit:] {
-				used[check.ProjectID] = true
-			}
-			spent := func(j *GuildJob) bool { return j.ProjectID == "" || used[j.ProjectID] }
-			reports = slices.DeleteFunc(reports, spent)
-			previous = slices.DeleteFunc(previous, spent)
 		}
 		sort.Slice(reports, func(i, k int) bool { return guildQueueLess(reports[i], reports[k]) })
 		for _, report := range reports {

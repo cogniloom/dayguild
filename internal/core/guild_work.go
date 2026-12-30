@@ -12,14 +12,18 @@ import (
 )
 
 type GuildJob struct {
-	SuppliedSource       string `json:",omitempty"`
-	LoginTarget          string `json:",omitempty"`
-	LoginPair            string `json:",omitempty"`
-	StatusFor            string `json:",omitempty"`
-	LocalEvidence        string `json:",omitempty"`
-	CoordinationTransfer bool   `json:",omitempty"`
-	CoordinationChecks   int    `json:",omitempty"`
-	ReleaseReview        bool   `json:",omitempty"`
+	UploadTokens         []string `json:",omitempty"`
+	UploadFrom           string   `json:",omitempty"`
+	CheckoutDigest       string   `json:",omitempty"`
+	CheckoutReview       bool     `json:",omitempty"`
+	SuppliedSource       string   `json:",omitempty"`
+	LoginTarget          string   `json:",omitempty"`
+	LoginPair            string   `json:",omitempty"`
+	StatusFor            string   `json:",omitempty"`
+	LocalEvidence        string   `json:",omitempty"`
+	CoordinationTransfer bool     `json:",omitempty"`
+	CoordinationChecks   int      `json:",omitempty"`
+	ReleaseReview        bool     `json:",omitempty"`
 	// Preserve this charge with CreatedAt across an explicit retry of the same job ID.
 	RepairVersion                        int64               `json:",omitempty"`
 	RepairFrom                           string              `json:",omitempty"`
@@ -323,7 +327,7 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 			// Private checks share the chat scratch space. Yield to a direct
 			// member message without cancelling a requested brief or any task.
 			// If chat validation fails the transaction rolls this back too.
-			if operation == "chat" && p.TokenID == "" && p.TokenScope == "" && p.guildMCP == nil && j.automaticBrief() && j.LocalEvidence == "" {
+			if operation == "chat" && p.TokenID == "" && p.TokenScope == "" && p.guildMCP == nil && j.automaticBrief() && j.LocalEvidence == "" && j.CheckoutDigest == "" {
 				if e := j.finish(t, "cancelled", "Dawn stopped this check to answer your message."); e != nil {
 					return e
 				}
@@ -613,6 +617,7 @@ func (s *Service) GuildAction(p Principal, operation string, b GuildAction) (str
 				j.RepairFrom, j.RepairAgent, j.RepairCheck = "", "", ""
 				j.RepairEvidenceOnly = false
 				j.CoordinationTransfer, j.CoordinationChecks, j.SuppliedSource = false, 0, ""
+				j.UploadFrom, j.UploadTokens = "", nil
 				j.Activity = nil
 				j.State = "queued"
 				j.WaitingForBackground = false
@@ -753,10 +758,11 @@ func (s *Service) GuildClaim(id, token, mode string) (map[string]any, error) {
 // Only an upgraded personal worker may advertise local execution limits.
 // Neither the task body nor a browser account preference sets this grant.
 type GuildClaimOptions struct {
-	CodexVersion string
-	Isolation    bool
-	Workspaces   bool
-	Installation GuildInstallation
+	CheckoutProofs string
+	CodexVersion   string
+	Isolation      bool
+	Workspaces     bool
+	Installation   GuildInstallation
 	// A legacy runner can only expose project_status in an unscoped chat.
 	// Both tool protocols are independent of personal execution.
 	AgentMCP    bool
@@ -959,6 +965,15 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			if check := a.idlePairingStatus(jobs, options); check != nil {
 				queue = append(queue, check)
 			} else if j := t.idleBrief(a, jobs, options, now); j != nil {
+				if j.CheckoutReview {
+					actor, err := j.actor(t)
+					if err != nil {
+						return err
+					}
+					if err := t.preserveVerificationSiblings(actor, j, jobs, decisionCandidates(jobs)); err != nil {
+						return err
+					}
+				}
 				queue = append(queue, j)
 			} else if next, err := t.idleRepair(a, jobs, options, now); err != nil {
 				return err
@@ -1043,17 +1058,21 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			// Bind capabilities once for every inference turn, including
 			// one-shot chat projections. Prompt type never removes tools.
 			if j.workerKind() == "task" || j.workerKind() == "chat" {
-				j.AgentMCP = options.AgentMCP
+				j.AgentMCP = options.AgentMCP && j.CheckoutDigest == ""
 				j.ChatMCP = !j.AgentMCP && options.ChatMCP && j.workerKind() == "chat" && j.AgentID == "dawn" && j.TokenID == "" && j.TokenScope == ""
 			}
 			if j.Kind == "brief" {
 				instructions = briefInstructions
 				if j.VerificationOf != "" {
-					instructions = verificationInstructions
+					instructions = verificationInstructions + scopeReviewInstructions
 					if j.InterruptedAdvice {
 						instructions = interruptedAdviceInstructions
 					} else if j.LocalEvidence != "" {
-						instructions = localReviewInstructions
+						instructions = localReviewInstructions + scopeReviewInstructions
+					} else if j.CheckoutDigest != "" {
+						instructions = checkoutInstructions + scopeReviewInstructions
+					} else if j.CheckoutReview {
+						instructions += uploadInstructions
 					} else if j.EvidenceFrom != "" {
 						instructions += t.checkRunHints(j)
 					}
@@ -1134,7 +1153,10 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			if j.Kind == "discover" {
 				reply["reportCounts"] = true
 			}
-			if j.LocalEvidence != "" {
+			if j.CheckoutDigest != "" {
+				reply["checkoutDigest"] = j.CheckoutDigest
+			}
+			if j.LocalEvidence != "" || j.CheckoutDigest != "" {
 				reply["executionAllowed"] = true
 			}
 			if j.workerKind() == "task" && options.Workspaces {

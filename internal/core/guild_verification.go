@@ -106,6 +106,9 @@ func (j *GuildJob) verificationBinding(a *GuildPrivate) string {
 }
 
 func (t *Tx) verificationPrompt(p Principal, j *GuildJob, latest map[decisionAssignment]*GuildJob) string {
+	if j.CheckoutReview {
+		return t.checkoutPrompt(p, j, latest)
+	}
 	if j.LocalEvidence != "" {
 		return t.localReviewPrompt(p, j, latest)
 	}
@@ -303,7 +306,11 @@ func (t *Tx) finishVerification(p Principal, j *GuildJob, event codex.Event) err
 		delete(results, r.Key)
 		rows = append(rows, v)
 		if v.State == "verified" {
-			if !checkedEvidence(event) {
+			if j.CheckoutReview && j.CheckoutDigest == "" {
+				if !j.checkedUploads(src, event, v.Reference) {
+					return reject()
+				}
+			} else if !checkedEvidence(event) {
 				return reject()
 			}
 			accepted = append(accepted, candidate{src, r, v})
