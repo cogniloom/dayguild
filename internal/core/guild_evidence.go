@@ -15,6 +15,7 @@ type guildTaskEvidence struct {
 }
 
 type guildRelatedIssue struct {
+	id            string // Private identity for matching receipts, never sent to the worker.
 	Key           string `json:"key"`
 	Title         string `json:"title,omitempty"`
 	Status        string `json:"status,omitempty"`
@@ -100,7 +101,7 @@ func (t *Tx) taskEvidence(p Principal, r *Record) *guildTaskEvidence {
 			continue
 		}
 		if row := visible(c.ID); row != nil {
-			related[c.ID] = &guildRelatedIssue{Key: row.Key, Title: decisionPreview(row.Title, 160),
+			related[c.ID] = &guildRelatedIssue{id: row.ID, Key: row.Key, Title: decisionPreview(row.Title, 160),
 				Status: row.Status, Description: decisionPreview(strings.TrimSpace(row.Description), 480)}
 			*group = append(*group, related[c.ID])
 			ids = append(ids, c.ID)

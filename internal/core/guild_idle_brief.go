@@ -79,7 +79,7 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 	cutoff := time.Unix(now-86400, 0)
 	count, checks := 0, 0
 	checked := map[string]bool{}
-	var reports []*GuildJob
+	var reports, previous []*GuildJob
 	for _, j := range jobs {
 		if j.Owner != a.ID {
 			continue
@@ -93,6 +93,9 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 			}
 			if j.VerificationOf != "" {
 				checked[j.VerificationOf] = true
+				if j.EvidenceFrom == "" && j.State == "done" && j.Runner == a.runner && j.InstallationID == options.Installation.ID && j.briefGrant(a) {
+					previous = append(previous, j)
+				}
 				if at, err := time.Parse(time.RFC3339Nano, j.At); err == nil && at.After(cutoff) {
 					checks++
 				}
@@ -167,6 +170,7 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 					}
 				}
 			}
+			return t.idleReverification(p, a, previous, latest, options, now)
 		}
 		return nil
 	}

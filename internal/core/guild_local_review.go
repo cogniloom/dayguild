@@ -229,12 +229,17 @@ func (t *Tx) localReviewTurns(src *GuildJob) int {
 	if t.reviewCharges == nil {
 		t.reviewCharges = map[localReviewSource]int{}
 		for _, j := range all[struct {
-			LocalEvidence, VerificationOf, State string
-			SourceVersion                        int64
-			PriorTurns, Turns                    int
+			LocalEvidence, VerificationOf, EvidenceFrom, State string
+			SourceVersion                                      int64
+			PriorTurns, Turns                                  int
 		}](t, guildRun) {
-			if j.LocalEvidence != "" && j.VerificationOf != "" && (j.State == "queued" || j.Turns > 0) {
-				key := localReviewSource{j.VerificationOf, j.SourceVersion}
+			source := j.VerificationOf
+			if j.LocalEvidence == "" {
+				// A single-target recheck also spends one assignment turn.
+				source = j.EvidenceFrom
+			}
+			if source != "" && j.VerificationOf != "" && (j.State == "queued" || j.Turns > 0) {
+				key := localReviewSource{source, j.SourceVersion}
 				t.reviewCharges[key] = max(t.reviewCharges[key], j.PriorTurns+1)
 			}
 		}

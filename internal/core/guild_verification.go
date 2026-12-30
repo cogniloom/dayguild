@@ -58,9 +58,20 @@ func (t *Tx) idleVerification(p Principal, a *GuildPrivate, report *GuildJob, la
 // evidence and identity. The investigator's grant cannot cover older tasks.
 func (t *Tx) verificationTarget(p Principal, a *GuildPrivate, check *GuildJob, target attentionComment, latest map[decisionAssignment]*GuildJob) (*GuildJob, *Record, bool) {
 	src, detail, err := t.checkedAttentionTarget(p, target, latest)
-	if err != nil || detail.SuggestedReply != "" || t.localReviewTurns(src) > src.PriorTurns+src.Turns || !src.needsBrief(a) || !src.delegated(a) ||
+	if err != nil || detail.SuggestedReply != "" || !src.needsBrief(a) || !src.delegated(a) ||
 		src.Runner != check.Runner || src.InstallationID != check.InstallationID ||
 		src.InternalRequest != "" || len(src.LiveReplies) != 0 || src.Recovery != "" && src.Recovery != codex.ReceiptOther {
+		return nil, nil, false
+	}
+	limit := src.PriorTurns + src.Turns
+	if check.EvidenceFrom != "" {
+		// Allow only this check's own reservation on its bound assignment.
+		if len(check.BriefTargets) != 1 || check.EvidenceFrom != src.ID || check.SourceVersion != src.SourceVersion || check.PriorTurns != limit {
+			return nil, nil, false
+		}
+		limit++
+	}
+	if t.localReviewTurns(src) > limit {
 		return nil, nil, false
 	}
 	if src.AutonomyFrom != "" {

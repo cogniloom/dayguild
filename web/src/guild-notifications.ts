@@ -1,3 +1,4 @@
+import {reviewStatus,sharedActionKey,suggestedUpdate,waitingOnly} from './attention.js';
 import {liveQuestions} from './decision-inbox.js';
 import {memberGuidance} from './member-guidance.js';
 import {esc,icon} from './ui.js';
@@ -21,10 +22,19 @@ function item(row:Update){
     </article>`;
 }
 
+// Keep each task link and read receipt, even when a single step covers several tasks.
+function requestItem(entry:Update|Update[]){
+    if(!Array.isArray(entry))return item(entry);
+    if(entry.length===1)return item(entry[0]);
+    return `<section class="g-update" aria-label="Next step for ${entry.length} tasks"><strong>${esc(entry[0].message)}</strong>
+        ${entry.map(row=>item({...row,message:''})).join('')}</section>`;
+}
+
 // Actionability comes from the live inbox. A read receipt cannot create,
 // dismiss or approve a task. Link only by server-provided identifiers.
 export function notificationFeed(g:Guild) {
-    const seen=new Set<string>(), active:Update[]=[], updates:Update[]=[];
+    const seen=new Set<string>(), active:(Update|Update[])[]=[], updates:Update[]=[];
+    const shared=new Map<string,Update[]>();
     const byJob=new Map(g.notifications.filter(n=>n.jobId).map(n=>[n.jobId,n]));
     for(const j of liveQuestions(g)){
         if(j.followup)continue;
@@ -44,15 +54,27 @@ export function notificationFeed(g:Guild) {
     for(const j of g.attention||[]){
         if(seen.has(j.id))continue;
         seen.add(j.id);
-        const info=memberGuidance(j);
         const review=j.state==='review', uncertain=j.state==='uncertain'||j.recovery==='unverified';
+        const info=memberGuidance(j),status=reviewStatus(j),key=sharedActionKey(j);
+        const task={project:j.projectName,key:j.key,agent:j.agentName,at:j.updatedAt||j.at,
+            title:j.title,href:'#attention/'+encodeURIComponent(j.id),notice:byJob.get(j.id)};
+        if(waitingOnly(j)){
+            updates.push({...task,label:'Waiting',message:status||'Waiting for evidence.',action:'View status'});
+            continue;
+        }
+        if(key){
+            const batch=shared.get(key)??[];
+            if(!batch.length){shared.set(key,batch);active.push(batch);}
+            batch.push({...task,label:uncertain?'Result unconfirmed':'Next step',message:j.verification!.action!.trim(),
+                action:uncertain?'Check outcome':'View task'});
+            continue;
+        }
         const message=review?byJob.get(j.id)?.body||'The work is ready. Check the result before closing the task.':
-            uncertain?'The run stopped before it could confirm what changed. Check for an existing result before trying again.':
+            uncertain?[status,'Check what finished before trying again.'].filter(Boolean).join(' '):
             j.needsSource?'The team needs the project files before it can continue.':
             info.context||info.reason||info.action||'The team needs help to continue.';
-        active.push({label:review?'Ready for review':uncertain?'Result unconfirmed':'Waiting for you',project:j.projectName,key:j.key,
-            agent:j.agentName,at:j.updatedAt||j.at,title:j.title,message,href:'#attention/'+encodeURIComponent(j.id),
-            action:review?'Review result':j.suggestedReply?'Review suggested reply':'See next step',notice:byJob.get(j.id)});
+        active.push({...task,label:review?'Ready for review':uncertain?'Result unconfirmed':'Waiting for you',message,
+            action:review?'Review result':suggestedUpdate(j)?'Review suggested reply':'See next step'});
     }
     for(const n of g.notifications){
         if(n.jobId&&seen.has(n.jobId))continue;
@@ -67,10 +89,11 @@ export function notificationFeed(g:Guild) {
     const unread=g.notifications.filter(n=>!n.read).length;
     const total=active.length;
     const more=active.slice(3);
-    return `<div class="g-update-bar"><h2>${total?total+' waiting for you':'You’re all caught up'}</h2>
+    const heading=g.assistant?.delegated?total+(total===1?' item':' items')+' to review':total+' waiting for you';
+    return `<div class="g-update-bar"><h2>${total?heading:'You’re all caught up'}</h2>
         ${unread?`<button data-guild-action="read" data-id="">Mark all as read (${unread})</button>`:''}</div>
-        ${total?`<section class="g-updates" aria-label="Waiting for you">${active.slice(0,3).map(item).join('')}
-        ${more.length?`<details data-notice-more><summary>Show ${more.length} more</summary>${more.map(item).join('')}</details>`:''}</section>`:''}
+        ${total?`<section class="g-updates" aria-label="${g.assistant?.delegated?'To review':'Waiting for you'}">${active.slice(0,3).map(requestItem).join('')}
+        ${more.length?`<details data-notice-more><summary>Show ${more.length} more</summary>${more.map(requestItem).join('')}</details>`:''}</section>`:''}
         ${updates.length?`<h2>Recent updates</h2><section class="g-updates" aria-label="Recent updates">${updates.map(item).join('')}</section>`:
         !total?'<p>New decisions and task results will appear here.</p>':''}`;
 }

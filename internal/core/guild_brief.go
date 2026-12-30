@@ -156,6 +156,21 @@ func (t *Tx) attachBriefs(p Principal, jobs []*GuildJob, latest map[decisionAssi
 		}
 		if j.VerificationOf != "" {
 			t.attachVerification(p, j, latest, current)
+			// Expose an expired check only as metadata. Its text and suggested
+			// action must not survive the change to the original evidence.
+			if j.State == "done" && p.TokenID == "" && p.TokenScope == "" && p.guildMCP == nil && j.briefGrant(t.personal(p.ID)) && j.visibleTo(t, p) && t.canCoordinate(p) {
+				for _, target := range j.BriefTargets {
+					d := current[target.ID]
+					if d == nil || d.Version != target.Version || d.RecordVersion != target.RecordVersion || d.ReviewTurnsRemaining == nil {
+						continue
+					}
+					if slices.ContainsFunc(j.Verifications, func(v guildVerification) bool {
+						return v.Key == d.Key && v.Version == d.RecordVersion && v.State == "waiting"
+					}) {
+						d.ReviewStale = true
+					}
+				}
+			}
 			continue
 		}
 		for _, target := range j.BriefTargets {
@@ -166,6 +181,11 @@ func (t *Tx) attachBriefs(p Principal, jobs []*GuildJob, latest map[decisionAssi
 			if old := newest[target.ID]; old == nil || guildQueueLess(old, j) {
 				newest[target.ID] = j
 			}
+		}
+	}
+	for _, d := range current {
+		if d != nil && d.Verification != nil {
+			d.ReviewStale = false
 		}
 	}
 	checked := map[string]*guildBrief{}

@@ -1,5 +1,5 @@
 import {command,request} from './api.js';
-import {attentionCount,sharedActionKey,attentionSummary,suggestedUpdate} from './attention.js';
+import {attentionCount,sharedActionKey,attentionSummary,reviewStatus,suggestedUpdate} from './attention.js';
 import {memberGuidance,decisionExplanation} from './member-guidance.js';
 import {readyReply} from './attention-guide.js';
 import {decisionCount,proposedAnswer} from './decision-inbox.js';
@@ -86,8 +86,18 @@ const taskLinks=(batch:Attention[])=>batch.map(j=>jump('attention/'+encodeURICom
 // within a project groups links for reading, never member replies.
 function checks(rows:Attention[]){
     const reports=privateReports(rows);
-    const inspected=rows.filter(j=>j.verification);
-    if(!inspected.length)return reports;
+    const waits=new Map<string,Attention[]>();
+    for(const j of rows){
+        const status=reviewStatus(j);
+        if(!status||j.verification?.state==='running')continue;
+        const batch=waits.get(status)??[];
+        batch.push(j);
+        waits.set(status,batch);
+    }
+    const reasons=[...waits].map(([status,batch])=>
+        `<div class="g-line"><strong>${esc(status)}</strong>${taskLinks(batch)}</div>`).join('');
+    const inspected=rows.filter(j=>j.verification&&!j.reviewStale);
+    if(!inspected.length)return reasons+reports;
     const steps=new Map<string,Attention[]>();
     type State=NonNullable<Attention['verification']>['state'];
     const states={running:'in progress',waiting:'waiting',verified:'verified',failed:'inconclusive'};
@@ -118,6 +128,7 @@ function checks(rows:Attention[]){
     return `<section class="g-stack" data-panel="verification">
         <details data-panel="check-status"><summary>Independent QA · ${counts.join(' · ')}</summary>
             <div class="g-stack">${links}</div></details>
+        ${reasons}
         ${entries.length?`<div class="g-platforms" role="group" aria-label="Next steps">${entries.slice(0,2).join('')}${more}</div>`:''}
         ${reports&&!pending?`<details data-panel="prior-reports"><summary>Private reports by project</summary>${reports}</details>`:reports}
     </section>`;
@@ -193,7 +204,7 @@ function dawnActions(g:Guild,first?:Prompt,urgent?:Guild['jobs'][number]) {
     const projects=new Set(rows.map(j=>j.projectId)).size;
     const title=urgent?.question?.approval?'A command needs approval':urgent?'A live question is waiting':
         decisions?count(decisions,'decision')+' waiting':setup?'Delegated work is paused':
-        tasks&&actionable<tasks?(actionable?count(actionable,'item')+' to review':'Waiting for evidence'):
+        tasks&&actionable<tasks?(actionable?count(actionable,'item')+' to review':'No reply needed'):
         tasks?count(tasks,'task')+(projects>1?' across '+count(projects,'project'):' in '+(rows[0].projectName||'this project')):
         followup?'No new decisions':'Nothing needs your attention';
     const detail=urgent?.question?.approval?'Review the exact command and working folder.':urgent?urgent.input:

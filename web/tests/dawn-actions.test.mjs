@@ -175,6 +175,28 @@ test('a verification update cannot replace a decision draft or mark an uncertain
     assert.doesNotMatch(page.render(verified),/Untrusted reply|task closed|task complete/i);
 });
 
+test('changed evidence and spent review turns stay visible without becoming new asks',()=>{
+    const page=homeQueue();
+    const before=key(page.render({...empty,attention:[issue]}));
+    const exhausted={...issue,reviewTurnsRemaining:0,key:'A-1',verification:{state:'waiting'}};
+    const stale={...issue,id:'stale',suggestedReply:'',reviewStale:true,key:'A-2'};
+    const g={...empty,attention:[exhausted,stale]};
+    const html=page.render(g);
+    assert.match(html,/No reply needed/);
+    assert.match(html,/No review turns left/);
+    assert.match(html,/Evidence changed/);
+    assert.match(html,/#attention\/confirm/);
+    assert.match(html,/#attention\/stale/);
+    assert.doesNotMatch(html,/data-op="suggestion"|Tap the phone|to review/);
+    assert.throws(()=>sendSuggestion(g,before,'Ready'),/changed/);
+    const uncertain={...exhausted,state:'uncertain'};
+    assert.match(page.render({...g,attention:[uncertain,stale]}),/1 item to review/);
+    const running={...exhausted,verification:{state:'running'}};
+    const checking=page.render({...empty,attention:[running]});
+    assert.match(checking,/in progress/);
+    assert.doesNotMatch(checking,/No review turns left/);
+});
+
 test('the goal goes straight to one matching teammate, with a visible and overridable choice',()=>{
     const team=[{id:'one',name:'Scout',role:'Project specialist',kind:'agent'},
         {id:'two',name:'Pat',role:'Editor',kind:'agent',skills:['CSV','Proofreading']},

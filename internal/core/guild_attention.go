@@ -6,16 +6,18 @@ import "time"
 // GuildJobs (worker credentials, private replies and recovery receipts).
 type guildAttentionDetail struct {
 	guildRecommendation
-	Verification  *guildVerification `json:"verification,omitempty"`
-	Brief         *guildBrief        `json:"brief,omitempty"`
-	WorkspaceWait string             `json:"workspaceWait,omitempty"`
-	NeedsSource   bool               `json:"needsSource,omitempty"`
-	Version       int64              `json:"version"`
-	RecordVersion int64              `json:"recordVersion"`
-	Key           string             `json:"key"`
-	Title         string             `json:"title"`
-	AgentName     string             `json:"agentName"`
-	AwaitEvidence bool               `json:"awaitEvidence"`
+	ReviewTurnsRemaining *int               `json:"reviewTurnsRemaining,omitempty"`
+	ReviewStale          bool               `json:"reviewStale,omitempty"`
+	Verification         *guildVerification `json:"verification,omitempty"`
+	Brief                *guildBrief        `json:"brief,omitempty"`
+	WorkspaceWait        string             `json:"workspaceWait,omitempty"`
+	NeedsSource          bool               `json:"needsSource,omitempty"`
+	Version              int64              `json:"version"`
+	RecordVersion        int64              `json:"recordVersion"`
+	Key                  string             `json:"key"`
+	Title                string             `json:"title"`
+	AgentName            string             `json:"agentName"`
+	AwaitEvidence        bool               `json:"awaitEvidence"`
 }
 
 // In a multi-runner account the last worker to poll may have autonomy off
@@ -115,10 +117,16 @@ func (t *Tx) attentionDetail(p Principal, a *GuildPrivate, j *GuildJob, recovery
 			prior = &guildVerification{State: "waiting", Text: "Before the specialist pass: " + finding}
 		}
 	}
+	var remaining *int
+	if (j.State == "blocked" || j.State == "uncertain") && j.delegated(a) {
+		n := max(0, 8-t.localReviewTurns(j))
+		remaining = &n
+	}
 	return &guildAttentionDetail{
-		Verification:        prior,
-		guildRecommendation: advice,
-		WorkspaceWait:       wait, NeedsSource: j.needsSource(), Version: j.Version, RecordVersion: r.Version, Key: r.Key, Title: r.Title, AgentName: agent.Name,
+		ReviewTurnsRemaining: remaining,
+		Verification:         prior,
+		guildRecommendation:  advice,
+		WorkspaceWait:        wait, NeedsSource: j.needsSource(), Version: j.Version, RecordVersion: r.Version, Key: r.Key, Title: r.Title, AgentName: agent.Name,
 		AwaitEvidence: canUpdate,
 	}
 }

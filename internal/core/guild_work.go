@@ -12,6 +12,8 @@ import (
 )
 
 type GuildJob struct {
+	LoginPair     string `json:",omitempty"`
+	StatusFor     string `json:",omitempty"`
 	LocalEvidence string `json:",omitempty"`
 	// Preserve this charge with CreatedAt across an explicit retry of the same job ID.
 	RepairVersion                        int64               `json:",omitempty"`
@@ -118,7 +120,7 @@ func newGuildJob(owner, kind string) *GuildJob {
 // These jobs only update the member feed. A private edit should not
 // invalidate other members' workspace views. The queue wake is independent.
 func (j *GuildJob) privateFeed() bool {
-	return j.Kind == "thread" || j.Kind == "chat" || j.Kind == "brief" || j.Kind == "discover"
+	return j.Kind == "thread" || j.Kind == "chat" || j.Kind == "brief" || j.Kind == "discover" || j.StatusFor != ""
 }
 func (j *GuildJob) live() bool {
 	return j.State == "running" || j.State == "queued" || j.State == "review"
@@ -922,7 +924,9 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			queue = append(queue, a.discoveryJob(a.runner))
 		}
 		if !discoveryOnly && !draining && len(queue) == 0 && len(receipts) == 0 && len(running) == 0 {
-			if j := t.idleBrief(a, jobs, options, now); j != nil {
+			if check := a.idlePairingStatus(jobs, options); check != nil {
+				queue = append(queue, check)
+			} else if j := t.idleBrief(a, jobs, options, now); j != nil {
 				queue = append(queue, j)
 			} else if next, err := t.idleRepair(a, jobs, options, now); err != nil {
 				return err
@@ -1012,6 +1016,8 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 					instructions = verificationInstructions
 					if j.LocalEvidence != "" {
 						instructions = localReviewInstructions
+					} else if j.EvidenceFrom != "" {
+						instructions += t.checkRunHints(j)
 					}
 				} else if j.automaticBrief() {
 					instructions += projectBriefInstructions
@@ -1077,6 +1083,10 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			j.Turns++
 			j.Runner = a.runner
 			j.InstallationID = options.Installation.ID
+			if j.Kind == "login" && mode == "byos" && a.runner > 0 {
+				j.LoginPair, j.MemoryGeneration = a.recoveryPair(), a.MemoryGeneration
+				j.DelegationVersion = a.Config.DelegationVersion
+			}
 			j.Lease = Secret()
 			j.Until = now + 45
 			j.Deadline = now + 920
@@ -1185,6 +1195,9 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 		}
 		if j.Kind == "brief" {
 			return t.briefEvent(p, a, j, v)
+		}
+		if j.StatusFor != "" {
+			return j.pairingStatusEvent(t, a, v, now)
 		}
 		if j.RepairCheck != "" && (v.Interactive || v.Question != nil || v.Ack != "") {
 			return Conflict()

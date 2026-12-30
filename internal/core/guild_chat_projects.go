@@ -27,22 +27,23 @@ type dawnProject struct {
 }
 
 type dawnIssue struct {
-	MemberToolsCompleted int    `json:"memberToolsCompleted,omitempty"`
-	MemberQAReceipt      bool   `json:"memberQAReceipt,omitempty"`
-	MemberRunNeeds       string `json:"memberRunNeeds,omitempty"`
-	ID                   string `json:"id,omitempty"`
-	Key                  string `json:"key"`
-	Title                string `json:"title,omitempty"`
-	Status               string `json:"status,omitempty"`
-	Priority             string `json:"priority,omitempty"`
-	Updated              string `json:"updated,omitempty"`
-	Due                  string `json:"due,omitempty"`
-	Detail               string `json:"detail,omitempty"`
-	MemberRun            string `json:"memberRun,omitempty"`
-	MemberRunUpdated     string `json:"memberRunUpdated,omitempty"`
-	MemberRunTurns       int    `json:"memberRunTurns,omitempty"`
-	MemberRunRole        string `json:"memberRunRole,omitempty"`
-	Blocker              string `json:"blocker,omitempty"`
+	MemberToolsCompleted       int    `json:"memberToolsCompleted,omitempty"`
+	MemberQAReceipt            bool   `json:"memberQAReceipt,omitempty"`
+	MemberRunNeeds             string `json:"memberRunNeeds,omitempty"`
+	ID                         string `json:"id,omitempty"`
+	Key                        string `json:"key"`
+	Title                      string `json:"title,omitempty"`
+	Status                     string `json:"status,omitempty"`
+	Priority                   string `json:"priority,omitempty"`
+	Updated                    string `json:"updated,omitempty"`
+	Due                        string `json:"due,omitempty"`
+	Detail                     string `json:"detail,omitempty"`
+	MemberRun                  string `json:"memberRun,omitempty"`
+	MemberRunUpdated           string `json:"memberRunUpdated,omitempty"`
+	MemberReviewTurnsRemaining *int   `json:"memberReviewTurnsRemaining,omitempty"`
+	MemberRunTurns             int    `json:"memberRunTurns,omitempty"`
+	MemberRunRole              string `json:"memberRunRole,omitempty"`
+	Blocker                    string `json:"blocker,omitempty"`
 }
 
 func dawnWords(text string) []string {
@@ -182,6 +183,7 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 	var best []candidate
 	counts := map[string]int{}
 	assignments := map[string]int{}
+	private := view.unrestricted()
 	scanned := 0
 	err := view.indexedEach("record", "baseId", []string{b.ID}, func(id string) error {
 		r, err := get[Record](view, "record", id)
@@ -253,6 +255,18 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 				row.MemberRunNeeds = "offline"
 			case run.State == "failed" || run.State == "uncertain":
 				row.MemberRunNeeds = "check outcome"
+			}
+			// Include reserved and spent private checks without conflating them
+			// with the turns on the immutable original assignment.
+			row.MemberReviewTurnsRemaining = nil
+			if run.State == "blocked" || run.State == "uncertain" {
+				if run.delegated(private.personal(view.reader.ID)) {
+					remaining := max(0, 8-private.localReviewTurns(run))
+					row.MemberReviewTurnsRemaining = &remaining
+					if remaining == 0 && row.MemberRunNeeds == "" {
+						row.MemberRunNeeds = "turn limit"
+					}
+				}
 			}
 			row.MemberRunTurns = run.PriorTurns + run.Turns
 			row.MemberRunRole = run.runLabel()

@@ -177,3 +177,20 @@ test('the badge counts shared actions once and keeps every task available',()=>{
     assert.equal(attentionCount([{...batch[3],state:'uncertain'},{...batch[3],state:'review'},row]),3);
     assert.equal(attentionCount([{...row,verification:{state:'running'}}]),0);
 });
+
+test('exhaustion and stale evidence explain a wait without implying a new question',()=>{
+    const stale={...row,id:'stale',title:'Delivery',text:'Next step: Restore the old workspace.',reviewStale:true,needsSource:true};
+    const exhausted={...row,id:'limit',reviewTurnsRemaining:0,suggestedReply:'Do this again.',title:'Delivery'};
+    assert.equal(attentionCount([stale,exhausted]),0);
+    const [main,report]=exceptionDetail(stale,'Set up workspace',false,'').split('Full report');
+    assert.match(main,/Evidence changed/);
+    assert.doesNotMatch(main,/old workspace|Set up workspace/);
+    assert.match(report,/old workspace/);
+    const stopped=exceptionDetail(exhausted,'',false,'Old draft');
+    assert.match(stopped,/No review turns left/);
+    assert.doesNotMatch(stopped,/textarea|Share &amp; resume|Old draft/);
+    assert.match(stopped,/data-run-op="retry"/);
+    const manual={...exhausted,verification:{state:'waiting',action:'Confirm the branch.'}};
+    assert.equal(attentionCount([manual,{...stale,state:'uncertain'},{...stale,state:'review'},{...stale,recovery:'unverified'}]),4);
+    assert.match(exceptionDetail(manual,'',false),/Confirm the branch/);
+});
