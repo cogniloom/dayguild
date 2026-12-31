@@ -16,6 +16,9 @@ type GuildJob struct {
 	UploadFrom           string   `json:",omitempty"`
 	CheckoutDigest       string   `json:",omitempty"`
 	CheckoutReview       bool     `json:",omitempty"`
+	CheckoutCorrection   bool     `json:",omitempty"`
+	CycleFrom            string   `json:",omitempty"`
+	CorrectedDigest      string   `json:",omitempty"`
 	SuppliedSource       string   `json:",omitempty"`
 	LoginTarget          string   `json:",omitempty"`
 	LoginPair            string   `json:",omitempty"`
@@ -759,11 +762,12 @@ func (s *Service) GuildClaim(id, token, mode string) (map[string]any, error) {
 // Only an upgraded personal worker may advertise local execution limits.
 // Neither the task body nor a browser account preference sets this grant.
 type GuildClaimOptions struct {
-	CheckoutProofs string
-	CodexVersion   string
-	Isolation      bool
-	Workspaces     bool
-	Installation   GuildInstallation
+	CheckoutProofs     string
+	CheckoutCorrection bool
+	CodexVersion       string
+	Isolation          bool
+	Workspaces         bool
+	Installation       GuildInstallation
 	// A legacy runner can only expose project_status in an unscoped chat.
 	// Both tool protocols are independent of personal execution.
 	AgentMCP    bool
@@ -966,7 +970,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			if check := a.idlePairingStatus(jobs, options); check != nil {
 				queue = append(queue, check)
 			} else if j := t.idleBrief(a, jobs, options, now); j != nil {
-				if j.CheckoutReview {
+				if j.CheckoutReview || j.CheckoutCorrection {
 					actor, err := j.actor(t)
 					if err != nil {
 						return err
@@ -1070,8 +1074,13 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 						instructions = interruptedAdviceInstructions
 					} else if j.LocalEvidence != "" {
 						instructions = localReviewInstructions + scopeReviewInstructions
+					} else if j.CheckoutCorrection {
+						instructions = checkoutCorrectionInstructions + scopeReviewInstructions
 					} else if j.CheckoutDigest != "" {
 						instructions = checkoutInstructions + scopeReviewInstructions
+						if j.CycleFrom != "" {
+							instructions += correctedReviewInstructions
+						}
 					} else if j.CheckoutReview {
 						instructions += uploadInstructions
 					} else if j.EvidenceFrom != "" {
@@ -1095,6 +1104,12 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 					continue
 				}
 				j.Model, j.Effort = a.Config.Model, a.Config.Effort
+				if j.CheckoutCorrection {
+					j.Model, j.Effort, _, e = a.resolve(j.AgentID, "", "")
+					if e != nil {
+						return e
+					}
+				}
 			} else if j.Kind == "task" || j.Kind == "chat" {
 				// Starting a new memory selection also starts a fresh model
 				// context. A completed older turn cannot restore that context.
@@ -1179,7 +1194,9 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			if j.ChatMCP || j.AgentMCP {
 				reply["chatMcpToken"] = j.newChatMCPToken(s.TenantID)
 			}
-			if j.readOnlyReview() || j.RepairEvidenceOnly || j.Kind == "brief" {
+			if j.CheckoutCorrection {
+				reply["checkoutCorrection"] = true
+			} else if j.readOnlyReview() || j.RepairEvidenceOnly || j.Kind == "brief" {
 				reply["reviewOnly"] = true
 			}
 			// A positive grant is required at both ends. A legacy gateway,

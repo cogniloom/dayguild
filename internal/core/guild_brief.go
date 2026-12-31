@@ -157,8 +157,9 @@ func (t *Tx) attachBriefs(p Principal, jobs []*GuildJob, latest map[decisionAssi
 		return strings.Compare(a.At, b.At)
 	})
 	newest := map[string]*GuildJob{}
+	t.attachCheckoutCycles(p, jobs, latest, current)
 	for _, j := range jobs {
-		if j.Kind != "brief" || j.Owner != p.ID {
+		if j.Kind != "brief" || j.Owner != p.ID || j.CheckoutCorrection {
 			continue
 		}
 		if j.VerificationOf != "" {
@@ -230,6 +231,9 @@ func (t *Tx) briefEvent(p Principal, a *GuildPrivate, j *GuildJob, v codex.Event
 		}
 		if t.currentBrief(p, j, decisionCandidates(all[GuildJob](t, guildRun))) == "" {
 			return j.finish(t, "cancelled", "Assignments changed.")
+		}
+		if j.CheckoutCorrection {
+			return t.finishCheckoutCorrection(j, v)
 		}
 		if j.InterruptedAdvice {
 			return t.finishInterruptedAdvice(j, v)

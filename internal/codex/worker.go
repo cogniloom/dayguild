@@ -137,8 +137,10 @@ func (w *Worker) workerRequest(ctx context.Context, path string, v any) (*http.R
 					if mode == "ready" && w.Execution.Isolated && w.installationID != "" {
 						if path == "workspaces" {
 							req.Header.Set("X-Dayguild-Review-Candidates", "1")
+							req.Header.Set("X-Dayguild-Checkout-Correction", "1")
 						} else if w.catalogReady && w.checkoutProofs != "" {
 							req.Header.Set("X-Dayguild-Checkout-Proofs", w.checkoutProofs)
+							req.Header.Set("X-Dayguild-Checkout-Correction", "1")
 						}
 					}
 				}
@@ -167,6 +169,9 @@ func (w *Worker) post(ctx context.Context, path string, v any, j *Job) error {
 	if j != nil && res.StatusCode != 204 {
 		data, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		if err != nil || len(data) >= 1<<20 || json.Unmarshal(data, j) != nil {
+			return errGateway
+		}
+		if j.CheckoutCorrection && (path != "claim" || !w.checkoutGrant(*j)) {
 			return errGateway
 		}
 		if len(j.ReceiptChecks) > 0 {

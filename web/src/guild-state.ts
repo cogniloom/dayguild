@@ -43,6 +43,7 @@ export interface Attention extends Run {
     verification?:{state:'running'|'waiting'|'verified'|'failed';text?:string;action?:string};
     assignmentTurns?:number; additionalChecks?:number; reviewTurnsRemaining?:number; reviewStale?:boolean;
     artifactRecheck?:boolean; specialistWaiting?:boolean;
+    checkoutCycle?:'eligible'|'correcting'|'submitted'|'verifying'|'stopped'|'waiting';
     resumeReason?:'internal'|'interrupted'|'legacy'|'upload'|'uploadStopped'|'transfer'|'specialist'|'signin';
     version:number; recordVersion:number; key:string; title:string; agentName:string;
     projectId:string; awaitEvidence:boolean; needsSource?:boolean; workspaceWait?:string;

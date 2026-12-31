@@ -104,7 +104,7 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 					assessed[target] = true
 				}
 			}
-			if j.LocalEvidence != "" {
+			if j.LocalEvidence != "" || j.CycleFrom != "" {
 				continue
 			}
 			if j.VerificationOf != "" {
@@ -132,7 +132,7 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 			}
 		}
 	}
-	if count >= dailyBriefLimit && len(checks) >= dailyVerificationLimit {
+	if count >= dailyBriefLimit && len(checks) >= dailyVerificationLimit && !options.CheckoutCorrection {
 		return nil
 	}
 	u, err := get[User](t, "user", a.ID)
@@ -144,6 +144,12 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 		return nil
 	}
 	latest := decisionCandidates(jobs)
+	if cycle := t.idleCheckoutCycle(p, a, jobs, latest, options, now); cycle != nil {
+		return cycle
+	}
+	if count >= dailyBriefLimit && len(checks) >= dailyVerificationLimit {
+		return nil
+	}
 	used := map[string]bool{}
 	allowReview := len(checks) < dailyVerificationLimit
 	if len(checks) >= sharedVerificationLimit {

@@ -97,6 +97,9 @@ func claimOptions(r *http.Request, mode string) core.GuildClaimOptions {
 	}
 	options.Workspaces = options.Parallelism > 0 && len(r.Header.Values("X-Dayguild-Workspaces")) == 1 && r.Header.Get("X-Dayguild-Workspaces") == "1"
 	options.Isolation = options.Workspaces && len(r.Header.Values("X-Dayguild-Isolation")) == 1 && r.Header.Get("X-Dayguild-Isolation") == "1"
+	if values := r.Header.Values("X-Dayguild-Checkout-Correction"); options.Isolation && options.Autonomy && options.Recovery == "ready" && options.Installation.ID != "" && len(values) == 1 && values[0] == "1" {
+		options.CheckoutCorrection = true
+	}
 	if values := r.Header.Values("X-Dayguild-Checkout-Proofs"); options.Isolation && options.Autonomy && len(values) == 1 && len(values[0]) < 32*129 {
 		options.CheckoutProofs = values[0]
 	}

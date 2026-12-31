@@ -7,7 +7,18 @@ import {decisionCount,nextDecisionKey} from './decision-inbox.js';
 import {coordinationHint,runAgent,type Attention,type Guild} from './guild-state.js';
 
 const qty=(n:number,s:string)=>n+' '+s+(n===1?'':'s');
-const canUpdate=(j:Attention)=>!j.coordinationHeld&&j.awaitEvidence&&j.reviewTurnsRemaining!==0;
+// A waiting QA report alone never grants a correction. Only the server
+// knows whether the same isolated copy and delegation still qualify.
+const checkoutSteps={
+    eligible:{label:'Local correction available',detail:'The team can make one local correction and QA can recheck it once, even after the usual turn limit. No agent has picked up the correction yet.'},
+    correcting:{label:'Local correction in progress',detail:'An agent is working in the task’s private copy. QA can recheck the result once.'},
+    submitted:{label:'Local correction submitted',detail:'The agent reported a change in the private copy. Independent QA has yet to pick it up.'},
+    verifying:{label:'QA recheck in progress',detail:'Independent QA is checking the corrected copy against the task requirements.'},
+    stopped:{label:'Local follow-up stopped',detail:'The correction or its recheck did not finish successfully. No further attempt is scheduled.'},
+    waiting:{label:'Recheck found a blocker',detail:'QA checked the corrected copy and still needs evidence. No further correction is scheduled.'}
+};
+const checkoutOpen=(j:Attention)=>!!j.checkoutCycle&&j.checkoutCycle!=='waiting'&&j.checkoutCycle!=='stopped';
+const canUpdate=(j:Attention)=>!j.coordinationHeld&&!checkoutOpen(j)&&j.awaitEvidence&&j.reviewTurnsRemaining!==0;
 const correctedCheck=(j:Attention)=>j.artifactRecheck&&j.reviewTurnsRemaining===0;
 const reviewPending=(j:Attention)=>j.verification?.state==='running';
 const target=(j:Attention)=>({id:j.id,version:j.version,recordVersion:j.recordVersion});
@@ -30,8 +41,10 @@ function reach(group:Group){
     const shared=['files','offline','connection'].includes(group.kind)||group.need!=='other';
     return shared?group.items.length:1;
 }
-const individual=(j:Attention,delegated=false)=>!!(delegated||j.coordinationHeld||j.recommendation||j.suggestedReply||correctedCheck(j)||j.specialistWaiting||reviewPending(j));
+const individual=(j:Attention,delegated=false)=>!!(delegated||j.coordinationHeld||j.recommendation||j.suggestedReply||j.checkoutCycle||correctedCheck(j)||j.specialistWaiting||reviewPending(j));
 export function suggestedUpdate(j:Attention) {
+    // The source assignment's suggested reply predates the checkout review.
+    if(j.checkoutCycle)return '';
     const reply=j.suggestedReply?.trim()||'';
     return canUpdate(j)&&readyReply(reply)?reply:'';
 }
@@ -45,6 +58,7 @@ export function sharedActionKey(j:Attention){
 }
 export function waitingOnly(j:Attention){
     if(j.coordinationHeld||j.workspaceWait||j.waitingForBackground||suggestedUpdate(j))return false;
+    if(j.checkoutCycle)return !j.verification?.action?.trim();
     // Keep an unconfirmed outcome visible while independent QA owns the
     // investigation. A specific member request still takes priority.
     if((j.state==='blocked'||j.state==='uncertain')&&(reviewPending(j)||correctedCheck(j)&&!j.verification?.action?.trim()))return true;
@@ -56,6 +70,7 @@ export function waitingOnly(j:Attention){
 }
 export function reviewStatus(j:Attention){
     if(coordinationHint(j))return labels.specialist;
+    if(j.checkoutCycle)return checkoutSteps[j.checkoutCycle].label;
     const last=j.reviewTurnsRemaining===0;
     // Both queued checks and leased checks arrive as "running".
     if(reviewPending(j))return last?'Final review pending':'Independent check pending';
@@ -75,6 +90,7 @@ export const pendingCheck=(j:Attention)=>reviewPending(j)||pending(j);
 // waiting verdict, an assignment and an available turn are not scheduled work.
 export function followUp(j:Attention){
     if(j.coordinationHeld||j.workspaceWait||j.waitingForBackground||!['blocked','uncertain'].includes(j.state))return '';
+    if(j.checkoutCycle)return checkoutSteps[j.checkoutCycle].detail+' Any existing hold still applies.';
     if(reviewPending(j))return 'QA can check existing evidence without repeating the task. The result will appear in the task inbox.';
     if(pending(j))return 'Dawn’s private check can explain the blocker. It cannot restart or close the task.';
     if(correctedCheck(j))return 'The paired computer can submit a corrected evidence package for one final check.';
@@ -112,7 +128,7 @@ export function needsMember(j:Attention,g?:Guild){
     if(j.coordinationHeld||j.recovery==='held'||j.recovery==='limit'||j.state==='review'||j.question||j.workspaceWait||j.waitingForBackground||suggestedUpdate(j))return true;
     if(j.reviewStale||reviewPending(j))return false;
     if(j.verification?.state==='waiting')return memberRequest(j.verification.action||'');
-    if(j.specialistWaiting||correctedCheck(j))return false;
+    if(j.checkoutCycle||j.specialistWaiting||correctedCheck(j))return false;
     if(j.needsSource)return true;
     // The first lines of a specialist report can carry an explicit request.
     // Do not turn a generic blocker or an unconfirmed outcome into one.
@@ -278,11 +294,13 @@ function row(j:Attention,kind:Kind,selected:boolean,open:boolean){
 const verificationLabels={running:'Independent check pending',waiting:'Waiting for evidence',verified:'Evidence verified',failed:'Independent check failed'};
 function verificationDetails(j:Attention){
     const v=j.verification;
-    if(!v)return '';
+    if(!v||j.checkoutCycle&&v.state==='running')return '';
     const step=v.state==='waiting'?v.action?.trim():'';
     const text=v.state==='running'?'':v.text?.trim();
+    const label=j.checkoutCycle&&v.state==='waiting'?(j.checkoutCycle==='waiting'?'Recheck finding':'Original finding'):
+        v.state==='running'?reviewStatus(j):verificationLabels[v.state];
     return `<div class="needs-brief" data-verification="${esc(v.state)}">
-        <strong>${v.state==='running'?reviewStatus(j):verificationLabels[v.state]}</strong> <small>Independent QA</small>
+        <strong>${label}</strong> <small>Independent QA</small>
         ${step?`<p>${esc(step)}</p>`:''}
         ${text&&text!==step?`<p>${esc(text)}</p>`:''}</div>`;
 }
@@ -301,15 +319,20 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
     const proposed=suggestedUpdate(j);
     const waiting=!needsMember(j,g);
     const team=teamInbox(g)&&waiting;
-    const resume=g?.assistant?.delegated?followUp(j):'';
     const replyFirst=!!proposed||kind==='evidence'||waiting;
-    const checkOnly=correctedCheck(j)||reviewPending(j);
+    const checkOnly=checkoutOpen(j)||correctedCheck(j)||reviewPending(j);
     const retry=!checkOnly&&(kind==='uncertain'||!proposed&&!access&&(kind==='evidence'||kind==='retry'))?
         '<button class="btn small" data-run-op="retry">Retry run</button>':'';
     const status=reviewStatus(j);
+    const cycle=j.checkoutCycle;
+    const resume=g?.assistant?.delegated||cycle?followUp(j):'';
+    const heading=cycle?status:pendingCheck(j)?'Next result':'No follow-up queued';
+    const next=resume?`<div class="needs-brief" data-resume><strong>${esc(heading)}</strong>
+        ${team?'':`<small>Assigned to ${esc(responsible(j))}</small>`}<p>${esc(resume)}</p></div>`:'';
     const turns=j.assignmentTurns||0,checks=j.additionalChecks||0;
-    const usage=turns&&j.reviewTurnsRemaining===0?
-        [qty(turns,'assignment turn'),checks&&qty(checks,'additional check')].filter(Boolean).join(' + '):'';
+    // The correction itself is charged alongside the independent checks.
+    const usage=turns&&(cycle||j.reviewTurnsRemaining===0)?
+        [qty(turns,'assignment turn'),checks&&qty(checks,cycle?'follow-up turn':'additional check')].filter(Boolean).join(' + '):'';
     const hasReview=!!j.verification||!!status;
     const inspectFirst=team||kind==='uncertain'||hasReview;
     const clarify=canAsk&&!checkOnly&&!j.workspaceWait&&!proposed&&(j.state==='blocked'||kind==='uncertain')&&!pending(j)&&j.brief?.state!=='done';
@@ -325,21 +348,19 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
         ${recommendation?`<div class="dg-recommendation"><strong>Dawn recommends</strong><p>${esc(recommendation)}</p></div>`:''}`;
     const brief=j.brief?advice([j],rows):'';
     const prior=hasReview&&j.brief?.state==='done';
-    const showReport=j.state==='blocked'&&!j.reviewStale&&!pendingCheck(j)&&j.resumeReason!=='upload'&&j.resumeReason!=='uploadStopped';
+    const showReport=j.state==='blocked'&&!cycle&&!j.reviewStale&&!pendingCheck(j)&&j.resumeReason!=='upload'&&j.resumeReason!=='uploadStopped';
     const finding=j.verification&&!j.reviewStale?verificationDetails(j):
         showReport&&(team||j.specialistWaiting)?`<p>${esc(action||explain)}</p>`:team||hasReview?'':original;
     const explainButton=clarify?`<div class="needs-actions needs-explain">
             <button class="btn primary" data-explain>Ask Dawn to check and explain</button>
             <small>Private · Uses one Codex request with existing access</small></div>`:'';
     return `<h2>${esc(j.title)}</h2>
-        ${team?`<p><strong>Team follow-up · ${esc(responsible(j))}</strong></p>
-            <p>${kind==='uncertain'?'Result unconfirmed. Some work may have taken effect.':'No specific request for you was reported.'}</p>`:''}
+        ${team?`<p><strong>Team follow-up · ${esc(responsible(j))}</strong></p>`:''}
+        ${team&&!cycle?`<p>${kind==='uncertain'?'Result unconfirmed. Some work may have taken effect.':'No specific request for you was reported.'}</p>`:''}
         ${!team&&hasReview&&kind==='uncertain'?checkOnly?'<p>The original outcome is unconfirmed. QA checks evidence without repeating the work.</p>':'<p>Outcome unconfirmed. Check what finished before trying again.</p>':''}
-        ${status&&j.verification?.state!=='running'?`<p>${esc(status)}</p>`:''}
-        ${usage?'<p class="needs-checked">'+esc(usage)+'. A timed-out turn still counts toward the limit.</p>':''}
-        ${finding}
-        ${resume?`<div class="needs-brief" data-resume><strong>${pendingCheck(j)?'Next result':'No follow-up queued'}</strong>
-            ${team?'':`<small>Assigned to ${esc(responsible(j))}</small>`}<p>${esc(resume)}</p></div>`:''}
+        ${status&&!cycle&&j.verification?.state!=='running'?`<p>${esc(status)}</p>`:''}
+        ${usage?`<p class="needs-checked">${esc(usage)}. ${cycle?'Earlier turns still count.':'A timed-out turn still counts toward the limit.'}</p>`:''}
+        ${cycle?next+finding:finding+next}
         ${prior?'':brief}
         ${waiting?'':explainButton}
         ${access&&editor?'<small>A comment here can’t grant access. Keep passwords and private links out.</small>':''}

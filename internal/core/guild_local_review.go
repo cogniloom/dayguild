@@ -91,7 +91,7 @@ func (s *Service) GuildLocalReview(owner, token, installation string, v GuildLoc
 		}
 		check.EvidenceDigest = HashToken(check.verificationBinding(a) + prompt)
 		cutoff := time.Now().Add(-24 * time.Hour)
-		count, releases := 0, 0
+		count, releases := reservedCheckoutReviews(jobs, owner, cutoff), 0
 		pending := false
 		previousRelease := false
 		for _, j := range jobs {

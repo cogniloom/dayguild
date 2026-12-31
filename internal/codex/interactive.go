@@ -409,7 +409,7 @@ func (s *server) stream(ctx context.Context, j Job, send emit, e *Event, finishe
 	defer ticks.Stop()
 	idle := time.NewTimer(3 * time.Minute)
 	defer idle.Stop()
-	t := liveTurn{activity: Activity{Status: "active"}, preserveCommand: j.ReviewOnly && j.Kind == "task"}
+	t := liveTurn{activity: Activity{Status: "active"}, preserveCommand: (j.ReviewOnly || j.CheckoutCorrection) && j.Kind == "task"}
 	defer func() {
 		if !*finished {
 			t.activity.Status = "interrupted"

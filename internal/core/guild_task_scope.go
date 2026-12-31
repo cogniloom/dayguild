@@ -53,9 +53,9 @@ func taskScope(r *Record) map[string]any {
 	}
 }
 
-// A timestamp alone cannot release a hold. For a read-only check, recognize
+// A timestamp alone cannot release a hold. For an isolated review, recognize
 // only a dated wait for a named artifact followed by explicit delivery of the
-// same artifact. Ambiguous waits, permissions and all write paths stay held.
+// same artifact. Ambiguous waits and permissions stay held.
 var artifactWait = regexp.MustCompile(`(?i)^(?:await|wait for) ([\pL0-9_-]+(?: [\pL0-9_-]+){0,3}) (patch|fix|build|archive|report|fixture|snapshot|package)(?: before (?:combined |local )?(?:integration|verification|review|testing))?\.?$`)
 var artifactArrived = regexp.MustCompile(`(?i)^([\pL0-9_-]+(?: [\pL0-9_-]+){0,3}) (patch|fix|wording|build|archive|report|fixture|snapshot|package) (?:is |was |now )?(?:ready|received|delivered|merged|verified|applied)\.?$`)
 var reviewStop = regexp.MustCompile(`(?im)(?:^|[.:!·]\s+)[ \t]*(?:please )?(?:on hold|hold|paused?|no (?:further )?(?:work|review|checks|investigation))\b|` +
@@ -68,12 +68,16 @@ func reviewWait(text string) bool {
 	return deferredRepair.MatchString(text) || reviewStop.MatchString(text)
 }
 
-// The supersession rule is limited to read-only checks. A source upload,
-// repair or reassignment must still obey the original hold.
+// The supersession rule is limited to the offline review and its isolated
+// correction. A source upload, ordinary repair or reassignment stays held.
 func (t *Tx) repairHeld(p Principal, r *Record, readOnly bool, reports ...string) bool {
 	if offlineReviewHeld(r, reports...) || !readOnly && reviewWait(r.Description) {
 		return true
 	}
+	return t.commentHeld(p, r, reviewWait)
+}
+
+func (t *Tx) commentHeld(p Principal, r *Record, stop func(string) bool) bool {
 	// Evidence previews may truncate a current restriction. Read comments
 	// with the caller's permissions without forwarding them to a worker.
 	view := *t
@@ -81,7 +85,7 @@ func (t *Tx) repairHeld(p Principal, r *Record, readOnly bool, reports ...string
 	held := false
 	err := view.indexedEach("comment", "recordId", []string{r.ID}, func(id string) error {
 		c, err := get[Comment](&view, "comment", id)
-		if err == nil && reviewWait(c.Body) {
+		if err == nil && stop(c.Body) {
 			held = true
 		}
 		return err

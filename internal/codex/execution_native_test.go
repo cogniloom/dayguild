@@ -44,7 +44,7 @@ func testProjectExecution(t *testing.T, codeMode bool) {
 	}
 	job := Job{Kind: "task", ProjectID: "project-id", ExecutionAllowed: true, HumanApproval: true, Interactive: true, Poll: func(context.Context) (*Control, error) { return nil, nil },
 		Prompt: "Create artifact.txt in this project and verify it.", Model: "gpt-5.4", Effort: "low"}
-	nativeProjectTurn(t, project, job, codeMode, "dayguild", `printf verified > artifact.txt && cat artifact.txt`, "verified")
+	nativeProjectTurn(t, nil, project, job, codeMode, "dayguild", `printf verified > artifact.txt && cat artifact.txt`, "verified")
 	if b, err := os.ReadFile(filepath.Join(project, "artifact.txt")); err != nil || string(b) != "verified" {
 		t.Fatalf("expected a verified file in the granted workspace: %v", err)
 	}
@@ -66,17 +66,51 @@ func TestArtifact(t *testing.T) {
 		}
 	}
 	job.Prompt, job.ReviewOnly = "Independently verify the existing artifact.", true
-	nativeProjectTurn(t, project, job, codeMode, "dayguild-review", `test ! -w . && go test -count=1 -v ./...`, "PASS: TestArtifact")
+	nativeProjectTurn(t, nil, project, job, codeMode, "dayguild-review", `test ! -w . && go test -count=1 -v ./...`, "PASS: TestArtifact")
 }
 
-func nativeProjectTurn(t *testing.T, project string, job Job, codeMode bool, profile, command, expected string) {
+func TestNativeCheckoutCorrection(t *testing.T) {
+	if os.Getenv("DAYGUILD_TEST_NATIVE") != "1" {
+		t.Skip("requires isolated CLI")
+	}
+	for _, mode := range []string{"direct", "code", "no evidence folder"} {
+		t.Run(mode, func(t *testing.T) {
+			worker, job, dir := correctionFixture(t)
+			job.Prompt, job.Model, job.Effort = "Fix the sample and check the result.", "gpt-5.4", "low"
+			command := `test -r .dayguild-evidence/manifest.json && ! (printf unsafe > .dayguild-evidence/manifest.json) && `
+			if mode == "no evidence folder" {
+				if err := os.RemoveAll(filepath.Join(dir, ".dayguild-evidence")); err != nil {
+					t.Fatal(err)
+				}
+				job.CheckoutDigest = workDigest(t.Context(), dir)
+				worker.checkoutProofs = worker.checkoutKey(job) + job.CheckoutDigest
+				command = ""
+			}
+			before, ok := worker.correctionSnapshot(t.Context(), job)
+			if !ok {
+				t.Fatal("missing initial proof")
+			}
+			command += `! (printf unsafe > .git/probe) && printf corrected > sample && test "$(cat sample)" = corrected && printf checked`
+			result := nativeProjectTurn(t, worker, dir, job, mode == "code", correctionProfile, command, "checked")
+			if err := worker.confirmCorrection(t.Context(), job, before, &result); err != nil ||
+				result.CheckoutDigest != workDigest(t.Context(), dir) || !slices.ContainsFunc(result.Activity.Items, completedCommand) {
+				t.Fatal("missing correction proof or command", err)
+			}
+		})
+	}
+}
+
+func nativeProjectTurn(t *testing.T, worker *Worker, project string, job Job, codeMode bool, profile, command, expected string) Event {
 	t.Helper()
 	exe, err := exec.LookPath("codex")
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker := Worker{Mode: "byos", State: t.TempDir(), Executable: exe,
-		Execution: Execution{Mode: "auto_review", Projects: map[string]string{"project-id": project}}}
+	if worker == nil {
+		worker = &Worker{Mode: "byos", State: t.TempDir(),
+			Execution: Execution{Mode: "auto_review", Projects: map[string]string{"project-id": project}}}
+	}
+	worker.Executable = exe
 	for _, name := range []string{"work", "codex"} {
 		if err := os.Mkdir(filepath.Join(worker.State, name), 0700); err != nil {
 			t.Fatal(err)
@@ -113,6 +147,11 @@ func nativeProjectTurn(t *testing.T, project string, job Job, codeMode bool, pro
 		}
 		emit("response.created", object{"response": object{"id": id, "status": "in_progress"}})
 		if n == 1 {
+			if job.CheckoutCorrection && slices.ContainsFunc(req.Tools, func(v struct{ Name string }) bool {
+				return strings.Contains(v.Name, "agent") || strings.Contains(v.Name, "mcp") || strings.Contains(v.Name, "web_search")
+			}) {
+				t.Error("unexpected external or agent tool")
+			}
 			if !slices.ContainsFunc(req.Tools, func(v struct{ Name string }) bool { return v.Name == tool }) {
 				t.Errorf("Codex did not offer %s", tool)
 			}
@@ -175,9 +214,14 @@ wire_api="responses"
 	if err := s.call(ctx, "thread/resume", object{"threadId": result.ThreadID, "excludeTurns": true}, &effective); err != nil {
 		t.Fatal(err)
 	}
-	if effective.Cwd != project || effective.ApprovalPolicy != "on-request" ||
+	approval := "on-request"
+	if job.CheckoutCorrection {
+		approval = "never"
+	}
+	if effective.Cwd != project || effective.ApprovalPolicy != approval ||
 		effective.ApprovalsReviewer != "auto_review" || effective.Sandbox.Type != "workspaceWrite" ||
 		effective.ActivePermissionProfile.ID != profile || effective.Sandbox.NetworkAccess {
 		t.Fatalf("unexpected effective permissions %+v", effective)
 	}
+	return result
 }

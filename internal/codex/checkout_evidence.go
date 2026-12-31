@@ -41,6 +41,10 @@ func workDigest(ctx context.Context, dir string) string {
 }
 
 func inspectChanges(ctx context.Context, dir string, rank *reviewInventory) string {
+	return inspectCheckout(ctx, dir, rank, nil)
+}
+
+func inspectCheckout(ctx context.Context, dir string, rank *reviewInventory, correction *correctionState) string {
 	if !standaloneRepository(dir) {
 		return ""
 	}
@@ -79,6 +83,9 @@ func inspectChanges(ctx context.Context, dir string, rank *reviewInventory) stri
 		return ""
 	}
 	slices.Sort(changes)
+	if correction != nil {
+		correction.head, correction.staged = string(base), sha256.Sum256(staged)
+	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return ""
@@ -240,10 +247,19 @@ func (w *Worker) offeredCheckout(j Job) bool {
 		len(j.CheckoutDigest) == 64 && slices.Contains(strings.Split(w.checkoutProofs, ","), w.checkoutKey(j)+j.CheckoutDigest)
 }
 
-func (w *Worker) sameCheckout(parent context.Context, j Job) bool {
-	if j.Kind != "task" || !j.ReviewOnly || !j.Isolated || !j.ExecutionAllowed || j.Interactive ||
+func (w *Worker) checkoutGrant(j Job) bool {
+	if j.Kind != "task" || j.ReviewOnly == j.CheckoutCorrection || !j.Isolated || !j.ExecutionAllowed || j.Interactive ||
 		j.HumanApproval || j.RecoveryEnabled || j.PublishResults || j.ThreadID != "" || j.AgentMCP || j.PersonalTools ||
 		j.ChatMCPToken != "" || j.Operation != nil || len(j.ReceiptChecks) != 0 || !w.offeredCheckout(j) {
+		return false
+	}
+	return !j.CheckoutCorrection || j.ID != "" && j.Lease != "" && w.profileHome == "" && j.Poll == nil && !j.ReportCounts && j.APIKey == "" &&
+		j.WorkerToken == "" && j.Mode == "" && identifier.MatchString(j.ProjectID) && j.WorkspaceSourceID != "" &&
+		w.managed[j.ProjectID] == j.WorkspaceSourceID && identifier.MatchString(j.RecordID)
+}
+
+func (w *Worker) sameCheckout(parent context.Context, j Job) bool {
+	if !w.checkoutGrant(j) {
 		return false
 	}
 	dir, err := w.workspace(j)
@@ -258,7 +274,7 @@ func (w *Worker) sameCheckout(parent context.Context, j Job) bool {
 // A terminal report must correspond to the same checkout as the lease.
 // Preserve the thread and turn receipt, but discard any stale verdict.
 func (w *Worker) confirmCheckout(ctx context.Context, j Job, e *Event) error {
-	if !w.sameCheckout(ctx, j) {
+	if j.CheckoutCorrection || !w.sameCheckout(ctx, j) {
 		e.Type, e.Text, e.Outcome, e.Handoff, e.CheckoutDigest = "", "", "", "", ""
 		return errStaleCheckout
 	}

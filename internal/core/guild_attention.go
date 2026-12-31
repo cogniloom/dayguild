@@ -19,6 +19,7 @@ type guildAttentionDetail struct {
 	Brief                *guildBrief        `json:"brief,omitempty"`
 	WorkspaceWait        string             `json:"workspaceWait,omitempty"`
 	ResumeReason         string             `json:"resumeReason,omitempty"`
+	CheckoutCycle        string             `json:"checkoutCycle,omitempty"`
 	NeedsSource          bool               `json:"needsSource,omitempty"`
 	Version              int64              `json:"version"`
 	RecordVersion        int64              `json:"recordVersion"`

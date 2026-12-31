@@ -133,7 +133,18 @@ func (w *Worker) startSession(input bool, workspace string, job Job) (*server, e
 			profile, access = "dayguild-review", "read"
 		}
 		grants := `":minimal"="read", ":workspace_roots"="` + access + `", ":tmpdir"="write"`
-		grants += w.skillGrants()
+		if job.CheckoutCorrection {
+			profile = correctionProfile
+			// A correction never edits receipts or Git metadata. Protect even
+			// ignored and tracked evidence that a status listing would omit.
+			for _, name := range []string{".dayguild-evidence", ".git"} {
+				key, _ := json.Marshal(filepath.Join(workspace, name))
+				grants += ", " + string(key) + `="read"`
+			}
+			args = append(args, "--disable", "multi_agent", "--disable", "multi_agent_v2")
+		} else {
+			grants += w.skillGrants()
+		}
 		if runtime.GOOS == "linux" {
 			// Codex re-executes itself in the Linux sandbox. A bundled copy
 			// outside the system paths must remain readable, unlike the rest

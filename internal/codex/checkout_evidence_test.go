@@ -225,6 +225,10 @@ func TestCheckoutEvidenceProtocol(t *testing.T) {
 			t.Error("disclosed local data")
 		}
 		candidates, sent := r.Header.Get("X-Dayguild-Review-Candidates"), r.Header.Get("X-Dayguild-Checkout-Proofs")
+		correction := r.Header.Get("X-Dayguild-Checkout-Correction")
+		if (correction == "1") != (candidates == "1" || sent != "") {
+			t.Error("correction support must accompany only discovery and proof claims")
+		}
 		body := ""
 		switch r.URL.Path {
 		case "/guild/worker/workspaces":
@@ -256,6 +260,19 @@ func TestCheckoutEvidenceProtocol(t *testing.T) {
 	}
 	if err := w.post(ctx, "event", object{}, nil); err != nil {
 		t.Fatal(err)
+	}
+	reply.CheckoutCorrection, reply.ReviewOnly = true, false
+	var fix Job
+	if err := w.post(ctx, "claim", object{}, &fix); err != nil || !fix.CheckoutCorrection || !w.sameCheckout(ctx, fix) {
+		t.Fatal("expected scoped correction", err)
+	}
+	reply.Interactive = true
+	if err := w.post(ctx, "claim", object{}, &Job{}); err != errGateway {
+		t.Fatal("correction allowed interactive controls", err)
+	}
+	reply = Job{ReceiptChecks: []ReceiptCheck{{ID: "test"}}, CheckoutCorrection: true}
+	if err := w.post(ctx, "claim", object{}, &Job{}); err != errGateway {
+		t.Fatal("recovery combined with correction", err)
 	}
 	reply = Job{ReceiptChecks: []ReceiptCheck{{ID: "test"}}, CheckoutDigest: wantDigest}
 	if err := w.post(ctx, "claim", object{}, &Job{}); err != errGateway {
