@@ -92,9 +92,9 @@ func rejectCycleClaim(t *testing.T, f checkoutReviewCase, options GuildClaimOpti
 }
 
 func TestCheckoutCycleVerifiedCorrection(t *testing.T) {
-	for _, mode := range []string{"ordinary", "eighth turn"} {
+	for _, mode := range []string{"ordinary", "eighth turn", "tested change with blocker"} {
 		t.Run(mode, func(t *testing.T) {
-			f, first := checkoutCycleFinding(t, mode == "eighth turn")
+			f, first := checkoutCycleFinding(t, mode != "ordinary")
 			status := func(want string) {
 				t.Helper()
 				item := readAttention(t, f.s, admin, 1)[0]
@@ -106,6 +106,10 @@ func TestCheckoutCycleVerifiedCorrection(t *testing.T) {
 			c := claimCheckoutCorrection(t, f, first)
 			status("correcting")
 			e := checkoutCorrectionResult(f)
+			if mode == "tested change with blocker" {
+				e.Outcome = "block"
+				e.Text += " A fresh browser was unavailable for the final check."
+			}
 			recoveryEvent(t, f.s, c, e)
 			fixed := readAutonomous(t, f.s, c["id"].(string))
 			if fixed.CorrectedDigest != e.CheckoutDigest || fixed.live() || len(fixed.Verifications) != 0 {
@@ -142,6 +146,103 @@ func TestCheckoutCycleVerifiedCorrection(t *testing.T) {
 			}
 			runnerClaim(t, f.s, "worker", f.proof(), "")
 			f.unchanged(t)
+		})
+	}
+}
+
+// Earlier gateways discarded the output digest on a block. Reproduce the
+// exact terminal record they wrote, including the original charged lease.
+func legacyCheckoutFailure(t *testing.T) (checkoutReviewCase, *GuildJob) {
+	t.Helper()
+	f, first := checkoutCycleFinding(t, true)
+	c := claimCheckoutCorrection(t, f, first)
+	id := c["id"].(string)
+	if err := f.s.Store.Write(admin, func(tx *Tx) error {
+		j, err := get[GuildJob](tx, guildRun, id)
+		if err != nil {
+			return err
+		}
+		return j.finish(tx, "failed", "The specialist did not submit a tested change. The original task stays open.")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return f, readAutonomous(t, f.s, id)
+}
+
+func TestCheckoutCycleLegacyFailureOnlyRechecksChangedFilesOnce(t *testing.T) {
+	for _, mode := range []string{"verified", "still blocked", "changed during review"} {
+		t.Run(mode, func(t *testing.T) {
+			f, failed := legacyCheckoutFailure(t)
+			rejectCycleClaim(t, f, f.o)
+			rejectCycleClaim(t, f, f.proof())
+			assertRepairPrivate(t, f.s, f.r)
+			f.digest = strings.Repeat("c4", 32)
+			qa := f.claim(t)
+			check := readAutonomous(t, f.s, qa["id"].(string))
+			if check.CycleFrom != failed.ID || check.CheckoutCorrection || qa["checkoutCorrection"] != nil ||
+				!strings.Contains(qa["prompt"].(string), `"unconfirmedCorrection":true`) ||
+				check.PriorTurns != failed.PriorTurns+1 || check.Turns != 1 || !check.NoReplay {
+				t.Fatal("expected one independent verification of the changed checkout")
+			}
+			e := f.event()
+			switch mode {
+			case "still blocked":
+				e.Outcome, e.Text = "block", cycleFinding
+			case "changed during review":
+				e.CheckoutDigest = strings.Repeat("9e", 32)
+			}
+			recoveryEvent(t, f.s, qa, e)
+			if mode == "verified" {
+				verifyLocalClose(t, f.s, f.r, f.src, f.digest)
+			} else {
+				assertRepairPrivate(t, f.s, f.r)
+			}
+			if prior := readAutonomous(t, f.s, failed.ID); prior.Version != failed.Version || prior.State != "failed" || prior.CorrectedDigest != "" {
+				t.Fatal("an independent check rewrote the original failed correction")
+			}
+			rejectCycleClaim(t, f, f.proof())
+			f.digest = strings.Repeat("5f", 32)
+			rejectCycleClaim(t, f, f.proof())
+			f.unchanged(t)
+		})
+	}
+}
+
+func TestCheckoutCycleLegacyFailureGuards(t *testing.T) {
+	for _, mode := range []string{"different message", "other failure", "uncharged", "extra turn", "other inputs", "other target", "other starting digest", "replaced grant", "local QA spent"} {
+		t.Run(mode, func(t *testing.T) {
+			f, failed := legacyCheckoutFailure(t)
+			switch mode {
+			case "replaced grant":
+				setHiringDelegation(t, f.s, false, 1)
+				setHiringDelegation(t, f.s, true, 2)
+			case "local QA spent":
+				// The old failure released its reservation. Recovery needs an
+				// available review even when the failed turn is still recent.
+				seedCheckoutCapacity(t, f.s, dailyBriefLimit, false)
+			default:
+				changeRecovery(t, f.s, failed.ID, func(j *GuildJob) {
+					switch mode {
+					case "different message":
+						j.Text += " The command failed."
+					case "other failure":
+						j.State = "cancelled"
+					case "uncharged":
+						j.Turns = 0
+					case "extra turn":
+						j.Turns = 2
+					case "other inputs":
+						j.EvidenceDigest = HashToken("another evidence packet")
+					case "other target":
+						j.BriefTargets[0].Version++
+					case "other starting digest":
+						j.CheckoutDigest = strings.Repeat("c5", 32)
+					}
+				})
+			}
+			f.digest = strings.Repeat("c4", 32)
+			rejectCycleClaim(t, f, f.proof())
+			assertRepairPrivate(t, f.s, f.r)
 		})
 	}
 }
@@ -276,6 +377,27 @@ func TestCheckoutCycleReadOnlySearchNeedsCurrentOfflineAssignment(t *testing.T) 
 	}
 }
 
+func seedCheckoutCapacity(t *testing.T, s *Service, count int, specialist bool) {
+	t.Helper()
+	if err := s.Store.Write(admin, func(tx *Tx) error {
+		for range count {
+			j := newGuildJob(admin.ID, "brief")
+			j.State, j.RecordID = "failed", ID()
+			if specialist {
+				j.RepairVersion = 1
+			} else {
+				j.LocalEvidence = HashToken(j.RecordID)
+			}
+			if err := tx.put(guildRun, j); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCheckoutCycleRequiresCapacityForBothTurns(t *testing.T) {
 	for _, mode := range []string{"specialist spent", "local QA spent", "last local QA slot"} {
 		t.Run(mode, func(t *testing.T) {
@@ -284,23 +406,7 @@ func TestCheckoutCycleRequiresCapacityForBothTurns(t *testing.T) {
 			if mode == "last local QA slot" {
 				count--
 			}
-			if err := f.s.Store.Write(admin, func(tx *Tx) error {
-				for range count {
-					j := newGuildJob(admin.ID, "brief")
-					j.State, j.RecordID = "failed", ID()
-					if mode == "specialist spent" {
-						j.RepairVersion = 1
-					} else {
-						j.LocalEvidence = HashToken(j.RecordID)
-					}
-					if err := tx.put(guildRun, j); err != nil {
-						return err
-					}
-				}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
+			seedCheckoutCapacity(t, f.s, count, mode == "specialist spent")
 			if mode != "last local QA slot" {
 				rejectCycleClaim(t, f, f.proof())
 				assertRepairPrivate(t, f.s, f.r)
@@ -319,19 +425,22 @@ func TestCheckoutCycleRequiresCapacityForBothTurns(t *testing.T) {
 }
 
 func TestCheckoutCycleCannotRestartOrSelfApprove(t *testing.T) {
-	for _, mode := range []string{"blocked", "unchanged", "missing digest", "no command", "uncertain", "revoked", "stale source", "final QA blocked", "final QA stale"} {
+	for _, mode := range []string{"blocked without command", "unchanged", "missing digest", "invalid digest", "no command", "uncertain", "revoked", "stale source", "final QA blocked", "final QA stale"} {
 		t.Run(mode, func(t *testing.T) {
 			f, first := checkoutCycleFinding(t, true)
 			c := claimCheckoutCorrection(t, f, first)
 			e := checkoutCorrectionResult(f)
 			switch mode {
-			case "blocked":
+			case "blocked without command":
 				e.Outcome = "block"
+				e.Activity = nil
 				e.Text = "The schedule validator still accepts invalid weekday codes."
 			case "unchanged":
 				e.CheckoutDigest = f.digest
 			case "missing digest":
 				e.CheckoutDigest = ""
+			case "invalid digest":
+				e.CheckoutDigest = strings.Repeat("z", 64)
 			case "no command":
 				e.Activity.Items[0].Status = "failed"
 			case "uncertain":

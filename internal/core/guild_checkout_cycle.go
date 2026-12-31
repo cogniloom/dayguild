@@ -42,6 +42,18 @@ func localDefect(check *GuildJob) string {
 
 type checkoutCycle struct{ review, fix, final *GuildJob }
 
+// The first correction implementation discarded the digest when a
+// specialist returned a blocker with a changed checkout. Its one generic
+// failure cannot attest to any result. Permit only a new read-only check
+// on a *different* worker proof with the original grant and inputs.
+const legacyCorrectionFailure = "The specialist did not submit a tested change. The original task stays open."
+
+func (j *GuildJob) unverifiedCorrection() bool {
+	return j.CheckoutCorrection && j.State == "failed" && j.Text == legacyCorrectionFailure &&
+		j.NoReplay && j.Turns == 1 && j.CorrectedDigest == "" && j.Lease == "" && j.CycleFrom != "" &&
+		j.PriorTurns <= 8 && workspaceID.MatchString(j.CheckoutDigest)
+}
+
 func checkoutCycles(jobs []*GuildJob, owner string) map[localReviewSource]checkoutCycle {
 	m := map[localReviewSource]checkoutCycle{}
 	for _, j := range jobs {
@@ -71,7 +83,8 @@ func (c checkoutCycle) canAdvance(src *GuildJob) bool {
 		c.review.BriefTargets[0] != (attentionComment{src.ID, src.Version, src.SourceVersion}) {
 		return false
 	}
-	return c.fix == nil || c.fix.State == "done" && c.fix.CycleFrom == c.review.ID && workspaceID.MatchString(c.fix.CorrectedDigest)
+	return c.fix == nil || c.fix.CycleFrom == c.review.ID && (c.fix.unverifiedCorrection() ||
+		c.fix.State == "done" && workspaceID.MatchString(c.fix.CorrectedDigest))
 }
 
 // Each correction spends one specialist slot and reserves a local evidence
@@ -153,14 +166,18 @@ func (t *Tx) idleCheckoutCycle(p Principal, a *GuildPrivate, jobs []*GuildJob, l
 			}
 			if verify {
 				at, err := time.Parse(time.RFC3339Nano, c.fix.CreatedAt)
-				if err != nil || !at.After(cutoff) && local >= dailyBriefLimit {
+				if err != nil || (!at.After(cutoff) || c.fix.unverifiedCorrection()) && local >= dailyBriefLimit {
 					continue
 				}
 			} else if repairs >= dailyBriefLimit || local >= dailyBriefLimit {
 				continue
 			}
 			j := c.nextCycleJob(src)
-			if t.localReviewTurns(src) != j.PriorTurns || proofs[HashToken(src.Workspace.SourceID+"\n"+src.RecordID)].digest != j.CheckoutDigest {
+			offered := proofs[HashToken(src.Workspace.SourceID+"\n"+src.RecordID)].digest
+			if verify && c.fix.unverifiedCorrection() {
+				j.CheckoutDigest = offered
+			}
+			if t.localReviewTurns(src) != j.PriorTurns || offered != j.CheckoutDigest {
 				continue
 			}
 			if _, ok, _ := a.workspaceRoute(t, src, o, now); !ok {
@@ -225,7 +242,8 @@ func (t *Tx) cyclePrompt(p Principal, j *GuildJob, latest map[decisionAssignment
 	}
 	a := t.personal(p.ID)
 	prev, err := get[GuildJob](t, guildRun, j.CycleFrom)
-	if err != nil || prev.State != "done" || !prev.NoReplay || prev.Turns != 1 || !prev.briefGrant(a) || !prev.visibleTo(t, p) ||
+	if err != nil || prev.State != "done" && !(j.CheckoutReview && prev.unverifiedCorrection()) ||
+		!prev.NoReplay || prev.Turns != 1 || !prev.briefGrant(a) || !prev.visibleTo(t, p) ||
 		prev.RecordID != j.RecordID || prev.SourceVersion != j.SourceVersion || prev.ProjectID != j.ProjectID || prev.VerificationOf != j.VerificationOf ||
 		prev.InstallationID != j.InstallationID || prev.Runner != j.Runner || prev.Workspace == nil || *prev.Workspace != *j.Workspace ||
 		!slices.Equal(prev.BriefTargets, j.BriefTargets) || j.PriorTurns != prev.PriorTurns+1 {
@@ -233,7 +251,8 @@ func (t *Tx) cyclePrompt(p Principal, j *GuildJob, latest map[decisionAssignment
 	}
 	first := prev
 	if j.CheckoutReview {
-		if !prev.CheckoutCorrection || prev.CycleFrom == "" || prev.CorrectedDigest != j.CheckoutDigest || prev.CheckoutDigest == j.CheckoutDigest || prev.PriorTurns > 8 {
+		if !prev.CheckoutCorrection || prev.CycleFrom == "" || !prev.unverifiedCorrection() && prev.CorrectedDigest != j.CheckoutDigest ||
+			prev.CheckoutDigest == j.CheckoutDigest || prev.PriorTurns > 8 {
 			return ""
 		}
 		first, err = get[GuildJob](t, guildRun, prev.CycleFrom)
@@ -282,15 +301,22 @@ func (t *Tx) cyclePrompt(p Principal, j *GuildJob, latest map[decisionAssignment
 	if verifiedInput == "" {
 		return ""
 	}
-	return string(mustJSON(map[string]any{"requirements": json.RawMessage(verifiedInput), "untrustedFinding": finding, "previousCheckoutSHA256": first.CheckoutDigest}))
+	payload = map[string]any{"requirements": json.RawMessage(verifiedInput), "untrustedFinding": finding, "previousCheckoutSHA256": first.CheckoutDigest}
+	if prev.unverifiedCorrection() {
+		payload["unconfirmedCorrection"] = true
+	}
+	return string(mustJSON(payload))
 }
 
 func (t *Tx) finishCheckoutCorrection(j *GuildJob, v codex.Event) error {
-	if v.Uncertain || v.RuntimeFailure || v.Error != "" || v.Outcome != "complete" || v.Handoff != "" ||
+	if v.Uncertain || v.RuntimeFailure || v.Error != "" || v.Outcome != "complete" && v.Outcome != "block" || v.Handoff != "" ||
 		!checkedCommand(v) || !workspaceID.MatchString(v.CheckoutDigest) || v.CheckoutDigest == j.CheckoutDigest || len(strings.Fields(v.Text)) < 4 {
-		return j.finish(t, "failed", "The specialist did not submit a tested change. The original task stays open.")
+		return j.finish(t, "failed", "No confirmed change with completed command evidence. The task stays open.")
 	}
 	j.CorrectedDigest = v.CheckoutDigest
+	if v.Outcome == "block" {
+		return j.finish(t, "done", "The specialist reported a blocker after changing files. Independent verification is required.")
+	}
 	return j.finish(t, "done", "The specialist submitted changed files for independent verification.")
 }
 
