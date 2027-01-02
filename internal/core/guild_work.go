@@ -1066,6 +1066,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				continue
 			}
 			prompt, instructions, projectID := j.Input, "", ""
+			var reviewTargets []codex.ReviewTarget
 			// Bind capabilities once for every inference turn, including
 			// one-shot chat projections. Prompt type never removes tools.
 			if j.workerKind() == "task" || j.workerKind() == "chat" {
@@ -1108,11 +1109,18 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 					instructions += "\n" + chatLookupInstructions
 				}
 				prompt = t.currentBrief(p, j, decisionCandidates(jobs))
-				if prompt == "" {
+				needsResults := j.workerKind() == "chat" && (len(j.BlockerInputs) != 0 || j.VerificationOf != "")
+				if prompt != "" && needsResults {
+					reviewTargets = t.reviewTargets(p, j)
+				}
+				if prompt == "" || needsResults && len(reviewTargets) == 0 {
 					if err := j.finish(t, "cancelled", "Assignments changed."); err != nil {
 						return err
 					}
 					continue
+				}
+				if needsResults {
+					instructions += reviewFormat(reviewTargets)
 				}
 				j.Model, j.Effort = a.Config.Model, a.Config.Effort
 				if j.CheckoutCorrection || len(j.BlockerInputs) != 0 {
@@ -1177,6 +1185,9 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			j.Until = now + 45
 			j.Deadline = now + 920
 			reply = map[string]any{"id": j.ID, "kind": j.workerKind(), "lease": j.Lease, "prompt": prompt, "instructions": instructions, "projectId": projectID, "threadId": j.ThreadID, "model": j.Model, "effort": j.Effort}
+			if len(reviewTargets) != 0 {
+				reply["reviewTargets"] = reviewTargets
+			}
 			if j.Kind == "discover" {
 				reply["reportCounts"] = true
 			}

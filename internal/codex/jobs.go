@@ -11,7 +11,13 @@ import (
 	"time"
 )
 
+type ReviewTarget struct {
+	Key     string `json:"key"`
+	Version int64  `json:"version"`
+}
+
 type Job struct {
+	ReviewTargets                                                                     []ReviewTarget                          `json:"reviewTargets,omitempty"`
 	AcknowledgePickup                                                                 bool                                    `json:"acknowledgePickup,omitempty"`
 	CheckoutCorrection                                                                bool                                    `json:"checkoutCorrection,omitempty"`
 	CheckoutDigest                                                                    string                                  `json:"checkoutDigest,omitempty"`
@@ -155,6 +161,9 @@ func (s *server) catalog(ctx context.Context) ([]Model, error) {
 }
 
 func (w *Worker) run(ctx context.Context, j Job, send emit, e *Event) error {
+	if !j.validReviewTargets() {
+		return errGateway
+	}
 	// A correction can never provision a new issue, even for an invalid
 	// or absent original digest. Check again immediately before the turn.
 	if j.CheckoutCorrection || j.CheckoutDigest != "" {
@@ -408,6 +417,8 @@ func (w *Worker) turn(ctx context.Context, s *server, j Job, send emit, e *Event
 			schema["properties"].(object)["edits"] = object{"type": "array", "items": object{"type": "object", "additionalProperties": false, "required": []string{"name", "content"}, "properties": object{"name": object{"type": "string", "enum": names}, "content": object{"type": "string"}}}}
 		}
 		params["outputSchema"] = schema
+	} else if j.ReviewTargets != nil {
+		params["outputSchema"] = reviewSchema(j.ReviewTargets)
 	}
 	var reply struct{ Turn struct{ ID string } }
 	// Initialization and the ready acknowledgment may have taken time.

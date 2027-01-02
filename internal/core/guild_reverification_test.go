@@ -48,6 +48,7 @@ func TestReverificationAfterIndependentClosure(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			s, r, src := reverificationFixture(t, scenario)
 			qa := runnerClaim(t, s, "worker", idleOptions(), "chat")
+			reviewClaimRows(t, qa)
 			check := readAutonomous(t, s, qa["id"].(string))
 			if scenario == "external" {
 				hints := qa["instructions"].(string)

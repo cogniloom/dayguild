@@ -14,6 +14,7 @@ func TestUploadReviewReadsEveryNewFile(t *testing.T) {
 			saved = call(t, s, "records.save", waitUpload(*saved, "0123456789abcdef")).(*Record)
 			checkUploadWait(t, s, saved, next, true)
 			job := runnerClaim(t, s, "worker", idleOptions(), "chat")
+			reviewClaimRows(t, job)
 			if job["reviewOnly"] != true || job["executionAllowed"] == true || job["threadId"] != "" || !strings.Contains(job["prompt"].(string), "uploadTokens") {
 				t.Fatal("missing fresh independent review")
 			}

@@ -47,6 +47,9 @@ func TestIdleBriefChecksOneProjectWithoutRetrying(t *testing.T) {
 	idleBlock(t, s)
 	rev := s.Store.Revision()
 	brief := runnerClaim(t, s, "worker", idleOptions(), "chat")
+	if brief["reviewTargets"] != nil {
+		t.Fatal("ordinary investigation requested a verdict")
+	}
 	prompt := brief["prompt"].(string)
 	if brief["projectId"] != r.BaseID || !strings.Contains(prompt, second.Key) || !strings.Contains(prompt, r.Key) ||
 		strings.Contains(prompt, other.Key) || strings.Contains(prompt, "private activity") ||
