@@ -209,7 +209,7 @@ function jobCard(g:Guild, ctx:UIContext, job:Guild['jobs'][number]) {
     const thread=g.threads?.find(t=>t.id===job.conversationId);
     const reason=queueReason(g,job);
     const pickup=job.pickup;
-    const stages=pickup?[['Claimed',pickup.claimedAt],['Worker ready',pickup.readyAt],['Codex started',pickup.turnStartedAt]]:[];
+    const stages=pickup?[['Claimed',pickup.claimedAt],['Worker received',pickup.receivedAt],['Worker ready',pickup.readyAt],['Codex started',pickup.turnStartedAt]]:[];
     return `<article class="g-card" data-run="${esc(job.id)}" tabindex="-1">
         <div class="g-line">${job.autonomyRole==='dawn'||!job.autonomyRole&&(job.agentId==='dawn'||job.kind==='chat')?portrait(jobExpression(job)):''}<strong>${esc(runAgent(job,agent?.name||job.kind))}</strong>
         ${thread?`<span class="g-tag">${esc(thread.name||'Untitled chat')}${thread.active?' · Current':''}</span>`:''}

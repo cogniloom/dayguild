@@ -120,7 +120,7 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 				continue
 			}
 			if j.automaticBrief() {
-				if j.State == "done" && j.Runner == a.runner && j.InstallationID == options.Installation.ID {
+				if len(j.BlockerInputs) == 0 && j.State == "done" && j.Runner == a.runner && j.InstallationID == options.Installation.ID {
 					reports = append(reports, j)
 				}
 				if at, err := time.Parse(time.RFC3339Nano, j.At); err == nil && at.After(cutoff) {
@@ -172,6 +172,9 @@ func (t *Tx) idleBrief(a *GuildPrivate, jobs []*GuildJob, options GuildClaimOpti
 
 	if allowReview {
 		if j := t.idleCheckoutReview(p, a, jobs, latest, options, used, now); j != nil {
+			return j
+		}
+		if j := t.idleBlockerReview(p, a, jobs, latest, options, used, now); j != nil {
 			return j
 		}
 	}

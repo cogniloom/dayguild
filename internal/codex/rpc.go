@@ -133,14 +133,17 @@ func (w *Worker) startSession(input bool, workspace string, job Job) (*server, e
 			profile, access = "dayguild-review", "read"
 		}
 		grants := `":minimal"="read", ":workspace_roots"="` + access + `", ":tmpdir"="write"`
-		if job.CheckoutCorrection {
-			profile = correctionProfile
+		offline := w.offlineCheckoutProfile(job)
+		if offline == correctionProfile {
 			// A correction never edits receipts or Git metadata. Protect even
 			// ignored and tracked evidence that a status listing would omit.
 			for _, name := range []string{".dayguild-evidence", ".git"} {
 				key, _ := json.Marshal(filepath.Join(workspace, name))
 				grants += ", " + string(key) + `="read"`
 			}
+		}
+		if offline != "" {
+			profile = offline
 			args = append(args, "--disable", "multi_agent", "--disable", "multi_agent_v2")
 		} else {
 			grants += w.skillGrants()

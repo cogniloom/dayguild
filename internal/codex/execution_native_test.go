@@ -100,6 +100,23 @@ func TestNativeCheckoutCorrection(t *testing.T) {
 	}
 }
 
+func TestNativeCheckoutReceipt(t *testing.T) {
+	if os.Getenv("DAYGUILD_TEST_NATIVE") != "1" {
+		t.Skip("requires isolated CLI")
+	}
+	for _, mode := range []string{"direct", "code"} {
+		t.Run(mode, func(t *testing.T) {
+			w, j, dir := receiptFixture(t)
+			j.Prompt, j.Model, j.Effort = "Inspect the packet and check the sample without edits.", "gpt-5.4", "low"
+			cmd := `test "$(cat sample)" = corrected && test "$(cat .dayguild-evidence/EX-001/*/checks.log)" = "independent browser fixture" && ! (printf unsafe > sample) && ! (printf unsafe > .dayguild-evidence/probe) && printf checked`
+			result := nativeProjectTurn(t, w, dir, j, mode == "code", receiptProfile, cmd, "checked")
+			if err := w.confirmCheckout(t.Context(), j, &result); err != nil || result.CheckoutDigest != j.CheckoutDigest || !slices.ContainsFunc(result.Activity.Items, completedCommand) {
+				t.Fatal("missing stable packet proof", err)
+			}
+		})
+	}
+}
+
 func nativeProjectTurn(t *testing.T, worker *Worker, project string, job Job, codeMode bool, profile, command, expected string) Event {
 	t.Helper()
 	exe, err := exec.LookPath("codex")
@@ -147,7 +164,7 @@ func nativeProjectTurn(t *testing.T, worker *Worker, project string, job Job, co
 		}
 		emit("response.created", object{"response": object{"id": id, "status": "in_progress"}})
 		if n == 1 {
-			if job.CheckoutCorrection && slices.ContainsFunc(req.Tools, func(v struct{ Name string }) bool {
+			if (job.CheckoutCorrection || profile == receiptProfile) && slices.ContainsFunc(req.Tools, func(v struct{ Name string }) bool {
 				return strings.Contains(v.Name, "agent") || strings.Contains(v.Name, "mcp") || strings.Contains(v.Name, "web_search")
 			}) {
 				t.Error("unexpected external or agent tool")
@@ -215,7 +232,7 @@ wire_api="responses"
 		t.Fatal(err)
 	}
 	approval := "on-request"
-	if job.CheckoutCorrection {
+	if job.CheckoutCorrection || profile == receiptProfile {
 		approval = "never"
 	}
 	if effective.Cwd != project || effective.ApprovalPolicy != approval ||

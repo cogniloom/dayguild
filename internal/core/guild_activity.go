@@ -158,6 +158,8 @@ func (s *Service) GuildActivity(p Principal) (guildActivity, error) {
 					add(*base, "started-"+j.ID, pickup.TurnStartedAt, actor, "started a Codex turn", "update")
 				case pickup.ReadyAt != "":
 					add(*base, "ready-"+j.ID, pickup.ReadyAt, actor, "confirmed the worker was ready", "update")
+				case pickup.ReceivedAt != "":
+					add(*base, "received-"+j.ID, pickup.ReceivedAt, actor, "acknowledged the assignment", "update")
 				default:
 					add(*base, "claimed-"+j.ID, pickup.ClaimedAt, "Dayguild", "reserved a worker for "+actor, "update")
 				}

@@ -1,10 +1,13 @@
 package core
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/cogniloom/dayguild/internal/codex"
 )
 
 type dawnLookupResult struct {
@@ -29,7 +32,12 @@ type dawnProject struct {
 }
 
 type dawnIssue struct {
-	MemberPickup *guildPickup `json:"memberPickup,omitempty"`
+	MemberRunPhase      string       `json:"memberRunPhase,omitempty"`
+	MemberRunReason     string       `json:"memberRunReason,omitempty"`
+	MemberQAState       string       `json:"memberQAState,omitempty"`
+	MemberScanState     string       `json:"memberScanState,omitempty"`
+	MemberCheckoutCycle string       `json:"memberCheckoutCycle,omitempty"`
+	MemberPickup        *guildPickup `json:"memberPickup,omitempty"`
 
 	Version                    int64  `json:"version,omitempty"`
 	MemberToolsCompleted       int    `json:"memberToolsCompleted,omitempty"`
@@ -153,12 +161,11 @@ func (t *Tx) dawnLookup(p Principal, j *GuildJob, query, focus string) (any, err
 			project.BaseID = b.ID
 		}
 		if query != "" && len(matches) == 1 && !b.Paused {
-			var latest map[decisionAssignment]*GuildJob
-			// A delegated API credential cannot read the private worker feed.
-			if j.TokenID == "" && j.TokenScope == "" && len(policy.FieldRules) == 0 {
-				latest = decisionCandidates(all[GuildJob](t, guildRun))
+			var owner Principal
+			if len(policy.FieldRules) == 0 {
+				owner = t.statusOwner(p, j)
 			}
-			project.load(&view, b, j, latest, strings.ToLower(focus))
+			project.load(&view, b, j, owner, strings.ToLower(focus))
 		}
 		result.Projects = append(result.Projects, project)
 	}
@@ -176,7 +183,35 @@ func (t *Tx) dawnLookup(p Principal, j *GuildJob, query, focus string) (any, err
 	return result, nil
 }
 
-func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[decisionAssignment]*GuildJob, focus string) {
+// A credential for an API integration cannot read the private worker feed.
+// The project_status endpoint downgrades a validated lease to a reader.
+// Recheck that lease to validate private receipts as the active member,
+// never to change the project query's permissions.
+func (t *Tx) statusOwner(reader Principal, caller *GuildJob) Principal {
+	if caller.TokenID != "" || caller.TokenScope != "" || reader.TokenID != "" || reader.guildMCP != nil {
+		return Principal{}
+	}
+	owner := reader
+	if reader.TokenScope != "" {
+		var err error
+		owner, err = caller.mcpPrincipal(t)
+		if err != nil || owner.ID != reader.ID {
+			return Principal{}
+		}
+	}
+	if t.personal(owner.ID).MemoryGeneration != caller.MemoryGeneration {
+		return Principal{}
+	}
+	return owner
+}
+
+func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, owner Principal, focus string) {
+	var latest map[decisionAssignment]*GuildJob
+	var jobs []*GuildJob
+	if owner.ID != "" {
+		jobs = all[GuildJob](view.unrestricted(), guildRun)
+		latest = decisionCandidates(jobs)
+	}
 	terms := map[string]bool{}
 	for _, word := range dawnWords(focus) {
 		terms[word] = true
@@ -189,6 +224,7 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 	}
 	type candidate struct {
 		issue dawnIssue
+		run   *GuildJob
 		score int
 	}
 	var best []candidate
@@ -236,6 +272,7 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 		}
 		// Never carry another member's work, a prior attempt or private
 		// output into a field-restricted view.
+		var selected *GuildJob
 		for _, agent := range r.Assignees {
 			run := latest[decisionAssignment{r.ID, agent}]
 			if run == nil || run.Owner != view.reader.ID || run.MemoryGeneration != j.MemoryGeneration || run.TokenID != "" || run.TokenScope != "" {
@@ -255,10 +292,13 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 			if row.MemberRun == "blocked" {
 				continue
 			}
+			selected = run
 			row.MemberRun = run.State
 			row.MemberPickup = run.visiblePickup()
 			row.MemberToolsCompleted = run.completedTools()
-			row.MemberQAReceipt = run.State == "done" && run.AutonomyRole == "qa" && len(run.Verifications) > 0
+			row.MemberQAReceipt = run.State == "done" && run.AutonomyRole == "qa" && len(run.Verifications) == 1 &&
+				run.Verifications[0].Key == r.Key && run.Verifications[0].Version == run.SourceVersion &&
+				run.Verifications[0].State == "verified" && run.Verifications[0].AllCriteria
 			row.MemberRunNeeds = ""
 			switch {
 			case run.Question != nil || run.State == "blocked" && decisionForRecord(run, r) != nil:
@@ -267,6 +307,8 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 				row.MemberRunNeeds = "worker confirmation"
 				if row.MemberPickup != nil && row.MemberPickup.ReadyAt != "" {
 					row.MemberRunNeeds = "turn start"
+				} else if row.MemberPickup != nil && row.MemberPickup.ReceivedAt != "" {
+					row.MemberRunNeeds = "Codex readiness"
 				}
 			case run.State == "queued" && run.InstallationID != "" && run.pinnedOffline(view.unrestricted().personal(view.reader.ID)):
 				row.MemberRunNeeds = "offline"
@@ -281,7 +323,7 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 				if a := private.personal(view.reader.ID); run.delegated(a) {
 					remaining := max(0, 8-private.localReviewTurns(run))
 					row.MemberReviewTurnsRemaining = &remaining
-					row.MemberArtifactRecheck = remaining == 0 && row.MemberRunNeeds != "decision" && private.visibleArtifactRecheck(*view.reader, run, latest)
+					row.MemberArtifactRecheck = remaining == 0 && row.MemberRunNeeds != "decision" && private.visibleArtifactRecheck(owner, run, latest)
 					if remaining == 0 && row.MemberRunNeeds == "" {
 						row.MemberRunNeeds = "turn limit"
 						if row.MemberArtifactRecheck {
@@ -295,10 +337,9 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 			row.MemberRunUpdated = run.UpdatedAt
 			if run.State == "blocked" {
 				score += 2
-				row.Blocker = decisionPreview(run.Text, 240)
 			}
 		}
-		best = append(best, candidate{row, score})
+		best = append(best, candidate{row, selected, score})
 		sort.Slice(best, func(i, k int) bool {
 			if best[i].score != best[k].score {
 				return best[i].score > best[k].score
@@ -321,10 +362,196 @@ func (project *dawnProject) load(view *Tx, b *Base, j *GuildJob, latest map[deci
 		}
 	}
 	for _, c := range best {
+		if c.run != nil {
+			c.issue.memberProgress(c.run)
+			if c.run.State == "blocked" || c.run.State == "uncertain" || c.run.State == "failed" {
+				c.issue.memberChecks(private, owner, c.run, latest, jobs)
+			}
+		}
 		project.Sample = append(project.Sample, c.issue)
 	}
 }
 
 func (j *GuildJob) pinnedOffline(a *GuildPrivate) bool {
 	return (j.Workspace != nil || j.RepairCheck != "") && j.Runner >= 0 && j.Runner < max(1, len(a.Runners)) && !a.runnerOnline(j.Runner, time.Now().Unix())
+}
+
+// Report what this lease actually demonstrated. A claim reserves a slot,
+// receipt confirms delivery, and only later progress proves a turn started.
+func (row *dawnIssue) memberProgress(run *GuildJob) {
+	p := row.MemberPickup
+	switch {
+	case run.State == "queued":
+		row.MemberRunPhase = "queued"
+	case row.MemberToolsCompleted > 0:
+		row.MemberRunPhase = "tools completed"
+	case p != nil && p.TurnStartedAt != "":
+		row.MemberRunPhase = "started"
+	case p != nil && p.ReadyAt != "":
+		row.MemberRunPhase = "ready"
+	case p != nil && p.ReceivedAt != "":
+		row.MemberRunPhase = "received"
+	case p != nil && p.ClaimedAt != "":
+		row.MemberRunPhase = "reserved"
+	}
+	if row.MemberQAReceipt {
+		row.MemberQAState = "verified"
+	} else if run.AutonomyRole == "qa" || run.AutonomyRole == "releaseReview" {
+		switch run.State {
+		case "queued", "running", "failed":
+			row.MemberQAState = privateCheckStage(run)
+		case "blocked":
+			row.MemberQAState = "waiting"
+		case "uncertain":
+			row.MemberQAState = "unconfirmed"
+		}
+	}
+	switch run.State {
+	case "failed", "uncertain", "blocked":
+		row.MemberRunReason = row.safeRunReason(run)
+		if run.State == "blocked" {
+			// Retain the previous field for older readers, without publishing
+			// the assignee's private report or an excerpt from a tool.
+			row.Blocker = row.MemberRunReason
+		}
+	}
+}
+
+// Fixed descriptions only. Worker errors can contain private paths, task
+// content and credentials. Do not copy even part of an unrecognized error.
+func (row *dawnIssue) safeRunReason(j *GuildJob) string {
+	switch row.MemberRunNeeds {
+	case "decision":
+		return "A decision is pending"
+	case "corrected evidence":
+		return "QA needs corrected evidence"
+	case "turn limit":
+		return "No review turns remain on this assignment"
+	}
+	switch j.Recovery {
+	case recoveryStartup:
+		return "The worker stopped before starting the turn"
+	case recoveryCheck:
+		return "The previous turn needs a receipt check"
+	case recoveryLimit:
+		return "The automatic recovery limit was reached"
+	case codex.ReceiptMissingHost:
+		return "The worker was missing the Codex code-mode host"
+	case codex.ReceiptAborted:
+		return "The turn stopped before any tools ran"
+	}
+	switch j.Text {
+	case "Codex did not respond in time":
+		return "Codex response timed out"
+	case "Connection lost. Verify the last result before retrying.":
+		return "The worker connection ended before confirmation"
+	case "Reconnect your own Codex account", "An authorized connection is required.":
+		return "The worker needs an authorized Codex connection"
+	case usageWindowBlock:
+		return "Codex usage window exhausted"
+	case "Model or effort no longer available. Review your settings.":
+		return "The configured Codex model or effort is unavailable"
+	case "The task or access changed. No result was applied.", "Assignment, permissions or task version changed. Review before retrying.":
+		return "The assignment or its permissions changed"
+	}
+	if j.State == "blocked" {
+		switch {
+		case j.waitingForConnection():
+			return "Waiting for a connected worker"
+		case j.needsSource():
+			return "The project checkout is unavailable"
+		case strings.HasPrefix(strings.ToLower(strings.TrimSpace(j.Text)), "needs a release receipt"):
+			return "Needs a release receipt"
+		case j.AwaitEvidence:
+			return "The assignment needs supporting evidence"
+		}
+		return "The worker reported a blocker"
+	}
+	switch row.MemberRunPhase {
+	case "reserved":
+		return "Worker receipt was not confirmed"
+	case "received":
+		return "The worker received the assignment but Codex readiness was not confirmed"
+	case "ready":
+		return "Codex was ready but the turn start was not confirmed"
+	case "started":
+		return "The turn started without a confirmed outcome"
+	case "tools completed":
+		return "Tools ran without a confirmed task outcome"
+	}
+	if j.State == "uncertain" {
+		return "The interrupted run has no confirmed outcome"
+	}
+	return "The worker failed without a confirmed result"
+}
+
+// Inspect at most the sampled assignments. Use the same input and grant
+// checks as the private inbox. Never put the job, verdict text, request,
+// device, reference or an unrelated member's check in project_status.
+func (row *dawnIssue) memberChecks(t *Tx, owner Principal, src *GuildJob, latest map[decisionAssignment]*GuildJob, jobs []*GuildJob) {
+	a := t.personal(owner.ID)
+	if !src.delegated(a) || !t.blockerOwner(owner) || !src.visibleTo(t, owner) {
+		return
+	}
+	target := attentionComment{src.ID, src.Version, src.SourceVersion}
+	_, d, err := t.checkedAttentionTarget(owner, target, latest)
+	if err != nil {
+		return
+	}
+	current := map[string]*guildAttentionDetail{src.ID: d}
+	t.attachCheckoutCycles(owner, jobs, latest, current)
+	row.MemberCheckoutCycle = d.CheckoutCycle
+	newer := func(j, prior *GuildJob) bool {
+		return prior == nil || prior.At < j.At || prior.At == j.At && prior.ID < j.ID
+	}
+	var qa, scan *GuildJob
+	for _, j := range jobs {
+		if j.Kind != "brief" || j.Owner != owner.ID || j.TokenID != "" || j.TokenScope != "" || j.InterruptedAdvice || j.CheckoutCorrection ||
+			!slices.Contains(j.BriefTargets, target) || !j.briefGrant(a) || !j.visibleTo(t, owner) {
+			continue
+		}
+		if j.VerificationOf != "" && newer(j, qa) {
+			qa = j
+		} else if len(j.BlockerInputs) != 0 && len(j.BriefTargets) == 1 && newer(j, scan) {
+			scan = j
+		}
+	}
+	if qa != nil {
+		t.attachVerification(owner, qa, latest, current)
+		switch {
+		case d.Verification == nil:
+			row.MemberQAState = "stale"
+		case d.Verification.State == "running":
+			row.MemberQAState = privateCheckStage(qa)
+		case d.Verification.State == "waiting":
+			row.MemberQAState = "waiting"
+		case d.Verification.State == "failed":
+			row.MemberQAState = "failed"
+		}
+	}
+	if scan != nil && newer(scan, qa) && t.currentBrief(owner, scan, latest) != "" {
+		row.MemberScanState = privateCheckStage(scan)
+		if scan.State == "done" && len(scan.Verifications) == 1 {
+			v := scan.Verifications[0]
+			if v.Key == d.Key && v.Version == d.RecordVersion && v.State == "waiting" {
+				row.MemberScanState = "waiting"
+			} else if v.Key == d.Key && v.Version == d.RecordVersion && scan.blockerFound(a) {
+				row.MemberScanState = "needs QA"
+			}
+		}
+	}
+}
+
+func privateCheckStage(j *GuildJob) string {
+	switch j.State {
+	case "queued":
+		return "queued"
+	case "running":
+		now := time.Now().Unix()
+		if j.Lease != "" && j.Until > now && j.Deadline > now {
+			return "running"
+		}
+		return "unconfirmed"
+	}
+	return "failed"
 }

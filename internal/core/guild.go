@@ -541,7 +541,7 @@ func (t *Tx) guildCommit() error {
 	if t.verificationOnly {
 		return nil
 	}
-	return tx.wakeEvidenceWaits(records, t.events)
+	return tx.wakeEvidenceWaits(records, t.events, t.directUpdate)
 }
 func (t *Tx) closedTask(r *Record) bool {
 	if r.Archived {

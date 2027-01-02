@@ -1,6 +1,7 @@
 import {followUp,responsible,reviewStatus,sharedActionKey,suggestedUpdate,needsMember,teamInbox,teamStatus} from './attention.js';
 import {liveQuestions} from './decision-inbox.js';
 import {memberGuidance} from './member-guidance.js';
+import {blockerFor,memberStep} from './blockers.js';
 import {esc,icon} from './ui.js';
 import {coordinationHint,type Guild} from './guild-state.js';
 
@@ -26,8 +27,9 @@ function item(row:Update){
 function requestItem(entry:Update|Update[]){
     if(!Array.isArray(entry))return item(entry);
     if(entry.length===1)return item(entry[0]);
-    return `<section class="g-update" aria-label="Next step for ${entry.length} tasks"><strong>${esc(entry[0].message)}</strong>
-        ${entry.map(row=>item({...row,message:''})).join('')}</section>`;
+    const same=entry.every(row=>row.message.replace(/\s+/g,' ')===entry[0].message.replace(/\s+/g,' '));
+    return `<section class="g-update" aria-label="Next step for ${entry.length} tasks"><strong>${same?esc(entry[0].message):'Shared dependency'}</strong>
+        ${entry.map(row=>item(same?{...row,message:''}:row)).join('')}</section>`;
 }
 
 // Actionability comes from the live inbox. A read receipt cannot create,
@@ -55,7 +57,7 @@ export function notificationFeed(g:Guild) {
         if(seen.has(j.id))continue;
         seen.add(j.id);
         const review=j.state==='review', uncertain=j.state==='uncertain'||j.recovery==='unverified';
-        const info=memberGuidance(j),status=reviewStatus(j),key=sharedActionKey(j);
+        const info=memberGuidance(j),status=reviewStatus(j),key=sharedActionKey(j),blocker=blockerFor(j);
         const task={project:j.projectName,key:j.key,agent:j.agentName,at:j.updatedAt||j.at,
             title:j.title,href:'#attention/'+encodeURIComponent(j.id),notice:byJob.get(j.id)};
         if(j.coordinationHeld&&!review){
@@ -64,7 +66,7 @@ export function notificationFeed(g:Guild) {
         }
         if(!needsMember(j,g)){
             if(teamInbox(g)){
-                team.push({...task,agent:responsible(j),label:teamStatus(j),
+                team.push({...task,agent:blocker?.lead||responsible(j),label:teamStatus(j),
                     message:followUp(j),
                     action:'View report'});
                 continue;
@@ -75,11 +77,12 @@ export function notificationFeed(g:Guild) {
         if(key){
             const batch=shared.get(key)??[];
             if(!batch.length){shared.set(key,batch);active.push(batch);}
-            batch.push({...task,label:uncertain?'Result unconfirmed':'Next step',message:j.verification!.action!.trim(),
+            batch.push({...task,label:uncertain?'Result unconfirmed':'Next step',message:memberStep(j),
                 action:uncertain?'Check outcome':'View task'});
             continue;
         }
         const message=review?byJob.get(j.id)?.body||'The work is ready. Check the result before closing the task.':
+            blocker?memberStep(j):
             j.workspaceWait?j.workspaceWait:
             uncertain?[status,'Check what finished before trying again.'].filter(Boolean).join(' '):
             j.needsSource?'The team needs the project files before it can continue.':

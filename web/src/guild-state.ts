@@ -9,7 +9,7 @@ export interface Preference {model: string; effort: string}
 export interface MemoryNote {project:string;topic:string;revision:number;body:string}
 export interface MemoryPreview extends MemoryNote {guildId:string;previewId:string}
 export interface Run {
-    pickup?:{claimedAt:string;readyAt?:string;turnStartedAt?:string};
+    pickup?:{claimedAt:string;receivedAt?:string;readyAt?:string;turnStartedAt?:string};
     id:string; kind:string; state:string; agentId:string; recordId:string; input:string; text:string; at:string;
     recovery?:'checking'|'waiting'|'held'|'limit'|'unverified'|'stopped'; recoveryCount?:number; recoverAt?:number;
     autonomyRole?:'qa'|'dawn'|'releaseReview'|'release'; working?:boolean; followup?:boolean; superseded?:boolean; handoffName?:string; waitingForBackground?:boolean;
@@ -26,7 +26,8 @@ export interface Run {
 }
 export function pickupWait(j:Run){
     if(j.state!=='running'||j.question||(j.kind!=='task'&&j.kind!=='chat'))return '';
-    if(j.pickup&&!j.pickup.turnStartedAt)return j.pickup.readyAt?'Worker ready · waiting for Codex':'Waiting for worker confirmation';
+    if(j.pickup&&!j.pickup.turnStartedAt)return j.pickup.readyAt?'Worker ready · waiting for Codex':
+        j.pickup.receivedAt?'Worker received the assignment · preparing Codex':'Waiting for worker confirmation';
     return j.working===false?'Waiting for runner confirmation':'';
 }
 export interface Decision {
@@ -37,7 +38,14 @@ export interface Decision {
     hire?:{name:string;role:string;reason:string};
     followup?:boolean; followupId?:string;followupState?:string;
 }
+export interface Blocker {
+    kind:'evidence'|'access'|'implementation'|'external'|'interrupted'|'decision';
+    stage:'implementation'|'verification'|'release';
+    state:'waiting'|'eligible'|'checking'|'checked'|'stopped'|'held';
+    lead:string; next:string; trigger:string; group:string; related?:string[]; human:boolean; finding?:string; request?:string;
+}
 export interface Attention extends Run {
+    blocker?:Blocker;
     recommendation?:string; suggestedReply?:string;
     brief?:{id:string;state:string;text:string};
     verification?:{state:'running'|'waiting'|'verified'|'failed';text?:string;action?:string};

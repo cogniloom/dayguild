@@ -106,6 +106,9 @@ func (j *GuildJob) verificationBinding(a *GuildPrivate) string {
 }
 
 func (t *Tx) verificationPrompt(p Principal, j *GuildJob, latest map[decisionAssignment]*GuildJob) string {
+	if j.BlockerReview {
+		return t.blockerPrompt(p, j, latest)
+	}
 	if j.CycleFrom != "" {
 		return t.cyclePrompt(p, j, latest)
 	}

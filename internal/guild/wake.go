@@ -100,7 +100,7 @@ func claimOptions(r *http.Request, mode string) core.GuildClaimOptions {
 	if values := r.Header.Values("X-Dayguild-Checkout-Correction"); options.Isolation && options.Autonomy && options.Recovery == "ready" && options.Installation.ID != "" && len(values) == 1 && values[0] == "1" {
 		options.CheckoutCorrection = true
 	}
-	if values := r.Header.Values("X-Dayguild-Checkout-Proofs"); options.Isolation && options.Autonomy && len(values) == 1 && len(values[0]) < 32*129 {
+	if values := r.Header.Values("X-Dayguild-Checkout-Proofs"); options.Isolation && options.Autonomy && len(values) == 1 && len(values[0]) < 32*193 {
 		options.CheckoutProofs = values[0]
 	}
 	return options

@@ -12,21 +12,25 @@ import (
 )
 
 type GuildJob struct {
-	UploadTokens         []string `json:",omitempty"`
-	UploadFrom           string   `json:",omitempty"`
-	CheckoutDigest       string   `json:",omitempty"`
-	CheckoutReview       bool     `json:",omitempty"`
-	CheckoutCorrection   bool     `json:",omitempty"`
-	CycleFrom            string   `json:",omitempty"`
-	CorrectedDigest      string   `json:",omitempty"`
-	SuppliedSource       string   `json:",omitempty"`
-	LoginTarget          string   `json:",omitempty"`
-	LoginPair            string   `json:",omitempty"`
-	StatusFor            string   `json:",omitempty"`
-	LocalEvidence        string   `json:",omitempty"`
-	CoordinationTransfer bool     `json:",omitempty"`
-	CoordinationChecks   int      `json:",omitempty"`
-	ReleaseReview        bool     `json:",omitempty"`
+	UploadTokens         []string            `json:",omitempty"`
+	UploadFrom           string              `json:",omitempty"`
+	CheckoutDigest       string              `json:",omitempty"`
+	CheckoutReceipt      string              `json:",omitempty"`
+	BlockerInputs        map[string][]string `json:",omitempty"`
+	BlockerHint          string              `json:",omitempty"`
+	BlockerReview        bool                `json:",omitempty"`
+	CheckoutReview       bool                `json:",omitempty"`
+	CheckoutCorrection   bool                `json:",omitempty"`
+	CycleFrom            string              `json:",omitempty"`
+	CorrectedDigest      string              `json:",omitempty"`
+	SuppliedSource       string              `json:",omitempty"`
+	LoginTarget          string              `json:",omitempty"`
+	LoginPair            string              `json:",omitempty"`
+	StatusFor            string              `json:",omitempty"`
+	LocalEvidence        string              `json:",omitempty"`
+	CoordinationTransfer bool                `json:",omitempty"`
+	CoordinationChecks   int                 `json:",omitempty"`
+	ReleaseReview        bool                `json:",omitempty"`
 	// Preserve this charge with CreatedAt across an explicit retry of the same job ID.
 	RepairVersion                        int64               `json:",omitempty"`
 	RepairFrom                           string              `json:",omitempty"`
@@ -970,7 +974,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			if check := a.idlePairingStatus(jobs, options); check != nil {
 				queue = append(queue, check)
 			} else if j := t.idleBrief(a, jobs, options, now); j != nil {
-				if j.CheckoutReview || j.CheckoutCorrection {
+				if j.CheckoutReview || j.CheckoutCorrection || j.BlockerReview {
 					actor, err := j.actor(t)
 					if err != nil {
 						return err
@@ -984,6 +988,8 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 				return err
 			} else if next != nil {
 				queue = append(queue, next)
+			} else if scan := t.idleBlockerScan(a, jobs, options, now); scan != nil {
+				queue = append(queue, scan)
 			}
 		}
 		sort.Slice(queue, func(i, j int) bool { return guildQueueLess(queue[i], queue[j]) })
@@ -1068,7 +1074,9 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			}
 			if j.Kind == "brief" {
 				instructions = briefInstructions
-				if j.VerificationOf != "" {
+				if len(j.BlockerInputs) != 0 {
+					instructions = blockerScanInstructions + scopeReviewInstructions
+				} else if j.VerificationOf != "" {
 					instructions = verificationInstructions + scopeReviewInstructions
 					if j.InterruptedAdvice {
 						instructions = interruptedAdviceInstructions
@@ -1080,6 +1088,9 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 						instructions = checkoutInstructions + scopeReviewInstructions
 						if j.CycleFrom != "" {
 							instructions += correctedReviewInstructions
+						}
+						if j.CheckoutReceipt != "" {
+							instructions += "\nCheck newManifestSHA256 under .dayguild-evidence/<key>/<newManifestSHA256>/. For this new packet, the sha256 entries are relative to that directory. Require checkoutSHA256 to equal correctedCheckoutSHA256. Verify every file and judge the evidence independently. A packet alone cannot show completion."
 						}
 					} else if j.CheckoutReview {
 						instructions += uploadInstructions
@@ -1104,7 +1115,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 					continue
 				}
 				j.Model, j.Effort = a.Config.Model, a.Config.Effort
-				if j.CheckoutCorrection {
+				if j.CheckoutCorrection || len(j.BlockerInputs) != 0 {
 					j.Model, j.Effort, _, e = a.resolve(j.AgentID, "", "")
 					if e != nil {
 						return e
@@ -1203,6 +1214,7 @@ func (s *Service) GuildClaimWithOptions(id, token, mode string, options GuildCla
 			// scoped token, hosted runner or ordinary chat cannot opt in.
 			j.CanApprove = false
 			if j.Kind == "task" && mode == "byos" && options.Parallelism > 0 && j.TokenID == "" && j.TokenScope == "" {
+				reply["acknowledgePickup"] = true
 				reply["executionAllowed"] = true
 				if options.Recovery == "ready" && j.Turns == 1 && j.AutonomyRole != "release" {
 					j.StartPending = true
@@ -1252,6 +1264,9 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 		}
 		p, e := j.actor(t)
 		if e != nil {
+			if v.Type == "received" {
+				return Conflict()
+			}
 			return j.finish(t, "blocked", "The task or access changed. No result was applied.")
 		}
 		t.actor = p
@@ -1272,6 +1287,27 @@ func (s *Service) GuildEvent(id, token string, v codex.Event) error {
 		}
 		if len(v.Text) > 128<<10 || len(v.Error) > 512 || len(v.Models) > 256 || len(v.ThreadID) > 128 || len(v.TurnID) > 128 {
 			return Bad("Invalid worker event.")
+		}
+		// Delivery is neither turn/start nor an acknowledgement of live
+		// input. Never touch the recovery fence, prior text or work clock.
+		if v.Type == "received" {
+			if j.Kind != "task" || j.Pickup == nil || j.paused(t) || j.TokenID != "" || j.TokenScope != "" ||
+				v.ThreadID != "" || v.TurnID != "" || v.Activity != nil || v.Ack != "" || v.Question != nil ||
+				v.Text != "" || v.Outcome != "" || v.Error != "" || v.Handoff != "" || v.Uncertain || v.RuntimeFailure {
+				return Conflict()
+			}
+			if j.Pickup.ReceivedAt != "" {
+				return nil
+			}
+			if j.Pickup.ReadyAt != "" || j.Pickup.TurnStartedAt != "" {
+				return Conflict()
+			}
+			j.Pickup.ReceivedAt = Now()
+			t.silent = true
+			if err := t.put(guildPrivate, a); err != nil {
+				return err
+			}
+			return t.put(guildRun, j)
 		}
 		if j.Kind == "brief" {
 			return t.briefEvent(p, a, j, v)

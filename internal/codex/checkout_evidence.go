@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -92,19 +93,41 @@ func inspectCheckout(ctx context.Context, dir string, rank *reviewInventory, cor
 	}
 	defer root.Close()
 	h := sha256.New()
-	h.Write(base)
-	fmt.Fprintf(h, "%d:", len(staged))
-	h.Write(staged)
+	var all io.Writer = h
+	var packet *checkoutPacket
+	var baseline hash.Hash
+	if rank != nil && rank.candidate.PreviousCheckoutDigest != "" {
+		packet = rank.candidate.receiptPacket(ctx, root, changes, strings.TrimSpace(string(base)))
+		if packet == nil {
+			return ""
+		}
+		baseline = sha256.New()
+		all = io.MultiWriter(h, baseline)
+	}
+	all.Write(base)
+	fmt.Fprintf(all, "%d:", len(staged))
+	all.Write(staged)
 	remaining := int64(32 << 20)
 	for _, line := range changes {
 		if len(line) < 4 || line[2] != ' ' || !filepath.IsLocal(line[3:]) || ctx.Err() != nil {
 			return ""
 		}
 		name := line[3:]
-		fmt.Fprintf(h, "%d:%s:", len(line), line)
+		output := all
+		var receiptHash hash.Hash
+		var receiptFile string
+		if packet != nil && strings.HasPrefix(filepath.ToSlash(name), packet.prefix) {
+			receiptFile = strings.TrimPrefix(filepath.ToSlash(name), packet.prefix)
+			if line[:2] != "??" || packet.hashes[receiptFile] == "" {
+				return ""
+			}
+			receiptHash = sha256.New()
+			output = h
+		}
+		fmt.Fprintf(output, "%d:%s:", len(line), line)
 		st, err := root.Lstat(name)
 		if os.IsNotExist(err) && strings.Contains(line[:2], "D") {
-			h.Write([]byte("deleted\n"))
+			output.Write([]byte("deleted\n"))
 			continue
 		}
 		if err != nil || !st.Mode().IsRegular() || st.Size() > remaining {
@@ -119,14 +142,23 @@ func inspectCheckout(ctx context.Context, dir string, rank *reviewInventory, cor
 			f.Close()
 			return ""
 		}
-		fmt.Fprintf(h, "%d:%d:", st.Mode(), st.Size())
-		var dest io.Writer = h
+		fmt.Fprintf(output, "%d:%d:", st.Mode(), st.Size())
+		dest := output
 		var data bytes.Buffer
-		if rank != nil && st.Size() <= 1<<20 && filepath.Base(name) == "manifest.json" && strings.HasPrefix(filepath.ToSlash(name), ".dayguild-evidence/") {
-			dest = io.MultiWriter(h, &data)
+		if receiptHash != nil {
+			dest = io.MultiWriter(output, receiptHash)
+		} else if rank != nil && st.Size() <= 1<<20 && filepath.Base(name) == "manifest.json" && strings.HasPrefix(filepath.ToSlash(name), ".dayguild-evidence/") {
+			dest = io.MultiWriter(output, &data)
 		}
 		n, err := io.Copy(dest, io.LimitReader(f, st.Size()+1))
 		after, statErr := f.Stat()
+		if receiptHash != nil {
+			if n == 0 || !unchangedResult(root, name, f, st) || !strings.EqualFold(packet.hashes[receiptFile], hex.EncodeToString(receiptHash.Sum(nil))) {
+				f.Close()
+				return ""
+			}
+			delete(packet.hashes, receiptFile)
+		}
 		f.Close()
 		if err != nil || n != st.Size() || statErr != nil || !after.ModTime().Equal(st.ModTime()) || ctx.Err() != nil {
 			return ""
@@ -136,6 +168,12 @@ func inspectCheckout(ctx context.Context, dir string, rank *reviewInventory, cor
 		}
 		remaining -= n
 	}
+	if packet != nil {
+		if len(packet.hashes) != 0 || hex.EncodeToString(baseline.Sum(nil)) != rank.candidate.PreviousCheckoutDigest {
+			return ""
+		}
+		rank.bundle, rank.receipt = true, packet.digest
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -144,6 +182,7 @@ func inspectCheckout(ctx context.Context, dir string, rank *reviewInventory, cor
 // send a filename or file classification with the worker's proof.
 type reviewInventory struct {
 	candidate                    reviewCandidate
+	receipt                      string
 	bundle, source, tests, other bool
 }
 
@@ -193,13 +232,14 @@ func (inv reviewInventory) priority() int {
 }
 
 type reviewCandidate struct {
-	Key       string `json:"key"`
-	Version   int64  `json:"version"`
-	ProjectID string `json:"projectId"`
-	RecordID  string `json:"recordId"`
+	Key                    string `json:"key"`
+	PreviousCheckoutDigest string `json:"previousCheckoutDigest,omitempty"`
+	Version                int64  `json:"version"`
+	ProjectID              string `json:"projectId"`
+	RecordID               string `json:"recordId"`
 }
 
-// Only the issue key and digest leave the machine. No filesystem paths,
+// Only the issue-copy key and digests leave the machine. No filesystem paths,
 // command output or file contents are included in the header.
 func (w *Worker) checkoutKey(j Job) string {
 	return strings.TrimPrefix(filepath.Base(w.issueRoot(j)), "issue-")
@@ -208,6 +248,7 @@ func (w *Worker) checkoutKey(j Job) string {
 // Never create a copy or search the filesystem for other tasks. Only the
 // idle dispatch loop updates the set of locally acknowledged issue proofs.
 func (w *Worker) reviewable(parent context.Context, requests []reviewCandidate) string {
+	w.checkoutReceipts = nil
 	if len(requests) == 0 || len(requests) > 32 || !w.catalogReady || !w.Execution.Isolated ||
 		w.installationID == "" || w.recoveryMode() != "ready" {
 		return ""
@@ -236,15 +277,30 @@ func (w *Worker) reviewable(parent context.Context, requests []reviewCandidate) 
 		inventory := reviewInventory{candidate: req}
 		if digest := inspectChanges(ctx, dir, &inventory); digest != "" {
 			priority := inventory.priority()
-			ranked[priority] = append(ranked[priority], w.checkoutKey(j)+digest)
+			row := w.checkoutKey(j) + digest
+			if inventory.receipt != "" {
+				if w.checkoutReceipts == nil {
+					w.checkoutReceipts = map[string]reviewInventory{}
+				}
+				w.checkoutReceipts[row] = inventory
+				row += inventory.receipt
+			}
+			ranked[priority] = append(ranked[priority], row)
 		}
 	}
 	return strings.Join(slices.Concat(ranked[:]...), ",")
 }
 
 func (w *Worker) offeredCheckout(j Job) bool {
+	row := w.checkoutKey(j) + j.CheckoutDigest
+	if packet, ok := w.checkoutReceipts[row]; ok {
+		if !j.ReviewOnly || j.CheckoutCorrection {
+			return false
+		}
+		row += packet.receipt
+	}
 	return w.catalogReady && w.Execution.Isolated && w.installationID != "" && w.recoveryMode() == "ready" &&
-		len(j.CheckoutDigest) == 64 && slices.Contains(strings.Split(w.checkoutProofs, ","), w.checkoutKey(j)+j.CheckoutDigest)
+		len(j.CheckoutDigest) == 64 && slices.Contains(strings.Split(w.checkoutProofs, ","), row)
 }
 
 func (w *Worker) checkoutGrant(j Job) bool {
@@ -253,7 +309,7 @@ func (w *Worker) checkoutGrant(j Job) bool {
 		j.ChatMCPToken != "" || j.Operation != nil || len(j.ReceiptChecks) != 0 || !w.offeredCheckout(j) {
 		return false
 	}
-	return !j.CheckoutCorrection || j.ID != "" && j.Lease != "" && w.profileHome == "" && j.Poll == nil && !j.ReportCounts && j.APIKey == "" &&
+	return w.offlineCheckoutProfile(j) == "" || j.ID != "" && j.Lease != "" && w.profileHome == "" && j.Poll == nil && !j.ReportCounts && j.APIKey == "" &&
 		j.WorkerToken == "" && j.Mode == "" && identifier.MatchString(j.ProjectID) && j.WorkspaceSourceID != "" &&
 		w.managed[j.ProjectID] == j.WorkspaceSourceID && identifier.MatchString(j.RecordID)
 }
@@ -268,6 +324,12 @@ func (w *Worker) sameCheckout(parent context.Context, j Job) bool {
 	}
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
+	if packet, ok := w.checkoutReceipts[w.checkoutKey(j)+j.CheckoutDigest]; ok {
+		// A later ignored file or hard link could leave Git's list
+		// unchanged. Recheck the packet itself at both boundaries.
+		inventory := reviewInventory{candidate: packet.candidate}
+		return inspectChanges(ctx, dir, &inventory) == j.CheckoutDigest && inventory.receipt == packet.receipt
+	}
 	return workDigest(ctx, dir) == j.CheckoutDigest
 }
 

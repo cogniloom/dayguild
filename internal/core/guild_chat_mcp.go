@@ -17,6 +17,9 @@ func (j *GuildJob) newChatMCPToken(tenant string) string {
 func (j *GuildJob) mcpEnabled() bool {
 	switch j.Kind {
 	case "chat", "brief":
+		if j.Kind == "brief" && len(j.BlockerInputs) != 0 {
+			return j.AgentMCP && j.NoReplay && j.TokenID == "" && j.TokenScope == ""
+		}
 		return j.AgentID == "dawn" && (j.AgentMCP || j.ChatMCP && j.TokenID == "" && j.TokenScope == "")
 	case "task":
 		return j.AgentMCP

@@ -32,7 +32,8 @@ type Store struct {
 type Tx struct {
 	uploads          map[string][]preparedTaskFile
 	reviewCharges    map[localReviewSource]int
-	verificationOnly bool // A read-only QA result must not wake writable follow-ups.
+	verificationOnly bool   // A read-only QA result must not wake writable follow-ups.
+	directUpdate     string // Explicit, version-checked member update, local to this commit.
 
 	paused      map[string]bool // project state cached for this transaction
 	readContext context.Context

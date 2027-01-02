@@ -9,6 +9,7 @@ import (
 // GuildJobs (worker credentials, private replies and recovery receipts).
 type guildAttentionDetail struct {
 	guildRecommendation
+	Blocker              *guildBlocker      `json:"blocker,omitempty"`
 	AssignmentTurns      int                `json:"assignmentTurns,omitempty"`
 	AdditionalChecks     int                `json:"additionalChecks,omitempty"`
 	ReviewTurnsRemaining *int               `json:"reviewTurnsRemaining,omitempty"`

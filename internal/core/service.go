@@ -199,7 +199,7 @@ func (s *Service) execute(p Principal, op string, data json.RawMessage, call *mu
 				return e
 			}
 			g.profile.ElapsedMS = float64(time.Since(started).Microseconds()) / 1000
-			out = map[string]any{"record": r, "comments": comments, "dependencies": deps, "timeEntries": times, "diagnostics": g.profile}
+			out = map[string]any{"record": r, "revision": t.store.revision, "comments": comments, "dependencies": deps, "timeEntries": times, "diagnostics": g.profile}
 			if fieldHidden(r.FieldAccess, "description") {
 				if a.File != "" {
 					return Missing()

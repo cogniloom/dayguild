@@ -126,7 +126,7 @@ func (t *Tx) repairAgent(p Principal, src *GuildJob, r *Record) string {
 func repairRequest(check *GuildJob, r *Record) *guildVerification {
 	// A checkout inspection can verify a result or explain an outstanding
 	// gap. Its receipt never authorizes another specialist turn.
-	if check.CheckoutReview {
+	if check.CheckoutReview || check.BlockerReview {
 		return nil
 	}
 	for i := range check.Verifications {

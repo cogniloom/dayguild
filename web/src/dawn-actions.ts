@@ -1,6 +1,7 @@
 import {command,request} from './api.js';
 import {attentionCount,needsMember,pendingCheck,teamInbox,sharedActionKey,attentionSummary,reviewStatus,suggestedUpdate} from './attention.js';
 import {memberGuidance,decisionExplanation} from './member-guidance.js';
+import {blockerFor,memberStep} from './blockers.js';
 import {readyReply} from './attention-guide.js';
 import {decisionCount,proposedAnswer} from './decision-inbox.js';
 import {portrait} from './dawn.js';
@@ -82,14 +83,13 @@ const jump=(href:string,label:string)=>`<a href="#${href}">${esc(label)} ${icon(
 const count=(n:number,name:string)=>n+' '+name+(n===1?'':'s');
 const taskLinks=(batch:Attention[])=>batch.map(j=>jump('attention/'+encodeURIComponent(j.id),j.key||j.title)).join('');
 
-// Only an explicit waiting action can supply a next step. Matching text
-// within a project groups links for reading, never member replies.
+// Group links for reading only. A shared dependency can precede a QA result.
 function checks(rows:Attention[],g:Guild){
     const reports=privateReports(rows);
     const waits=new Map<string,Attention[]>();
     for(const j of rows){
         const status=reviewStatus(j);
-        if(!status||j.verification?.state==='running')continue;
+        if(!status||blockerFor(j)||j.verification?.state==='running')continue;
         const batch=waits.get(status)??[];
         batch.push(j);
         waits.set(status,batch);
@@ -97,7 +97,6 @@ function checks(rows:Attention[],g:Guild){
     const reasons=[...waits].map(([status,batch])=>
         `<div class="g-line"><strong>${esc(status)}</strong>${taskLinks(batch)}</div>`).join('');
     const inspected=rows.filter(j=>j.verification&&!j.reviewStale);
-    if(!inspected.length)return reasons+reports;
     const steps=new Map<string,Attention[]>();
     type State=NonNullable<Attention['verification']>['state'];
     const states={running:'pending',waiting:'waiting',verified:'verified',failed:'inconclusive'};
@@ -107,27 +106,31 @@ function checks(rows:Attention[],g:Guild){
         const items=byState.get(state)??[];
         items.push(j);
         byState.set(state,items);
-        const key=sharedActionKey(j);
-        if(!key||teamInbox(g)&&!needsMember(j,g))continue;
+    }
+    for(const j of rows){
+        const key=sharedActionKey(j)||(blockerFor(j)?.human?'task/'+j.id:'');
+        if(!key||!needsMember(j,g)||!memberStep(j))continue;
         const batch=steps.get(key)??[];
         batch.push(j);
         steps.set(key,batch);
     }
+    if(!inspected.length&&!steps.size)return reasons+reports;
     const links=[...byState].map(([state,batch])=>
         `<div class="g-line"><strong>${states[state]}</strong>${taskLinks(batch)}</div>`).join('');
     const counts=[...byState].map(([state,batch])=>batch.length+' '+states[state]);
     const entries=[...steps.values()].sort((a,b)=>b.length-a.length).map(batch=>{
-        const j=batch[0],action=j.verification!.action!.trim();
+        const j=batch[0],action=memberStep(j);
+        const scope=batch.some(other=>other.projectId!==j.projectId)?'Across projects':j.projectName||'Project';
         return `<details class="g-platform" data-panel="step-${esc(j.id)}">
-            <summary>${esc(action)}<small>${esc(j.projectName||'Project')} · ${count(batch.length,'task')}</small></summary>
+            <summary>${esc(action)}<small>${esc(scope)} · ${count(batch.length,'task')}</small></summary>
             <div class="g-line">${taskLinks(batch)}</div></details>`;
     });
     const more=entries.length>2?`<details class="g-platform" data-panel="more-steps">
         <summary>${count(entries.length-2,'more step')}</summary>${entries.slice(2).join('')}</details>`:'';
     const pending=rows.some(j=>j.brief?.state==='running'||j.brief?.state==='queued');
     return `<section class="g-stack" data-panel="verification">
-        <details data-panel="check-status"><summary>Independent QA · ${counts.join(' · ')}</summary>
-            <div class="g-stack">${links}</div></details>
+        ${counts.length?`<details data-panel="check-status"><summary>Independent QA · ${counts.join(' · ')}</summary>
+            <div class="g-stack">${links}</div></details>`:''}
         ${reasons}
         ${entries.length?`<div class="g-platforms" role="group" aria-label="Next steps">${entries.slice(0,2).join('')}${more}</div>`:''}
         ${reports&&!pending?`<details data-panel="prior-reports"><summary>Private reports by project</summary>${reports}</details>`:reports}

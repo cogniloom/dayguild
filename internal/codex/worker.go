@@ -19,7 +19,8 @@ import (
 )
 
 type Worker struct {
-	checkoutProofs string // refreshed only while idle, never persisted
+	checkoutProofs   string                     // refreshed only while idle, never persisted
+	checkoutReceipts map[string]reviewInventory // revalidate packets at turn start and completion
 	// Native Connect selects the matching local account. An API request
 	// can never set a home directory or enroll a hosted runner.
 	UseCodexProfile                          bool
@@ -171,7 +172,7 @@ func (w *Worker) post(ctx context.Context, path string, v any, j *Job) error {
 		if err != nil || len(data) >= 1<<20 || json.Unmarshal(data, j) != nil {
 			return errGateway
 		}
-		if j.CheckoutCorrection && (path != "claim" || !w.checkoutGrant(*j)) {
+		if w.offlineCheckoutProfile(*j) != "" && (path != "claim" || !w.checkoutGrant(*j)) {
 			return errGateway
 		}
 		if len(j.ReceiptChecks) > 0 {
@@ -246,6 +247,11 @@ func (w *Worker) pollControl(ctx context.Context, j Job) (*Control, error) {
 	return &c, nil
 }
 func (w *Worker) handle(parent context.Context, j Job) {
+	// New gateways request an acknowledgement before workspace setup or
+	// model execution. A rejected or unconfirmed lease must not start work.
+	if j.Kind == "task" && j.AcknowledgePickup && w.event(parent, j, Event{Type: "received"}) != nil {
+		return
+	}
 	if j.Interactive && (j.Kind == "task" || j.Kind == "chat") {
 		j.Poll = func(ctx context.Context) (*Control, error) { return w.pollControl(ctx, j) }
 	}

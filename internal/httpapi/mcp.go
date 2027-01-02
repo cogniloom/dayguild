@@ -196,6 +196,12 @@ func Tools(p core.Principal) []map[string]any {
 			continue
 		}
 		sc := operationSchema(op)
+		switch op.Name {
+		case "records.get":
+			op.Description += " Compare tenantId with workspace_get before relying on an ID or issue key. Use revision for the workspace snapshot and recordVersion (record.version) for this record."
+		case "records.list":
+			op.Description += " Check tenantId against workspace_get because issue keys can repeat across workspaces. Use revision for the workspace snapshot and each row’s version for that record."
+		}
 		out = append(out, map[string]any{"name": mcpName(op), "description": op.Description, "inputSchema": sc, "annotations": map[string]any{"readOnlyHint": op.Access == "read", "destructiveHint": op.Access != "read", "idempotentHint": op.Access == "read" || (op.Name == "requests.execute" || op.Name == "jobs.enqueue"), "openWorldHint": op.Name == "requests.execute" || strings.HasPrefix(op.Name, "pipeline") || strings.HasPrefix(op.Name, "runs.")}})
 	}
 	return out
@@ -415,6 +421,24 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 			}
 			result = map[string]any{"content": []map[string]string{{"type": "text", "text": msg}}, "structuredContent": map[string]any{"error": msg, "status": status}, "isError": true}
 		} else {
+			// A migrated copy may share both IDs and keys. Label only the
+			// authorized projection, keeping the revision from its own read.
+			switch op.Name {
+			case "records.get":
+				if data, ok := result.(map[string]any); ok && data != nil {
+					data["tenantId"] = p.TenantID
+					if row, ok := data["record"].(*core.Computed); ok && row != nil {
+						data["recordVersion"] = row.Version
+					}
+				}
+			case "records.list":
+				if page, ok := result.(core.QueryResult); ok {
+					result = struct {
+						TenantID string `json:"tenantId"`
+						core.QueryResult
+					}{p.TenantID, page}
+				}
+			}
 			b, _ := json.Marshal(result)
 			result = map[string]any{"content": []map[string]string{{"type": "text", "text": string(b)}}, "structuredContent": map[string]any{"data": result}, "isError": false}
 		}

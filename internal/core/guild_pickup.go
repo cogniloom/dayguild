@@ -10,6 +10,7 @@ import (
 // proves that the worker received a new assignment or started a new turn.
 type guildPickup struct {
 	ClaimedAt     string `json:"claimedAt,omitempty"`
+	ReceivedAt    string `json:"receivedAt,omitempty"`
 	ReadyAt       string `json:"readyAt,omitempty"`
 	TurnStartedAt string `json:"turnStartedAt,omitempty"`
 }

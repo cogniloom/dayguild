@@ -40,7 +40,7 @@ func localDefect(check *GuildJob) string {
 	return msg
 }
 
-type checkoutCycle struct{ review, fix, final *GuildJob }
+type checkoutCycle struct{ review, fix, final, recheck *GuildJob }
 
 // The first correction implementation discarded the digest when a
 // specialist returned a blocker with a changed checkout. Its one generic
@@ -63,6 +63,8 @@ func checkoutCycles(jobs []*GuildJob, owner string) map[localReviewSource]checko
 		key := localReviewSource{j.RecordID, j.SourceVersion}
 		c := m[key]
 		switch {
+		case j.CheckoutReceipt != "":
+			c.recheck = j
 		case j.CheckoutCorrection:
 			c.fix = j
 		case j.CycleFrom != "":
@@ -75,9 +77,9 @@ func checkoutCycles(jobs []*GuildJob, owner string) map[localReviewSource]checko
 	return m
 }
 
-func (c checkoutCycle) started() bool { return c.fix != nil || c.final != nil }
+func (c checkoutCycle) started() bool { return c.fix != nil || c.final != nil || c.recheck != nil }
 func (c checkoutCycle) canAdvance(src *GuildJob) bool {
-	if c.final != nil || src.State != "blocked" || !src.AwaitEvidence || src.UploadFrom != "" || src.CoordinationTransfer ||
+	if c.final != nil || c.recheck != nil || src.State != "blocked" || !src.AwaitEvidence || src.UploadFrom != "" || src.CoordinationTransfer ||
 		src.InternalRequest != "" || src.Recovery != "" || src.CheckCount != 0 || src.DecisionFrom != "" ||
 		c.review == nil || c.review.VerificationOf != src.ID || localDefect(c.review) == "" ||
 		c.review.BriefTargets[0] != (attentionComment{src.ID, src.Version, src.SourceVersion}) {
@@ -87,12 +89,41 @@ func (c checkoutCycle) canAdvance(src *GuildJob) bool {
 		c.fix.State == "done" && workspaceID.MatchString(c.fix.CorrectedDigest))
 }
 
+// Only an independent, terminal waiting verdict qualifies. A failed,
+// interrupted or still leased check does not attest to its input files.
+func (j *GuildJob) waitingCheckout() bool {
+	if j == nil || j.Kind != "brief" || !j.CheckoutReview || j.CheckoutCorrection || j.CheckoutReceipt != "" ||
+		j.CycleFrom == "" || !j.NoReplay || j.Lease != "" || j.State != "done" || j.Turns != 1 || j.PriorTurns > 9 ||
+		!workspaceID.MatchString(j.CheckoutDigest) || len(j.Verifications) != 1 {
+		return false
+	}
+	v := j.Verifications[0]
+	return v.State == "waiting" && v.Version == j.SourceVersion && !v.AllCriteria && v.Reference == "" &&
+		v.Action == "" && v.Text != "" && !reviewWait(v.Text)
+}
+
+func (c checkoutCycle) canRecheck(src *GuildJob) bool {
+	if c.recheck != nil || !c.final.waitingCheckout() || c.fix == nil || c.final.CycleFrom != c.fix.ID ||
+		c.final.VerificationOf != src.ID || c.final.EvidenceFrom != src.ID {
+		return false
+	}
+	c.final = nil
+	return c.canAdvance(src)
+}
+
 // Each correction spends one specialist slot and reserves a local evidence
 // review. Transfer its reservation to the independent lease when claimed.
 // A new calendar day cannot re-arm a cycle on an unchanged record.
 func reservedCheckoutReviews(jobs []*GuildJob, owner string, cutoff time.Time) int {
 	n := 0
 	for _, c := range checkoutCycles(jobs, owner) {
+		// A later evidence review has its own cost. It never replaces
+		// the original correction's reservation or the first verdict.
+		if c.recheck != nil {
+			if at, err := time.Parse(time.RFC3339Nano, c.recheck.CreatedAt); err == nil && at.After(cutoff) {
+				n++
+			}
+		}
 		switch {
 		case c.final != nil:
 			if at, err := time.Parse(time.RFC3339Nano, c.final.CreatedAt); err == nil && at.After(cutoff) {
@@ -127,7 +158,7 @@ func (c checkoutCycle) nextCycleJob(src *GuildJob) *GuildJob {
 	return j
 }
 
-// Both stages require the same current delegated assignment, visible
+// All stages require the same current delegated assignment, visible
 // evidence, exact issue copy and a matching digest offered by that worker.
 func (t *Tx) idleCheckoutCycle(p Principal, a *GuildPrivate, jobs []*GuildJob, latest map[decisionAssignment]*GuildJob, o GuildClaimOptions, now int64) *GuildJob {
 	if !o.CheckoutCorrection || !o.Isolation || !o.Workspaces || o.Parallelism < 1 || !a.DawnCoordinates ||
@@ -161,10 +192,18 @@ func (t *Tx) idleCheckoutCycle(p Principal, a *GuildPrivate, jobs []*GuildJob, l
 	for _, verify := range []bool{true, false} {
 		for _, src := range rows {
 			c := cycles[localReviewSource{src.RecordID, src.SourceVersion}]
-			if (c.fix != nil) != verify || !c.canAdvance(src) || !src.reviewSource(a, o) {
+			if (c.fix != nil) != verify || src.Workspace == nil || !src.reviewSource(a, o) {
 				continue
 			}
-			if verify {
+			proof := proofs[HashToken(src.Workspace.SourceID+"\n"+src.RecordID)]
+			recheck := proof.receipt != ""
+			if recheck {
+				if !c.canRecheck(src) || local >= dailyBriefLimit {
+					continue
+				}
+			} else if !c.canAdvance(src) {
+				continue
+			} else if verify {
 				at, err := time.Parse(time.RFC3339Nano, c.fix.CreatedAt)
 				if err != nil || (!at.After(cutoff) || c.fix.unverifiedCorrection()) && local >= dailyBriefLimit {
 					continue
@@ -173,11 +212,13 @@ func (t *Tx) idleCheckoutCycle(p Principal, a *GuildPrivate, jobs []*GuildJob, l
 				continue
 			}
 			j := c.nextCycleJob(src)
-			offered := proofs[HashToken(src.Workspace.SourceID+"\n"+src.RecordID)].digest
-			if verify && c.fix.unverifiedCorrection() {
-				j.CheckoutDigest = offered
+			if recheck {
+				j.CycleFrom, j.PriorTurns = c.final.ID, c.final.PriorTurns+1
+				j.CheckoutDigest, j.CheckoutReceipt = proof.digest, proof.receipt
+			} else if verify && c.fix.unverifiedCorrection() {
+				j.CheckoutDigest = proof.digest
 			}
-			if t.localReviewTurns(src) != j.PriorTurns || offered != j.CheckoutDigest {
+			if t.localReviewTurns(src) != j.PriorTurns || proof.digest != j.CheckoutDigest {
 				continue
 			}
 			if _, ok, _ := a.workspaceRoute(t, src, o, now); !ok {
@@ -232,6 +273,18 @@ func (t *Tx) correctionScope(p Principal, a *GuildPrivate, src *GuildJob, r *Rec
 	return ok
 }
 
+func (t *Tx) cycleParent(p Principal, a *GuildPrivate, j *GuildJob) *GuildJob {
+	prev, err := get[GuildJob](t, guildRun, j.CycleFrom)
+	if err != nil || prev.State != "done" && !(j.CheckoutReview && prev.unverifiedCorrection()) ||
+		!prev.NoReplay || prev.Lease != "" || prev.Turns != 1 || !prev.briefGrant(a) || !prev.visibleTo(t, p) ||
+		prev.RecordID != j.RecordID || prev.SourceVersion != j.SourceVersion || prev.ProjectID != j.ProjectID || prev.VerificationOf != j.VerificationOf ||
+		prev.InstallationID != j.InstallationID || prev.Runner != j.Runner || prev.Workspace == nil || *prev.Workspace != *j.Workspace ||
+		!slices.Equal(prev.BriefTargets, j.BriefTargets) || j.PriorTurns != prev.PriorTurns+1 {
+		return nil
+	}
+	return prev
+}
+
 // Rebuild all protected inputs at admission, dispatch and acceptance.
 // Compare the earlier receipt to the original digest even after correction.
 // Never use the specialist's assessment as the independent QA conclusion.
@@ -241,23 +294,31 @@ func (t *Tx) cyclePrompt(p Principal, j *GuildJob, latest map[decisionAssignment
 		return ""
 	}
 	a := t.personal(p.ID)
-	prev, err := get[GuildJob](t, guildRun, j.CycleFrom)
-	if err != nil || prev.State != "done" && !(j.CheckoutReview && prev.unverifiedCorrection()) ||
-		!prev.NoReplay || prev.Turns != 1 || !prev.briefGrant(a) || !prev.visibleTo(t, p) ||
-		prev.RecordID != j.RecordID || prev.SourceVersion != j.SourceVersion || prev.ProjectID != j.ProjectID || prev.VerificationOf != j.VerificationOf ||
-		prev.InstallationID != j.InstallationID || prev.Runner != j.Runner || prev.Workspace == nil || *prev.Workspace != *j.Workspace ||
-		!slices.Equal(prev.BriefTargets, j.BriefTargets) || j.PriorTurns != prev.PriorTurns+1 {
+	prev := t.cycleParent(p, a, j)
+	var waiting *GuildJob
+	if j.CheckoutReceipt != "" {
+		if !j.CheckoutReview || !workspaceID.MatchString(j.CheckoutReceipt) || !prev.waitingCheckout() ||
+			prev.CheckoutDigest == j.CheckoutDigest || prev.EvidenceFrom != j.VerificationOf {
+			return ""
+		}
+		waiting = prev
+		prev = t.cycleParent(p, a, waiting)
+	}
+	if prev == nil {
 		return ""
 	}
 	first := prev
 	if j.CheckoutReview {
-		if !prev.CheckoutCorrection || prev.CycleFrom == "" || !prev.unverifiedCorrection() && prev.CorrectedDigest != j.CheckoutDigest ||
-			prev.CheckoutDigest == j.CheckoutDigest || prev.PriorTurns > 8 {
+		corrected := j.CheckoutDigest
+		if waiting != nil {
+			corrected = waiting.CheckoutDigest
+		}
+		if !prev.CheckoutCorrection || prev.CycleFrom == "" || !prev.unverifiedCorrection() && prev.CorrectedDigest != corrected ||
+			prev.CheckoutDigest == j.CheckoutDigest || prev.CheckoutDigest == corrected || prev.PriorTurns > 8 {
 			return ""
 		}
-		first, err = get[GuildJob](t, guildRun, prev.CycleFrom)
-		if err != nil || prev.PriorTurns != first.PriorTurns+1 || prev.CheckoutDigest != first.CheckoutDigest || first.VerificationOf != j.VerificationOf ||
-			first.Workspace == nil || *first.Workspace != *j.Workspace || !slices.Equal(first.BriefTargets, j.BriefTargets) {
+		first = t.cycleParent(p, a, prev)
+		if first == nil || prev.CheckoutDigest != first.CheckoutDigest {
 			return ""
 		}
 	} else if prev.CheckoutDigest != j.CheckoutDigest {
@@ -305,6 +366,23 @@ func (t *Tx) cyclePrompt(p Principal, j *GuildJob, latest map[decisionAssignment
 	if prev.unverifiedCorrection() {
 		payload["unconfirmedCorrection"] = true
 	}
+	if waiting != nil {
+		// Reproduce the final review's exact prompt with its original
+		// checkout. Bind the independent follow-up to the new packet,
+		// without carrying over the earlier reviewer's assessment.
+		base.CheckoutDigest = waiting.CheckoutDigest
+		original := t.checkoutInput(p, &base, latest)
+		if original == "" || waiting.Verifications[0].Key != r.Key {
+			return ""
+		}
+		payload["requirements"] = json.RawMessage(original)
+		if HashToken(binding+string(mustJSON(payload))) != waiting.EvidenceDigest {
+			return ""
+		}
+		payload["requirements"] = json.RawMessage(verifiedInput)
+		payload["correctedCheckoutSHA256"] = waiting.CheckoutDigest
+		payload["newManifestSHA256"] = j.CheckoutReceipt
+	}
 	return string(mustJSON(payload))
 }
 
@@ -345,6 +423,9 @@ func (t *Tx) attachCheckoutCycles(p Principal, jobs []*GuildJob, latest map[deci
 		j := c.fix
 		if c.final != nil {
 			j = c.final
+		}
+		if c.recheck != nil {
+			j = c.recheck
 		}
 		if t.currentBrief(p, j, latest) == "" {
 			continue

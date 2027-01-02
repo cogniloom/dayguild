@@ -126,6 +126,13 @@ func (t *Tx) currentBrief(p Principal, j *GuildJob, latest map[decisionAssignmen
 	if j.automaticBrief() && (!j.briefGrant(t.personal(p.ID)) || !t.canCoordinate(p)) {
 		return ""
 	}
+	if len(j.BlockerInputs) != 0 {
+		prompt := t.blockerPrompt(p, j, latest)
+		if prompt == "" || HashToken(j.verificationBinding(t.personal(p.ID))+prompt) != j.EvidenceDigest {
+			return ""
+		}
+		return prompt
+	}
 	if j.InterruptedAdvice {
 		prompt := t.interruptedPrompt(p, j, latest)
 		if prompt == "" || HashToken(j.verificationBinding(t.personal(p.ID))+prompt) != j.EvidenceDigest {
@@ -159,7 +166,7 @@ func (t *Tx) attachBriefs(p Principal, jobs []*GuildJob, latest map[decisionAssi
 	newest := map[string]*GuildJob{}
 	t.attachCheckoutCycles(p, jobs, latest, current)
 	for _, j := range jobs {
-		if j.Kind != "brief" || j.Owner != p.ID || j.CheckoutCorrection {
+		if j.Kind != "brief" || j.Owner != p.ID || j.CheckoutCorrection || len(j.BlockerInputs) > 0 {
 			continue
 		}
 		if j.VerificationOf != "" {
@@ -208,6 +215,7 @@ func (t *Tx) attachBriefs(p Principal, jobs []*GuildJob, latest map[decisionAssi
 		}
 		current[id].Brief = checked[j.ID]
 	}
+	t.attachBlockers(p, jobs, latest, current)
 }
 
 // A worker can report ordinary chat progress. Never retain its thread,
@@ -234,6 +242,9 @@ func (t *Tx) briefEvent(p Principal, a *GuildPrivate, j *GuildJob, v codex.Event
 		}
 		if j.CheckoutCorrection {
 			return t.finishCheckoutCorrection(j, v)
+		}
+		if len(j.BlockerInputs) != 0 {
+			return t.finishBlockerScan(j, v)
 		}
 		if j.InterruptedAdvice {
 			return t.finishInterruptedAdvice(j, v)

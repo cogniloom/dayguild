@@ -5,6 +5,7 @@ import {portrait} from './dawn.js';
 import {readyReply,replies,replyType,reportStep,type Need} from './attention-guide.js';
 import {decisionCount,nextDecisionKey} from './decision-inbox.js';
 import {coordinationHint,runAgent,type Attention,type Guild} from './guild-state.js';
+import {blockerDetail,blockerFor,blockerStatus,dependencyFilters,dependencyHeading,dependencyKey,dependencySections} from './blockers.js';
 
 const qty=(n:number,s:string)=>n+' '+s+(n===1?'':'s');
 // A waiting QA report alone never grants a correction. Only the server
@@ -18,7 +19,8 @@ const checkoutSteps={
     waiting:{label:'Recheck found a blocker',detail:'QA checked the corrected copy and still needs evidence. No further correction is scheduled.'}
 };
 const checkoutOpen=(j:Attention)=>!!j.checkoutCycle&&j.checkoutCycle!=='waiting'&&j.checkoutCycle!=='stopped';
-const canUpdate=(j:Attention)=>!j.coordinationHeld&&!checkoutOpen(j)&&j.awaitEvidence&&j.reviewTurnsRemaining!==0;
+const restricted=(j:Attention)=>j.blocker?.state==='held'||j.blocker?.state==='checking'||j.blocker?.kind==='decision';
+const canUpdate=(j:Attention)=>!j.coordinationHeld&&!restricted(j)&&!checkoutOpen(j)&&j.awaitEvidence&&j.reviewTurnsRemaining!==0;
 const correctedCheck=(j:Attention)=>j.artifactRecheck&&j.reviewTurnsRemaining===0;
 const reviewPending=(j:Attention)=>j.verification?.state==='running';
 const target=(j:Attention)=>({id:j.id,version:j.version,recordVersion:j.recordVersion});
@@ -41,10 +43,10 @@ function reach(group:Group){
     const shared=['files','offline','connection'].includes(group.kind)||group.need!=='other';
     return shared?group.items.length:1;
 }
-const individual=(j:Attention,delegated=false)=>!!(delegated||j.coordinationHeld||j.recommendation||j.suggestedReply||j.checkoutCycle||correctedCheck(j)||j.specialistWaiting||reviewPending(j));
+const individual=(j:Attention,delegated=false)=>!!(delegated||j.blocker||j.coordinationHeld||j.recommendation||j.suggestedReply||j.checkoutCycle||correctedCheck(j)||j.specialistWaiting||reviewPending(j));
 export function suggestedUpdate(j:Attention) {
     // The source assignment's suggested reply predates the checkout review.
-    if(j.checkoutCycle)return '';
+    if(j.checkoutCycle||j.blocker&&(!j.blocker.human||j.blocker.kind==='decision'))return '';
     const reply=j.suggestedReply?.trim()||'';
     return canUpdate(j)&&readyReply(reply)?reply:'';
 }
@@ -52,11 +54,13 @@ export function suggestedUpdate(j:Attention) {
 // Distinguish the number of things a member can act on from the
 // number of affected tasks. Keep every task and its individual controls.
 export function sharedActionKey(j:Attention){
+    if(j.blocker)return blockerFor(j)?.human?dependencyKey(j):'';
     const v=j.verification;
     if(j.coordinationHeld||j.reviewStale||v?.state!=='waiting'||!v.action?.trim()||!j.projectId||j.state==='review'||suggestedUpdate(j))return '';
     return JSON.stringify([j.projectId,v.action.trim().replace(/\s+/g,' ')]);
 }
 export function waitingOnly(j:Attention){
+    if(j.blocker)return blockerFor(j)?.human===false;
     if(j.coordinationHeld||j.workspaceWait||j.waitingForBackground||suggestedUpdate(j))return false;
     if(j.checkoutCycle)return !j.verification?.action?.trim();
     // Keep an unconfirmed outcome visible while independent QA owns the
@@ -71,6 +75,8 @@ export function waitingOnly(j:Attention){
 export function reviewStatus(j:Attention){
     if(coordinationHint(j))return labels.specialist;
     if(j.checkoutCycle)return checkoutSteps[j.checkoutCycle].label;
+    const b=blockerFor(j);
+    if(b)return blockerStatus(b);
     const last=j.reviewTurnsRemaining===0;
     // Both queued checks and leased checks arrive as "running".
     if(reviewPending(j))return last?'Final review pending':'Independent check pending';
@@ -84,13 +90,15 @@ export const inboxName=(g?:Guild)=>teamInbox(g)?'Task inbox':'Needs you';
 // person or agent responsible for the next step.
 export const responsible=(j:Attention)=>j.agentName||'Assigned agent';
 const pending=(j:Attention)=>j.brief?.state==='queued'||j.brief?.state==='running';
-export const pendingCheck=(j:Attention)=>reviewPending(j)||pending(j);
+export const pendingCheck=(j:Attention)=>reviewPending(j)||pending(j)||blockerFor(j)?.state==='checking';
 
 // Only report controls and checks present in the member projection. A
 // waiting verdict, an assignment and an available turn are not scheduled work.
 export function followUp(j:Attention){
-    if(j.coordinationHeld||j.workspaceWait||j.waitingForBackground||!['blocked','uncertain'].includes(j.state))return '';
+    const b=blockerFor(j);
+    if(!b&&(j.coordinationHeld||j.workspaceWait||j.waitingForBackground||!['blocked','uncertain'].includes(j.state)))return '';
     if(j.checkoutCycle)return checkoutSteps[j.checkoutCycle].detail+' Any existing hold still applies.';
+    if(b)return b.next||b.trigger;
     if(reviewPending(j))return 'QA can check existing evidence without repeating the task. The result will appear in the task inbox.';
     if(pending(j))return 'Dawn’s private check can explain the blocker. It cannot restart or close the task.';
     if(correctedCheck(j))return 'The paired computer can submit a corrected evidence package for one final check.';
@@ -124,6 +132,7 @@ function memberRequest(text:string){
 // Classify the current projection only. A task may accept comments or
 // retries without anyone having asked the member for either one.
 export function needsMember(j:Attention,g?:Guild){
+    if(j.blocker)return !waitingOnly(j);
     if(!teamInbox(g))return !waitingOnly(j);
     if(j.coordinationHeld||j.recovery==='held'||j.recovery==='limit'||j.state==='review'||j.question||j.workspaceWait||j.waitingForBackground||suggestedUpdate(j))return true;
     if(j.reviewStale||reviewPending(j))return false;
@@ -139,6 +148,8 @@ export function needsMember(j:Attention,g?:Guild){
 
 export function teamStatus(j:Attention){
     const uncertain=j.state==='uncertain'||j.recovery==='unverified';
+    const b=blockerFor(j);
+    if(b)return [uncertain&&'Result unconfirmed',reviewStatus(j)].filter(Boolean).join(' · ');
     const state=uncertain?'Result unconfirmed':j.state==='failed'?'Run failed':j.state==='queued'?'Queued':'Blocked';
     return [state,reviewStatus(j)||(pendingCheck(j)?'Private check pending':j.verification?.state==='waiting'?'Waiting for evidence':'')].filter(Boolean).join(' · ');
 }
@@ -320,12 +331,13 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
     const waiting=!needsMember(j,g);
     const team=teamInbox(g)&&waiting;
     const replyFirst=!!proposed||kind==='evidence'||waiting;
-    const checkOnly=checkoutOpen(j)||correctedCheck(j)||reviewPending(j);
+    const blocker=blockerFor(j);
+    const checkOnly=restricted(j)||checkoutOpen(j)||correctedCheck(j)||reviewPending(j);
     const retry=!checkOnly&&(kind==='uncertain'||!proposed&&!access&&(kind==='evidence'||kind==='retry'))?
         '<button class="btn small" data-run-op="retry">Retry run</button>':'';
     const status=reviewStatus(j);
     const cycle=j.checkoutCycle;
-    const resume=g?.assistant?.delegated||cycle?followUp(j):'';
+    const resume=cycle||!blocker&&g?.assistant?.delegated?followUp(j):'';
     const heading=cycle?status:pendingCheck(j)?'Next result':'No follow-up queued';
     const next=resume?`<div class="needs-brief" data-resume><strong>${esc(heading)}</strong>
         ${team?'':`<small>Assigned to ${esc(responsible(j))}</small>`}<p>${esc(resume)}</p></div>`:'';
@@ -348,19 +360,19 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
         ${recommendation?`<div class="dg-recommendation"><strong>Dawn recommends</strong><p>${esc(recommendation)}</p></div>`:''}`;
     const brief=j.brief?advice([j],rows):'';
     const prior=hasReview&&j.brief?.state==='done';
-    const showReport=j.state==='blocked'&&!cycle&&!j.reviewStale&&!pendingCheck(j)&&j.resumeReason!=='upload'&&j.resumeReason!=='uploadStopped';
+    const showReport=j.state==='blocked'&&!blocker&&!cycle&&!j.reviewStale&&!pendingCheck(j)&&j.resumeReason!=='upload'&&j.resumeReason!=='uploadStopped';
     const finding=j.verification&&!j.reviewStale?verificationDetails(j):
         showReport&&(team||j.specialistWaiting)?`<p>${esc(action||explain)}</p>`:team||hasReview?'':original;
     const explainButton=clarify?`<div class="needs-actions needs-explain">
             <button class="btn primary" data-explain>Ask Dawn to check and explain</button>
             <small>Private · Uses one Codex request with existing access</small></div>`:'';
     return `<h2>${esc(j.title)}</h2>
-        ${team?`<p><strong>Team follow-up · ${esc(responsible(j))}</strong></p>`:''}
-        ${team&&!cycle?`<p>${kind==='uncertain'?'Result unconfirmed. Some work may have taken effect.':'No specific request for you was reported.'}</p>`:''}
-        ${!team&&hasReview&&kind==='uncertain'?checkOnly?'<p>The original outcome is unconfirmed. QA checks evidence without repeating the work.</p>':'<p>Outcome unconfirmed. Check what finished before trying again.</p>':''}
-        ${status&&!cycle&&j.verification?.state!=='running'?`<p>${esc(status)}</p>`:''}
+        ${blocker||team?`<p><strong>${waiting?'Team follow-up':'Assigned to'} · ${esc(blocker?.lead||responsible(j))}</strong></p>`:''}
+        ${team&&!cycle&&!blocker?`<p>${kind==='uncertain'?'Result unconfirmed. Some work may have taken effect.':'No specific request for you was reported.'}</p>`:''}
+        ${!team&&!blocker&&hasReview&&kind==='uncertain'?checkOnly?'<p>The original outcome is unconfirmed. QA checks evidence without repeating the work.</p>':'<p>Outcome unconfirmed. Check what finished before trying again.</p>':''}
+        ${blocker?blockerDetail(j,blocker,rows,cycle?resume:''):status&&!cycle&&j.verification?.state!=='running'?`<p>${esc(status)}</p>`:''}
         ${usage?`<p class="needs-checked">${esc(usage)}. ${cycle?'Earlier turns still count.':'A timed-out turn still counts toward the limit.'}</p>`:''}
-        ${cycle?next+finding:finding+next}
+        ${blocker?'':cycle?next+finding:finding+next}
         ${prior?'':brief}
         ${waiting?'':explainButton}
         ${access&&editor?'<small>A comment here can’t grant access. Keep passwords and private links out.</small>':''}
@@ -372,6 +384,7 @@ export function exceptionDetail(j:Attention,shortcut:string,open:boolean,draft?:
             <a class="btn small" href="#record/${encodeURIComponent(j.recordId)}" target="_blank" rel="noopener">Open issue ↗</a>
         </div>
         <details ${open||kind==='review'?'open':''}><summary><strong>${esc(runAgent(j,j.agentName))} · Full report</strong>${icon('down')}</summary>
+            ${blocker?finding:''}
             ${hasReview||team?original:''}
             ${prior?brief:''}
             <div class="needs-report">${esc(explain)}</div>
@@ -392,6 +405,32 @@ export const draftKey=(jobs:Attention[])=>JSON.stringify(jobs.map(token).sort())
 type Draft={body:string;selected:Set<string>};
 const briefLimit=12;
 
+// The sidebar can arrange links under a shared heading without ever
+// combining the targets used by the editor and confirmation dialogs.
+export function attentionList(sections:Group[][],current:string,g:Guild){
+    const delegated=g.assistant.delegated;
+    function button(b:Group,i:number){
+        if(individual(b.items[0],delegated)){
+            const j=b.items[0];
+            const blocker=blockerFor(j);
+            const note=blocker?[blocker.human?'For you':'Team',blocker.lead,teamStatus(j)].filter(Boolean).join(' · '):
+                teamInbox(g)&&!needsMember(j,g)?'Team · '+responsible(j)+' · '+teamStatus(j):reviewStatus(j)||(j.verification?verificationLabels[j.verification.state]:delegated&&suggestedUpdate(j)?'Suggested reply':
+                pending(j)?'Preparing brief':j.brief?.state==='done'?'Brief ready':'');
+            return `<button data-needs-group="${esc(b.key)}" aria-current="${current===b.key}">
+                <span><em>${esc(b.project)} · ${esc(j.key)}</em><strong>${esc(j.title)}</strong>${note?`<small>${esc(note)}</small>`:''}</span></button>`;
+        }
+        const note=b.items.some(pending)?'Preparing brief':b.items.some(j=>j.brief?.state==='done')?'Brief ready':
+            !i&&sections.length>1&&reach(b)>1?'Suggested first':'';
+        return `<button data-needs-group="${esc(b.key)}" aria-current="${current===b.key}">
+            <span>${note?`<em>${icon('dawn')}${note}</em>`:''}<strong>${esc(b.project)}</strong><small>${b.title}</small></span><b>${b.items.length}</b></button>`;
+    }
+    return sections.map((section,i)=>{
+        const buttons=section.map(b=>button(b,i)).join('');
+        if(section.length===1)return buttons;
+        return `<section class="needs-dependency">${dependencyHeading(section.map(b=>b.items[0]))}${buttons}</section>`;
+    }).join('');
+}
+
 export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal){
     let g=initial;
     const route=decodeURIComponent(location.hash.slice('#attention/'.length));
@@ -408,8 +447,21 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         }
     }
     const items=()=> (g.attention||[]).filter(j=>!sent.has(token(j)));
-    const visible=()=>groups(items().filter(j=>(filter==='all'||(filter==='team'?!needsMember(j,g):filter==='member'?needsMember(j,g):filter==='review'?j.state==='review':j.state!=='review'))&&
-        [j.projectName,j.title,j.key,j.agentName,j.text,j.verification?.state==='waiting'?j.verification.action:''].join(' ').toLowerCase().includes(query)),combined,g.assistant.delegated,g);
+    function visible(rows=items(),dependencies=dependencyFilters(rows)){
+        return groups(rows.filter(j=>{
+            if(query&&![j.projectName,j.title,j.key,j.agentName,j.text,j.blocker?.lead,j.blocker?.next,j.blocker?.trigger,
+                j.verification?.state==='waiting'?j.verification.action:''].join(' ').toLowerCase().includes(query))return false;
+            switch(filter){
+                case 'team':return !needsMember(j,g);
+                case 'member':return needsMember(j,g);
+                case 'review':return j.state==='review';
+                case 'blocked':return j.state!=='review';
+                case 'waiting':return dependencies.waiting.has(j);
+                case 'shared':return dependencies.shared.has(dependencyKey(j));
+                default:return true;
+            }
+        }),combined,g.assistant.delegated,g);
+    }
     let all:Group[]=[],group:Group|undefined,eligible:Attention[]=[],draft:Draft|undefined;
     const checked=()=>eligible.filter(j=>draft?.selected.has(token(j)));
     const forDawn=()=>{
@@ -434,7 +486,10 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
         if(!teamInbox(g)&&(filter==='team'||filter==='member'))filter='all';
         if(teamInbox(g)&&(filter==='review'||filter==='blocked'))filter='all';
         el.setAttribute('aria-label',inboxName(g));
-        all=visible();
+        const dependencies=dependencyFilters(rows);
+        if(filter==='shared'&&!dependencies.shared.size||filter==='waiting'&&!dependencies.waiting.size)filter='all';
+        const sections=dependencySections(visible(rows,dependencies),b=>b.items[0]);
+        all=sections.flat();
         el.classList.toggle('delegated',!!delegated);
         if(delegated&&step==='open')order=all.map(b=>b.key);
         if(delegated&&step==='advance')current=nextDecisionKey(order,current,new Set(all.map(b=>b.key)));
@@ -443,25 +498,15 @@ export function mountAttention(root:HTMLElement,initial:Guild,signal:AbortSignal
             ${decisions?`<a href="#decisions">${icon('decisions')}${qty(decisions,'decision')} waiting · Answer now ${icon('arrow')}</a>`:''}
             ${settingsInList?'':delegationNotice(g)}`;
         const team=teamInbox(g)?rows.filter(j=>!needsMember(j,g)).length:0;
-        const filters=teamInbox(g)?[['all','All',rows.length],['member','For you',rows.length-team],['team','Team',team]]:
+        const filters=teamInbox(g)?[['all','All',rows.length],['member','For you',attentionCount(rows,g)],['team','Team',team]]:
             [['all','All',rows.length],['blocked','Stopped',rows.filter(j=>j.state!=='review').length],['review','Review',rows.filter(j=>j.state==='review').length]];
+        if(dependencies.waiting.size)filters.push(['waiting','Waiting',dependencies.waiting.size]);
+        if(dependencies.shared.size)filters.push(['shared','Shared dependencies',dependencies.shared.size]);
         el.querySelector('[data-needs-filters]')!.innerHTML=filters.map(([key,title,n])=>
                 `<button data-filter="${key}" aria-pressed="${filter===key}">${title} ${n}</button>`).join('')+(settingsInList?delegationNotice(g):'');
         group=all.find(b=>b.key===current)||(!delegated||step==='open'?all[0]:undefined);
         current=group?.key||'';
-        list.innerHTML=all.map((b,i)=>{
-            if(individual(b.items[0],delegated)){
-                const j=b.items[0];
-                const note=teamInbox(g)&&!needsMember(j,g)?'Team · '+responsible(j)+' · '+teamStatus(j):reviewStatus(j)||(j.verification?verificationLabels[j.verification.state]:delegated&&suggestedUpdate(j)?'Suggested reply':
-                    pending(j)?'Preparing brief':j.brief?.state==='done'?'Brief ready':'');
-                return `<button data-needs-group="${esc(b.key)}" aria-current="${current===b.key}">
-                    <span><em>${esc(b.project)} · ${esc(j.key)}</em><strong>${esc(j.title)}</strong>${note?`<small>${esc(note)}</small>`:''}</span></button>`;
-            }
-            const note=b.items.some(pending)?'Preparing brief':b.items.some(j=>j.brief?.state==='done')?'Brief ready':
-                !i&&all.length>1&&reach(b)>1?'Suggested first':'';
-            return `<button data-needs-group="${esc(b.key)}" aria-current="${current===b.key}">
-                <span>${note?`<em>${icon('dawn')}${note}</em>`:''}<strong>${esc(b.project)}</strong><small>${b.title}</small></span><b>${b.items.length}</b></button>`;
-        }).join('');
+        list.innerHTML=attentionList(sections,current,g);
         eligible=group?.items.filter(canUpdate)||[];
         draft=undefined;
         if(!group){

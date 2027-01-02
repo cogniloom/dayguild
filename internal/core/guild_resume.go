@@ -36,6 +36,7 @@ func (t *Tx) checkAttentionComment(p Principal, r *Record, c *Comment, guard *at
 		HashToken(string(mustJSON(evidence))) == j.EvidenceDigest {
 		return Bad("Add a new update that the agent can use.")
 	}
+	t.directUpdate = j.ID
 	return nil
 }
 
@@ -119,7 +120,7 @@ func (t *Tx) queueEvidenceFollowup(j *GuildJob, r *Record, workspaceChanged bool
 // React to new member evidence at commit, never to an idle poll or service
 // restart. A dependency must actually close or a referenced decision receive
 // an answer. Ordinary edits, worker status and notification writes do nothing.
-func (t *Tx) wakeEvidenceWaits(records []string, events []Audit) error {
+func (t *Tx) wakeEvidenceWaits(records []string, events []Audit, directUpdate string) error {
 	if t.actor.guildMCP != nil || t.actor.ID == "" || t.actor.TokenID != "" || t.actor.TokenScope != "" {
 		return nil
 	}
@@ -170,8 +171,19 @@ func (t *Tx) wakeEvidenceWaits(records []string, events []Audit) error {
 	}
 	var ready []*GuildJob
 	jobs := all[GuildJob](t, guildRun)
+	// Once a private lookup owns a wait, new evidence goes through that
+	// read-only path. Only an explicit, version-checked agent update can
+	// start a writable follow-up. A general comment is not a retry request.
+	privateWait := map[string]bool{}
+	for _, scan := range jobs {
+		if scan.Owner == t.actor.ID && scan.Kind == "brief" {
+			for id := range scan.BlockerInputs {
+				privateWait[id] = true
+			}
+		}
+	}
 	for _, j := range decisionCandidates(jobs) {
-		if j.Owner != t.actor.ID || j.State != "blocked" {
+		if j.Owner != t.actor.ID || j.State != "blocked" || privateWait[j.ID] && directUpdate != j.ID {
 			continue
 		}
 		if !j.awaitsEvidence(comments[j.RecordID]) {
